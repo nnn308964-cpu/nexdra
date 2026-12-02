@@ -1,26 +1,26 @@
 name: Feature request
-description: اقترح ميزة أو تحسينًا لـ nexdra
+description: Suggest a feature or improvement for nexdra
 title: "[Feature] "
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: المشكلة أو الحاجة
-      description: ما المشكلة التي ستعالجها الميزة؟
+      label: Problem or need
+      description: What problem would this feature address?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: الاقتراح
-      description: صف السلوك المقترح والبدائل التي فكرت فيها.
+      label: Proposal
+      description: Describe the proposed behavior and alternatives you considered.
     validations:
       required: true
   - type: textarea
     id: impact
     attributes:
-      label: الأثر والاختبارات والتوثيق
-      description: اذكر الأثر على التوافق والأداء والأمن، وكيف ستختبر الميزة وتوثقها.
+      label: Impact, tests, and documentation
+      description: Describe compatibility, performance, and security impact, and how the feature would be tested and documented.
     validations:
       required: true

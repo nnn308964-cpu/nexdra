@@ -1,19 +1,19 @@
-# قواعد مشروع nexdra
+# Nexdra Project Rules
 
-- المشروع مرخّص بموجب **GNU GPLv3**.
-- أي نسخة معدّلة أو مشروع مشتق يتم توزيعه يجب أن يبقى مفتوح المصدر ومتوافقًا مع GPLv3.
-- عند نسخ المشروع أو اشتقاق مشروع منه، يجب إبقاء اسم **nexdra** وذكر رابط المستودع الأصلي: <https://github.com/nnn308964-cpu/nexdra>.
-- المساهمات مفتوحة للجميع، لكن مالك المشروع هو المراجع الوحيد وصاحب قرار الدمج.
-- تُقبل جميع أنواع التغييرات إذا اجتازت الاختبارات والمراجعة الشخصية للمالك.
-- فرع `main` محمي؛ لا دفع مباشر للمساهمين، ويجوز للمالك تجاوز الحماية عند الحاجة.
-- كل Pull Request يجب أن يصف التغيير وسببه، ويحتوي على اختبارات ناجحة، ويحدّث التوثيق عند الحاجة.
-- يمنع رفع كلمات المرور ومفاتيح API والأسرار والبيانات الخاصة وملفات البناء المؤقتة.
-- يمنع إضافة كود أو تبعيات من مشاريع أخرى.
-- يجب كتابة رسائل Commit واضحة، وتحديث التوثيق عند تغيّر السلوك أو الواجهة.
-- لا تُدمج التغييرات التي تفشل الاختبارات أو تخالف GPLv3 أو هذه القواعد.
-- لا تُنشر الثغرات الأمنية في Issues العامة؛ تستخدم بلاغات GitHub الأمنية الخاصة وفق `SECURITY.md`.
-- يُمنع الإساءة والتحرش والتمييز والتهديد؛ يحق للمالك إغلاق المحتوى المخالف وحظر المساهم عند التكرار أو الإساءة الشديدة.
-- يستخدم المشروع Semantic Versioning مع لاحقات `alpha` و`beta` و`rc`، مثل `0.13.0-alpha`.
-- يجب أن تنجح فحوص CI المطلوبة قبل الدمج: التنسيق، Clippy، الاختبارات، البناء، وفحص اتساق الإصدار.
-- تُستخدم قوالب Issues وPull Requests، ويجب حل محادثات المراجعة قبل الدمج.
-- تُستخدم وسوم GitHub بصيغة `vMAJOR.MINOR.PATCH`، وتُنشر نسخ alpha وbeta وrc كإصدارات pre-release.
+- The project is licensed under **GNU GPLv3**.
+- Any distributed modified version or derivative project must remain open source and compatible with GPLv3.
+- When copying or deriving from the project, retain the name **nexdra** and include the original repository link: <https://github.com/nnn308964-cpu/nexdra>.
+- Contributions are open to everyone, but the repository owner is the sole reviewer and merger.
+- All types of changes are accepted if they pass the tests and the owner's review.
+- The `main` branch is protected. Contributors may not push directly; the owner may bypass protection when necessary.
+- Every Pull Request must describe the change and its reason, include successful tests, and update documentation when needed.
+- Passwords, API keys, secrets, private data, and temporary build output must not be committed.
+- Third-party code or dependencies from other projects must not be added.
+- Commit messages must be clear, and documentation must be updated when behavior or interfaces change.
+- Changes that fail tests or violate GPLv3 or these rules must not be merged.
+- Security vulnerabilities must not be reported in public Issues; use GitHub's private security reporting process described in `SECURITY.md`.
+- Harassment, discrimination, threats, and abuse are prohibited. The owner may close violating content and ban contributors for repeated or severe misconduct.
+- The project uses Semantic Versioning with `alpha`, `beta`, and `rc` suffixes, such as `0.13.0-alpha`.
+- Required CI checks must pass before merging: formatting, Clippy, tests, build, and release-consistency checks.
+- Issues and Pull Request templates must be used, and review conversations must be resolved before merging.
+- GitHub tags use the `vMAJOR.MINOR.PATCH` format, and alpha, beta, and release-candidate versions are published as pre-releases.

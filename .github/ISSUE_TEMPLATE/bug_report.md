@@ -1,29 +1,29 @@
 ---
 name: Bug report
-about: بلاغ عن خطأ في nexdra
+about: Report a bug in nexdra
 title: "[Bug] "
 labels: bug
 assignees: ''
 ---
 
-## الوصف
+## Description
 
-## خطوات إعادة المشكلة
+## Steps to reproduce
 
 1.
 2.
 3.
 
-## البيئة
+## Environment
 
-- إصدار nexdra:
-- نظام التشغيل:
-- إصدار Rust/Python/Node إن كان متعلقًا بالمشكلة:
+- nexdra version:
+- Operating system:
+- Rust/Python/Node version, if relevant:
 
-## السلوك المتوقع
+## Expected behavior
 
-## السلوك الفعلي
+## Actual behavior
 
-## السجلات أو لقطات الإخراج
+## Logs or output
 
-<!-- أزل أي مفاتيح أو أسرار أو بيانات خاصة قبل الإرسال. -->
+<!-- Remove any keys, secrets, or private data before submitting. -->

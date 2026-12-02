@@ -2,20 +2,20 @@
 
 ## Our standard
 
-مشاركة الجميع مرحّب بها في مشروع **nexdra**، ويجب أن تكون جميع التفاعلات باحترام ومهنية وخالية من الإساءة والتحرش والتمييز والتهديد ونشر المعلومات الخاصة.
+Everyone is welcome to participate in **nexdra**. All interactions must remain respectful and professional, and must be free from abuse, harassment, discrimination, threats, and disclosure of private information.
 
-ينطبق هذا السلوك على Issues وPull Requests والمراجعات وأي مساحة مرتبطة بالمشروع.
+This standard applies to Issues, Pull Requests, reviews, and any other space associated with the project.
 
 ## Enforcement
 
-مالك المستودع هو المسؤول عن تطبيق هذه القواعد. يحق له:
+The repository owner is responsible for enforcing these rules. The owner may:
 
-- إغلاق المحتوى المخالف.
-- طلب تعديل أو إزالة محتوى غير مناسب.
-- تقييد أو حظر المساهم عند تكرار المخالفة أو وقوع إساءة شديدة.
+- Close violating content.
+- Request that inappropriate content be changed or removed.
+- Restrict or ban a contributor for repeated or severe misconduct.
 
-يجب أن تكون قرارات الإنفاذ متناسبة مع المخالفة، ويجوز لمالك المستودع إزالة أي محتوى يراه ضارًا بالمشروع أو مستخدميه.
+Enforcement decisions should be proportionate to the violation. The repository owner may remove content considered harmful to the project or its users.
 
 ## Reporting
 
-أبلغ عن مخالفات قواعد السلوك عبر Issue مع تجنّب نشر بيانات شخصية أو أسرار. بالنسبة للثغرات الأمنية، راجع [SECURITY.md](SECURITY.md).
+Report code-of-conduct violations through an Issue without sharing personal data or secrets. For security vulnerabilities, follow [SECURITY.md](SECURITY.md).

@@ -1,26 +1,26 @@
 name: Documentation
-description: أبلغ عن مشكلة أو نقص في توثيق nexdra
+description: Report a problem or omission in nexdra documentation
 title: "[Docs] "
 labels: [documentation]
 body:
   - type: input
     id: location
     attributes:
-      label: الصفحة أو الملف
+      label: Page or file
       placeholder: docs/...
     validations:
       required: true
   - type: textarea
     id: issue
     attributes:
-      label: المشكلة
-      description: ما المعلومات غير الصحيحة أو الناقصة؟
+      label: Problem
+      description: What information is incorrect or missing?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: الاقتراح
-      description: اقترح النص أو التغيير المطلوب.
+      label: Proposal
+      description: Suggest the required text or change.
     validations:
       required: false
