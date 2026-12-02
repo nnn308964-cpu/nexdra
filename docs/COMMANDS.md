@@ -1,0 +1,175 @@
+# Command reference
+
+Nexdra has three command surfaces:
+
+1. the **`nexdra` command line** (TypeScript CLI) — section 1;
+2. **slash commands** typed inside the interactive interface — section 2;
+3. the lower-level **`nexdra-host`** machine interface, and the Bootstrap/Bootloader scripts — sections 3 and 4.
+
+`nexdra help` prints the authoritative usage text of your build. Output conventions: commands that manage configuration print
+JSON; errors use the layout `error: <what> [CODE]` with optional `why:` and `next:` lines and exit non-zero.
+
+## 1. `nexdra` command line
+
+### Starting
+
+| Command | Purpose |
+|---|---|
+| `nexdra` | Interactive mode. Opens the full-screen workspace on a terminal that supports it, otherwise the classic interface. Needs a terminal |
+| `nexdra ui` | Force the full-screen workspace (falls back to the classic interface, with the reason, when the terminal cannot support it) |
+| `nexdra classic` / `nexdra --classic` | The classic line interface. Also `NEXDRA_UI=0` or `NEXDRA_CLASSIC=1` |
+| `nexdra version` | Print the version (source: the `VERSION` file) |
+| `nexdra help` | Usage text |
+
+Global flags: `--developer` (add engine lines to the output; same as `NEXDRA_VIEW=developer`) and `--standard`.
+
+### `nexdra run <prompt>`
+
+One non-interactive request.
+
+```
+nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME]
+           [--mode dynamic|ask|read] [--allow READ,WRITE,...] [--workspace DIR] [--state DIR] [--session ID]
+           [--max-steps N] [--deadline SECONDS] [--extensions DIR] [--skills DIR] [--agents DIR]
+           [--resume SESSION] [--providers FILE] [--register provider/model] [--config DIR]
+           [--no-stream] [--no-plan] [--all-tools] [--yes] [--json] [--developer]
+           [--context-tokens N] [--model-ranking]
+```
+
+| Option | Meaning |
+|---|---|
+| `--permission-mode` | Pin the permission mode for this run only ([MODES.md](MODES.md)) |
+| `--mode`, `--allow` | Traditional mode and allowed categories (apply to `traditional` and `hybrid`) |
+| `--workspace DIR` | The folder the agent works in (default: current directory) |
+| `--state DIR` | State directory (default `./.nexdra`) |
+| `--resume SESSION` | Continue the conversation of an earlier session |
+| `--no-plan` | Remove the rule that a plan must be submitted before changes. Only for a model you trust |
+| `--all-tools` | Offer every tool up front instead of discovery |
+| `--no-stream` | The reply arrives all at once |
+| `--yes` | Approve every approval request automatically. **Unsafe.** Without a terminal, requests are otherwise declined |
+| `--json` | Machine-readable JSON Lines output ([contracts](contracts/README.md)); never uses the workspace |
+| `--model-ranking` | Ask the model to order capability search results (one short call per new search, at most 20; also `NEXDRA_MODEL_RANKING=1`) |
+
+Exit status: 0 only when the outcome is `completed`; 3 otherwise; 1 for usage or startup errors.
+
+```sh
+nexdra run "summarise README.md" --workspace . --allow READ
+nexdra run "add a test for parse()" --permission-mode acs --json
+```
+
+### Providers and models
+
+| Command | Purpose |
+|---|---|
+| `nexdra provider add --name N --kind gemini\|openrouter\|openai\|anthropic\|groq\|ollama-cloud\|cloudflare\|custom [--account-id ID] [--base-url URL] [--key-env VAR \| --key-stdin] [--config DIR]` | Add a provider. `--account-id` is for Cloudflare. `--key-env` stores only a variable name; `--key-stdin` reads the key from standard input |
+| `nexdra provider list` / `remove --name N` | List or remove providers (removing also deletes its stored key) |
+| `nexdra models --provider N [--cached]` | Discover the models a provider offers |
+| `nexdra model select --provider N --model ID [--no-tools]` | Select the model; `--no-tools` marks one that cannot use tools |
+| `nexdra model show` | Show the selection |
+| `nexdra network [show]` / `set KEY VALUE` / `reset` | Timeouts, retries and continuation (`network.json`). Keys: `idle_timeout_s` (5–600), `total_factor` (1–60), `max_stream_s` (30–3600), `retries_same` (0–5), `continue_min_chars` (50–100000), `status_after_s` (1–60), `stream_fallback`, `partial_continue` (true/false) |
+| `nexdra config repair [--config DIR]` | Set aside a damaged config file and restore the last good copy |
+
+### Permissions (`acs`, `rules`)
+
+| Command | Purpose |
+|---|---|
+| `nexdra acs show [--agent NAME]` | Current mode, policy, active delegations |
+| `nexdra acs mode --to acs\|traditional\|hybrid --reason TEXT [--agent NAME]` | Change an agent's mode (revokes earlier grants) |
+| `nexdra acs new-agent-mode --to MODE --reason TEXT` | Mode given to agents created later |
+| `nexdra acs policy --reason TEXT [--auto-delegation on\|off] [--temporary on\|off] [--auto-categories READ,WRITE,..] [--auto-max-risk GREEN\|YELLOW\|RED] [--baseline CATS] [--default-duration S] [--max-duration S] [--max-active N] [--agent NAME]` | Change the ACS policy |
+| `nexdra acs plan --task TEXT [--agent NAME]` | Predict the capabilities a task will need and how each would be handled. Grants nothing |
+| `nexdra acs revoke --id ID --reason TEXT` / `revoke-all --reason TEXT` | Revoke delegations; a running session notices before its next action |
+| `nexdra acs audit [--limit N]` | The audit chain and whether `acs.json` matches it |
+| `nexdra acs adopt --reason TEXT` | Accept an `acs.json` edit made outside these commands |
+| `nexdra rules list\|validate\|reload\|audit` | Inspect rules |
+| `nexdra rules add --action allow\|prompt\|deny --category CAT --pattern GLOB --reason TEXT [--id ID] [--priority N]` | Add a rule (a reason is mandatory) |
+| `nexdra rules edit --id ID [--action A] [--category C] [--pattern P] [--priority N] [--reason TEXT]` | Edit a rule |
+| `nexdra rules delete\|disable --id ID --reason TEXT` / `enable --id ID` | Delete, disable or enable |
+
+Every permission change needs a reason and is audited. `auto_max_risk` is the highest risk tier ACS may grant by itself
+(default YELLOW; CRITICAL can never be automatic).
+
+### Extensibility
+
+| Command | Purpose |
+|---|---|
+| `nexdra features list` / `recover` | List feature packages; recover after an interrupted operation (damaged features are disabled, not deleted) |
+| `nexdra features validate\|install\|upgrade --path DIR` | Validate, install (disabled) or upgrade a package |
+| `nexdra features enable\|disable\|rollback\|remove --id ID` | Manage an installed package (`remove` is refused while others depend on it) |
+| `nexdra features registry-keygen --path PREFIX` | Create a signing key pair (`PREFIX.key.pem`, `PREFIX.pub.pem`) |
+| `nexdra features registry-index --path DIR [--sign-key KEY]` | Write `index.json` for a registry folder |
+| `nexdra features registry-add --id NAME --path DIR (--key PUB.pem \| --allow-unsigned)` / `registry-remove --id NAME` / `registry-list` | Manage local registries |
+| `nexdra features search --query WORDS` / `get --id ID [--version REQ] [--enable]` | Search and install from registries (checks SHA-256, installs dependencies first, undoes everything on failure) |
+| `nexdra hooks list [--extensions DIR]` | Hooks, run order, overlaps |
+| `nexdra hooks disable --id EXT:HOOK --reason TEXT --extensions DIR` / `enable --id EXT:HOOK` | Switch a hook off or on (audited; only you can) |
+
+### Conversations, sessions and recovery
+
+| Command | Purpose |
+|---|---|
+| `nexdra sessions [--state DIR]` | List sessions |
+| `nexdra conversations [--open ID] [--state DIR]` | List conversations, or show one as messages |
+| `nexdra inspect <session> [--state DIR] [--transcript]` | One session's record |
+| `nexdra rollback <session> [--path FILE] [--dry-run] [--state DIR]` | Undo the file changes made with the write tool (all, or one file) |
+| `nexdra recover [--state DIR]` | Report on and repair durable state |
+| `nexdra memory …` / `nexdra thinking …` | Non-interactive forms of `/memory` and `/thinking` (`--state`, `--conversation`, `--lang ar\|en`, `--limit`) |
+
+## 2. Slash commands (interactive)
+
+Type `/` for a filtered menu: Up/Down move, Enter runs, Tab completes, Esc closes. Anything that is not a slash command is a
+request to the agent. Requests in a row continue one conversation until `/new`.
+
+| Command | Purpose and syntax |
+|---|---|
+| `/help` | What you can do |
+| `/provider` | Wizard: add a provider (type, name, URL, key; Cloudflare asks for the account id) |
+| `/providers`, `/remove` | List providers; remove one and its stored key |
+| `/models` | Choose a model. Subcommands: `card <id>`, `compare <a> <b>`, `discover`, `refresh`, `filter`, `free`, `economical`, `local`, `list`, `benchmark <id>` |
+| `/model [provider/]id` | Show the selected model, or set it (an unlisted model is unverified until a request succeeds) |
+| `/allow [CATS]` | Show or set allowed categories, for example `/allow READ,WRITE` (traditional and hybrid modes) |
+| `/mode [dynamic\|ask\|read]` | Show or set the traditional mode |
+| `/permission [acs\|traditional\|hybrid -- why]` | Show or change the permission mode; the reason after `--` is required |
+| `/rules` | `list`, `allow\|prompt\|deny CATEGORY PATTERN [priority=N] -- reason`, `edit`, `delete`, `enable`, `disable`, `validate`, `reload`, `audit` |
+| `/capabilities <task>` | Predict the capabilities a task needs and how each would be handled (grants nothing) |
+| `/workspace [DIR]` | Show or set the working directory |
+| `/new` | New conversation (the agent forgets the current one) |
+| `/conversations`, `/resume` | List past conversations; pick one to read and continue |
+| `/diff` | Show what the agent changed in the last request (a diff per file, while files still match what the agent wrote) |
+| `/rollback [preview]` | Undo the last request's write-tool changes; `preview` lists them first |
+| `/deps`, `/deps install <name>`, `/deps verify <name>` | Dependencies and what they enable |
+| `/activity [on\|off\|clear]` | What the agent is doing |
+| `/context [all\|usage\|breakdown\|driver\|limits\|cloud\|history\|optimize]` | Where the context budget goes (local, read-only, no model call) |
+| `/memory [stats\|search <q>\|recent\|retrieved\|inspect <id>\|sources\|health]` | What Nexdra remembers (local, read-only) |
+| `/thinking [summary\|plan\|steps\|tools\|context\|tokens\|history]` | What the agent did, from observed events only (local) |
+| `/resource [register\|inspect\|usage\|advance\|activate\|disable\|enable\|revoke\|remove\|audit\|rules]` | Resources (no adapter ships; see [FEATURES.md](FEATURES.md)) |
+| `/secrets` | Secrets are referenced by alias and never shown |
+| `/intent` | How requests were routed (recorded decisions, no request text) |
+| `/clear`, `/exit` | Clear the screen; quit (Ctrl-D also quits) |
+
+Interactive behaviour: Enter sends; a multi-line paste arrives as one block; Up/Down recall history (persisted in
+`<config>/history`, `NEXDRA_NO_HISTORY=1` disables); Ctrl-C cancels the running request. Approval questions offer: decline,
+approve once, or (only when a whole category was missing from the session) approve that category for the session. When a
+run fails in a way with a known workaround, Nexdra offers it as a choice (no plan requirement, no streaming, continue where it
+stopped, try again). After `/permission`, `/allow`, `/mode` or `/rules` the last capability plan is re-made and compared.
+Workspace extras: mouse wheel (`NEXDRA_MOUSE=1`), plan preview before each request (`NEXDRA_PLAN_PREVIEW=1`).
+
+## 3. `nexdra-host`
+
+The machine interface; output is JSON Lines. `nexdra-host run --prompt TEXT --workspace DIR [options]` is what `nexdra run`
+calls. Other commands: `version`, `sessions`, `conversations [--open ID]`, `inspect`, `provider`, `models`, `model`, `rules`,
+`config`, `features`, `hooks`, `acs`, `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`.
+`nexdra-recover report|sessions|session <state>` needs only the state folder. The contract is in
+[contracts/README.md](contracts/README.md).
+
+## 4. Bootstrap and Bootloader
+
+`sh START-NEXDRA-UNIX.sh [options] [-- Bootloader arguments]`; see [INSTALLATION.md](INSTALLATION.md#21-run-from-the-package-portable-or-installed)
+for the option table. Bootloader commands (`--command`): `start`, `menu`, `doctor`, `status`, `build`, `test`, `instances`,
+`stop`, `drain`, `resume`, `maintenance`, `maintenance-exit`, `attach`, `recovery`, `restore`, `lkg`, `version`; the menu also
+offers `repair` and `rebuild`.
+
+## 5. Restrictions
+
+- Interactive commands need a terminal; without one questions are declined (`--yes` approves everything).
+- Changing permission mode, policy or rules is possible only through these commands; the model cannot do it.
+- `nexdra diff` is not a top-level command; use `/diff` or `nexdra-host diff --session ID`.

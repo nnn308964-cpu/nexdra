@@ -1,0 +1,13 @@
+{
+  "module_id": "fixture-typescript",
+  "name": "Fixture TypeScript Module",
+  "version": "0.1.0",
+  "type": "tool",
+  "runtime": "typescript",
+  "contract_version": "1",
+  "permissions": ["READ"],
+  "events_published": [],
+  "events_subscribed": [],
+  "dependencies": [],
+  "entrypoint": "main.ts"
+}

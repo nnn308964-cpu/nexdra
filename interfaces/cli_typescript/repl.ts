@@ -1,0 +1,897 @@
+// Interactive mode: a prompt with a live slash-command menu, provider/model management and chat turns.
+// Every action goes through nexdra-host; this file holds no policy and never stores or prints an API key.
+
+import { existsSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { hostCall, type HostReply } from "./host.ts";
+import { renderCommandError, renderDiff } from "./render.ts";
+import { MAX_RERUNS, nextArgs, offerFor, type Choice } from "./offers.ts";
+import { runSession, statusAfterSeconds, type SessionParams, type SessionOutcome } from "./session.ts";
+import { ServeConnection } from "./serveclient.ts";
+import type { Command } from "./menu.ts";
+import { pick, readLine, readSecret, type Terminal } from "./tui.ts";
+import type { HostLine } from "./render.ts";
+import { ActivityMonitor } from "./activity.ts";
+import { appendHistory } from "./history.ts";
+import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
+import { dirname, join as joinPath } from "node:path";
+
+export const COMMANDS: Command[] = [
+  { name: "/help", description: "Show what you can do" },
+  { name: "/provider", description: "Add an AI provider (Gemini, OpenRouter, OpenAI, Anthropic, Groq, Ollama Cloud, Cloudflare, custom)" },
+  { name: "/providers", description: "List the configured providers" },
+  { name: "/models", description: "Choose a model; or: card <id> | compare <a> <b> | discover | refresh | filter | free | economical | local | list | benchmark <id>" },
+  { name: "/model", description: "Show the selected model (or /model [provider/]id to set it)", takesArgs: true },
+  { name: "/remove", description: "Remove a provider and its stored key" },
+  { name: "/allow", description: "Show or set the agent's permissions, e.g. /allow READ,WRITE", takesArgs: true },
+  { name: "/workspace", description: "Show or set the working directory", takesArgs: true },
+  { name: "/new", description: "Start a new conversation (the agent forgets the current one)" },
+  { name: "/conversations", description: "List your conversations, pick one to read and continue" },
+  { name: "/resume", description: "Same as /conversations" },
+  { name: "/mode", description: "Traditional modes: dynamic, ask or read (apply when the agent runs in traditional or hybrid permission mode)", takesArgs: true },
+  { name: "/capabilities", description: "Predict which capabilities a task will need and how each would be handled: /capabilities <task>", takesArgs: true },
+  { name: "/permission", description: "The agent's permission mode (acs, traditional, hybrid): show, or /permission acs|traditional|hybrid -- why", takesArgs: true },
+  { name: "/rules", description: "Policy rules (each has a reason): list, allow|prompt|deny, edit, delete, enable, disable, validate, reload, audit", takesArgs: true },
+  { name: "/diff", description: "Show what the agent changed in the last request (a diff per file)" },
+  { name: "/rollback", description: "Undo the file changes the agent made in the last request (/rollback preview to see them first)", takesArgs: true },
+  { name: "/deps", description: "Dependencies and what they enable: /deps, /deps install <name>, /deps verify <name>", takesArgs: true },
+  { name: "/activity", description: "What the agent is doing: /activity, /activity on|off, /activity clear", takesArgs: true },
+  { name: "/context", description: "Where the context goes: /context, then all|usage|breakdown|driver|limits|cloud|history|optimize (local, read-only, no model call)", takesArgs: true },
+  { name: "/memory", description: "What Nexdra remembers: /memory, then stats|search <q>|recent|retrieved|inspect <id>|sources|health (local, read-only, no model call)", takesArgs: true },
+  { name: "/thinking", description: "What the agent did: /thinking, then summary|plan|steps|tools|context|tokens|history (observed events only; local, no model call)", takesArgs: true },
+  { name: "/resource", description: "Resources (mailboxes, repositories, APIs…): /resource, then register|inspect|usage|advance|activate|disable|enable|revoke|remove|audit|rules (local, no model call)", takesArgs: true },
+  { name: "/secrets", description: "Secrets are referenced by alias and never shown (stored encrypted; values are never shown)", takesArgs: true },
+  { name: "/intent", description: "How requests were routed: /intent shows recorded routing decisions (local, no model call)", takesArgs: true },
+  { name: "/clear", description: "Clear the screen" },
+  { name: "/exit", description: "Quit" },
+];
+
+const KINDS = [
+  { label: "gemini", description: "Google Gemini API" },
+  { label: "openrouter", description: "OpenRouter (many models, one key)" },
+  { label: "openai", description: "OpenAI API" },
+  { label: "anthropic", description: "Anthropic API" },
+  { label: "groq", description: "Groq (fast hosted open models)" },
+  { label: "ollama-cloud", description: "Ollama Cloud (ollama.com, needs an Ollama API key)" },
+  { label: "cloudflare", description: "Cloudflare Workers AI (needs your account id and an API token)" },
+  { label: "custom", description: "Any OpenAI-compatible endpoint (you give the URL)" },
+];
+
+export type Mode = "dynamic" | "ask" | "read";
+export const MODES: { label: Mode; description: string }[] = [
+  { label: "dynamic", description: "Default. Write and run build/test tools inside the workspace are approved automatically and logged; riskier things still ask you" },
+  { label: "ask", description: "Read only; every write or command asks you first" },
+  { label: "read", description: "Read only; the agent cannot write or run anything" },
+];
+
+export type ReplState = {
+  term: Terminal;
+  out: NodeJS.WritableStream;
+  err: NodeJS.WritableStream;
+  config?: string;
+  workspace: string;
+  state?: string;
+  allow: string[];
+  history: string[];
+  /** Where history is saved between runs (unset: not saved). */
+  historyFile?: string;
+  /** How the agent gets permissions in the traditional modes. Dynamic when unset. */
+  mode?: Mode;
+  /** /allow or /mode was used: only then are the traditional flags sent (they do not apply to an ACS agent). */
+  traditionalSet?: boolean;
+  /** The agent's profile (permission settings) this conversation uses. The host's default when unset. */
+  agent?: string;
+  /** Session whose saved conversation the next request continues. */
+  resume?: string;
+  /** Told when a request starts and ends (the Bootloader link waits for the end of a task before a graceful shutdown). */
+  onBusy?: (busy: boolean) => void;
+  /** False while the Bootloader has put this instance in drain or maintenance: new requests are refused. */
+  accepting?: () => boolean;
+  /** The last capability plan shown (task and text). It is re-made when a permission setting changes. */
+  lastPlan?: { task: string; text: string };
+  /** What the host reported for each request (/activity). Created on first use. */
+  monitor?: ActivityMonitor;
+  /** The long-lived `serve` connection requests run on (created on first request; closed when the REPL ends). */
+  serveConn?: ServeConnection;
+};
+
+export type Deps = {
+  hostCall: (args: string[], stdin?: string) => HostReply;
+  runSession: (p: SessionParams) => Promise<SessionOutcome>;
+  /** The serve connection to run a request on, or undefined to use a one-shot `run` process. */
+  serve?: (s: ReplState) => ServeConnection | undefined;
+};
+
+/** Requests run on one `nexdra-host serve` process per state directory (durable journal, per-request cancel and approvals).
+ * NEXDRA_NO_SERVE=1 keeps the one-process-per-request behaviour. */
+let centralState: string | undefined;
+export function serveFor(s: ReplState): ServeConnection | undefined {
+  if (process.env.NEXDRA_NO_SERVE) return undefined;
+  // The host decides where state lives (never the current directory); ask it once instead of guessing.
+  let state = s.state ? resolve(s.state) : centralState;
+  if (!state) {
+    const r = hostCall(["paths"]);
+    if (!r.ok || typeof r.line?.root !== "string") return undefined;
+    state = centralState = String(r.line.root);
+  }
+  if (s.serveConn && s.serveConn.alive && s.serveConn.stateDir === state) return s.serveConn;
+  s.serveConn?.close();
+  s.serveConn = new ServeConnection(state);
+  return s.serveConn;
+}
+export const realDeps: Deps = { hostCall, runSession, serve: serveFor };
+
+const cfg = (s: ReplState): string[] => (s.config ? ["--config", s.config] : []);
+const say = (s: ReplState, text: string) => s.out.write(text + "\n");
+const arr = (v: unknown): HostLine[] => (Array.isArray(v) ? (v as HostLine[]) : []);
+
+function yesNo(v: unknown): string {
+  return v === true ? "yes" : v === false ? "no" : "unknown";
+}
+
+async function ask(s: ReplState, prompt: string, fallback = ""): Promise<string | null> {
+  const r = await readLine(s.term, { prompt, commands: [] });
+  if (r.kind !== "line") return null;
+  return r.text.trim() || fallback;
+}
+
+export async function listProviders(s: ReplState, d: Deps): Promise<HostLine[]> {
+  const r = d.hostCall(["provider", "list", ...cfg(s)]);
+  if (!r.ok) {
+    say(s, renderCommandError(String(r.error)));
+    return [];
+  }
+  return arr(r.line?.providers);
+}
+
+async function choose(s: ReplState, d: Deps, title: string): Promise<string | null> {
+  const ps = await listProviders(s, d);
+  if (ps.length === 0) {
+    say(s, "No providers yet. Add one with /provider.");
+    return null;
+  }
+  if (ps.length === 1) return String(ps[0].name);
+  return pick(s.term, title, ps.map((p) => ({ label: String(p.name), description: `${String(p.kind)}${p.selected ? " (selected)" : ""}`, value: String(p.name) })));
+}
+
+export async function showProviders(s: ReplState, d: Deps): Promise<void> {
+  const ps = await listProviders(s, d);
+  if (ps.length === 0) return say(s, "No providers configured. Add one with /provider, or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL in the environment.");
+  for (const p of ps) say(s, `  ${p.selected ? "*" : " "} ${String(p.name).padEnd(16)} ${String(p.kind).padEnd(11)} key: ${String(p.key)}  ${String(p.base_url)}`);
+}
+
+export async function addProvider(s: ReplState, d: Deps): Promise<void> {
+  const kind = await pick(s.term, "Provider type:", KINDS.map((k) => ({ ...k, value: k.label })));
+  if (!kind) return say(s, "Cancelled.");
+  const name = await ask(s, `Name for this provider [${kind}]: `, kind);
+  if (name === null) return say(s, "Cancelled.");
+  const args = ["provider", "add", "--name", name, "--kind", kind, ...cfg(s)];
+  if (kind === "cloudflare") {
+    const id = await ask(s, "Cloudflare account id (32 characters, from the dashboard): ");
+    if (!id) return say(s, "Cancelled.");
+    args.push("--account-id", id.trim());
+  }
+  const url = kind === "cloudflare" ? "" : await ask(s, kind === "custom" ? "Base URL (https://..., or http://localhost...): " : "Base URL [Enter for the standard endpoint]: ");
+  if (url === null || (kind === "custom" && !url)) return say(s, kind === "custom" ? "Cancelled: a custom provider needs a URL." : "Cancelled.");
+  if (url) args.push("--base-url", url);
+  const how = await pick(s.term, "API key:", [
+    { label: "Paste it now", description: "stored in your Nexdra config folder (owner-only file); never shown again", value: "paste" },
+    { label: "Use an environment variable", description: "only the variable's name is stored; you keep the key", value: "env" },
+  ]);
+  if (!how) return say(s, "Cancelled.");
+  let stdin: string | undefined;
+  if (how === "paste") {
+    const key = await readSecret(s.term, "Paste the key (it will not be shown): ");
+    if (!key) return say(s, "Cancelled.");
+    args.push("--key-stdin");
+    stdin = key + "\n";
+  } else {
+    const v = await ask(s, "Variable name (e.g. GEMINI_API_KEY): ");
+    if (!v) return say(s, "Cancelled.");
+    args.push("--key-env", v);
+  }
+  const r = d.hostCall(args, stdin);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  say(s, `Added provider "${name}" (key: ${String(r.line?.key)}).`);
+  const next = await pick(s.term, "Discover its models now?", [
+    { label: "Yes", value: true },
+    { label: "Later", value: false },
+  ]);
+  if (next) await chooseModel(s, d, name);
+}
+
+export async function removeProvider(s: ReplState, d: Deps): Promise<void> {
+  const name = await choose(s, d, "Remove which provider?");
+  if (!name) return;
+  const sure = await pick(s.term, `Remove "${name}" and its stored key?`, [
+    { label: "No, keep it", value: false },
+    { label: "Yes, remove", value: true },
+  ]);
+  if (!sure) return say(s, "Kept.");
+  const r = d.hostCall(["provider", "remove", "--name", name, ...cfg(s)]);
+  say(s, r.ok ? `Removed "${name}".` : renderCommandError(String(r.error)));
+}
+
+type ModelPick = { kind: "model"; m: Record<string, unknown> } | { kind: "refresh" } | { kind: "manual" };
+
+async function manualModel(s: ReplState, d: Deps, p: string, known: string[] | null): Promise<void> {
+  const id = (await ask(s, `Model ID on ${p}: `))?.trim();
+  if (!id) return say(s, "No change.");
+  if (known && !known.includes(id)) say(s, `note: "${id}" is not in ${p}'s list. It is used exactly as typed; nothing is substituted, and its capabilities (tools, images, streaming) are not verified.`);
+  else if (!known) say(s, "note: the model list could not be read, so this ID and its capabilities are not verified.");
+  await selectModel(s, d, p, id);
+}
+
+/** Discover, search (type to filter), refresh, or type an ID by hand. The current selection only changes when the
+ * person picks something; failures offer a retry or manual entry, and no other model is ever substituted. */
+export async function chooseModel(s: ReplState, d: Deps, provider?: string): Promise<void> {
+  const p = provider ?? (await choose(s, d, "Which provider?"));
+  if (!p) return;
+  for (;;) {
+    say(s, `Asking ${p} for its models...`);
+    const r = d.hostCall(["models", "--provider", p, ...cfg(s)]);
+    if (!r.ok) {
+      say(s, renderCommandError(String(r.error)));
+      const next = await pick(s.term, "What now?", [
+        { label: "Retry", value: "retry" },
+        { label: "Enter a model ID manually", value: "manual" },
+        { label: "Cancel (keep the current model)", value: "cancel" },
+      ]);
+      if (next === "retry") continue;
+      if (next === "manual") await manualModel(s, d, p, null);
+      else say(s, "No change.");
+      return;
+    }
+    if (r.line?.problem) say(s, `note: ${String(r.line.problem)}`);
+    const models = arr(r.line?.models);
+    say(s, models.length === 0 ? `${p} returned no models.` : `${models.length} models. Type to search by id or name.`);
+    const items: { label: string; description?: string; value: ModelPick }[] = [
+      ...models.map((m) => ({
+        label: String(m.model_id),
+        description: `${m.display_name && m.display_name !== m.model_id ? `${String(m.display_name)} · ` : ""}context ${m.context_tokens ?? "?"} · tools ${m.tools === undefined ? "unknown" : yesNo(m.tools)}`,
+        value: { kind: "model", m } as ModelPick,
+      })),
+      { label: "[Refresh the list]", description: "ask the provider again", value: { kind: "refresh" } },
+      { label: "[Enter a model ID manually]", description: "for a model that is not listed", value: { kind: "manual" } },
+    ];
+    const chosen = await pick(s.term, `Model on ${p}:`, items);
+    if (!chosen) return say(s, "No change.");
+    if (chosen.kind === "refresh") continue;
+    if (chosen.kind === "manual") return manualModel(s, d, p, models.map((m) => String(m.model_id)));
+    return selectModel(s, d, p, String(chosen.m.model_id), chosen.m.tools === false);
+  }
+}
+
+export async function selectModel(s: ReplState, d: Deps, provider: string, model: string, noTools = false): Promise<void> {
+  const r = d.hostCall(["model", "select", "--provider", provider, "--model", model, ...(noTools ? ["--no-tools"] : []), ...cfg(s)]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  say(s, `Selected ${provider}/${model}.`);
+  if (noTools) say(s, "warning: this model is reported as not supporting tools; the agent needs tool calls, so runs will probably be refused.");
+}
+
+export async function modelCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  if (arg) {
+    const [a, b] = arg.includes("/") ? [arg.slice(0, arg.indexOf("/")), arg.slice(arg.indexOf("/") + 1)] : [undefined, arg];
+    const provider = a ?? (await choose(s, d, "Which provider?"));
+    if (!provider) return;
+    return selectModel(s, d, provider, b);
+  }
+  const r = d.hostCall(["model", "show", ...cfg(s)]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const l = r.line!;
+  if (l.env_override) say(s, `The environment variable NEXDRA_PROVIDER=${String(l.env_override)} is set and takes priority over any saved selection.`);
+  say(s, l.provider ? `Selected model: ${String(l.provider)}/${String(l.model)}` : "No model selected. Use /models to discover and choose one.");
+}
+
+export function allowCommand(s: ReplState, arg: string): void {
+  if (!arg) return say(s, `The agent may: ${s.allow.join(", ")}. Change with /allow READ,WRITE,... (names as in the permission list).`);
+  const parts = arg.split(/[,\s]+/).filter(Boolean).map((x) => x.toUpperCase());
+  if (!parts.every((x) => /^[A-Z_]+$/.test(x))) return say(s, "Permissions are names such as READ, WRITE, EXECUTE (comma separated).");
+  s.allow = parts;
+  s.traditionalSet = true;
+  say(s, `The agent may now: ${parts.join(", ")}. The runtime still asks you before anything that needs approval.`);
+  if (parts.some((x) => ["EXECUTE", "DELETE", "INSTALL", "NETWORK", "ADMINISTRATION", "ACCESS_SECRET", "EXTERNAL_SIDE_EFFECT"].includes(x))) say(s, "note: these permissions let the agent act beyond reading and writing files; grant only what the task needs.");
+}
+
+export function workspaceCommand(s: ReplState, arg: string): void {
+  if (!arg) return say(s, `Workspace: ${s.workspace}`);
+  const dir = resolve(s.workspace, arg);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(s, renderCommandError(`${dir} is not a directory`));
+  s.workspace = dir;
+  say(s, `Workspace: ${dir}`);
+}
+
+function depsEnv(s: ReplState, d: Deps): DepsEnv {
+  return { term: s.term, say: (t) => say(s, t), hostCall: (a) => d.hostCall(a), declinedFile: s.historyFile ? joinPath(dirname(s.historyFile), "deps-declined") : undefined };
+}
+
+async function depsCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  const [sub, name] = arg.split(/\s+/).filter(Boolean);
+  const e = depsEnv(s, d);
+  if (!sub) return showDeps(e);
+  if (sub === "install" || sub === "verify") {
+    const all = loadDeps(e.hostCall);
+    const dep = all?.find((x) => x.id === name);
+    if (!dep) return say(s, `Usage: /deps ${sub} <name>  (names: ${(all ?? []).map((x) => x.id).join(", ")})`);
+    if (dep.active) return say(s, `${dep.id}: working (${dep.detail}).`);
+    if (sub === "verify") return say(s, `${dep.id}: still ${dep.state}: ${dep.detail}${dep.functional_error ? ` (${dep.functional_error})` : ""}`);
+    return offerOne(e, dep);
+  }
+  say(s, "Usage: /deps | /deps install <name> | /deps verify <name>");
+}
+
+export function activityCommand(s: ReplState, arg: string): void {
+  const m = (s.monitor ??= new ActivityMonitor());
+  switch (arg.trim()) {
+    case "":
+      for (const l of m.render()) say(s, l);
+      break;
+    case "on":
+      m.enabled = true;
+      m.live = true;
+      say(s, "Activity monitor on: each operation's state is shown as it changes (real host events only).");
+      break;
+    case "off":
+      m.live = false;
+      m.enabled = false;
+      m.clear();
+      say(s, "Activity monitor off: nothing is recorded or shown.");
+      break;
+    case "clear":
+      m.clear();
+      say(s, "Activity record cleared.");
+      break;
+    default:
+      say(s, "Usage: /activity | /activity on | /activity off | /activity clear");
+  }
+}
+
+export function help(s: ReplState): void {
+  say(s, "Type a request to run the agent, or / to see the commands:");
+  for (const c of COMMANDS) say(s, `  ${c.name.padEnd(11)} ${c.description}`);
+  say(s, "Requests in a row continue the same conversation until you use /new. Ctrl-C cancels a running request; Ctrl-D or /exit quits.");
+}
+
+export async function hasModel(s: ReplState, d: Deps): Promise<boolean> {
+  if ((process.env.NEXDRA_PROVIDER ?? "") !== "") return true;
+  const r = d.hostCall(["model", "show", ...cfg(s)]);
+  return r.ok && !!r.line?.provider;
+}
+
+/** The host arguments for one request. Shared by the classic REPL and the full-screen workspace so both behave the same. */
+export function chatHostArgs(s: ReplState, prompt: string): string[] {
+  const hostArgs = ["--prompt", prompt, "--workspace", s.workspace, ...(s.traditionalSet ? ["--allow", s.allow.join(","), "--mode", s.mode ?? "dynamic"] : []), ...(s.agent ? ["--agent", s.agent] : []), ...cfg(s)];
+  if (s.state) hostArgs.push("--state", s.state);
+  if (s.resume) hostArgs.push("--resume", s.resume);
+  return hostArgs;
+}
+
+export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void> {
+  if (!(await hasModel(s, d))) return say(s, "No model is selected yet. Add a provider with /provider, then choose a model with /models (or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL).");
+  // Without an explicit /allow or /mode the host applies the agent's own permission mode (ACS for a new agent).
+  const hostArgs = chatHostArgs(s, prompt);
+  if (planPreviewEnabled()) say(s, capabilityPlanText(s, d, prompt).text);
+  const approve = async (line: HostLine): Promise<boolean | "session"> => {
+    const cat = String(line.category ?? "");
+    const items: { label: string; value: boolean | "session" }[] = [
+      { label: "Decline", value: false },
+      { label: "Approve this once", value: true },
+    ];
+    // "For this session" is only offered when the only thing missing is a permission the agent may ask for.
+    if (String(line.reason ?? "").includes("not in this session's permissions")) items.push({ label: `Approve ${cat} for the rest of this session`, value: "session" });
+    const r = await pick(s.term, "Approve?", items);
+    return r ?? false;
+  };
+  const question = async (line: HostLine): Promise<string[]> => {
+    const opts = Array.isArray(line.options) ? (line.options as unknown[]).map(String) : [];
+    const r = await pick(s.term, String(line.question ?? "Question"), opts.map((o) => ({ label: o, value: o })));
+    return r === null ? [] : [r];
+  };
+  const after = statusAfterSeconds(d.hostCall(["network", "show", ...cfg(s)]));
+  const mon = (s.monitor ??= new ActivityMonitor());
+  let out = await d.runSession({ hostArgs, json: false, yes: false, ask: approve, question, stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
+  // A failure may come with a workaround (no plan, no streaming, try again). The person is asked; nothing is applied
+  // on their behalf, and the choice lasts for this request only.
+  const used: string[] = [];
+  let args = hostArgs;
+  for (let round = 0; round < MAX_RERUNS; round++) {
+    const offer = offerFor(out.result, used);
+    if (!offer) break;
+    const items = [{ label: "No, leave it", value: null as Choice | null }, ...offer.choices.map((c) => ({ label: c.label, description: c.description, value: c as Choice | null }))];
+    say(s, offer.notice);
+    const picked = await pick(s.term, offer.question, items);
+    if (!picked) break;
+    used.push(...picked.extra);
+    args = nextArgs(args, picked, out.result);
+    out = await d.runSession({ hostArgs: args, json: false, yes: false, ask: approve, question, stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
+  }
+  if (out.code !== 0 && out.code !== 3) say(s, `(exit status ${out.code})`);
+  // The next request continues this conversation. A failed start (no result) keeps the previous one.
+  const id = out.result?.session_id;
+  if (typeof id === "string" && id) s.resume = id;
+}
+
+/** Text of the capability plan for a task (a prediction from the task text and the real ACS policy; it grants nothing). */
+export function capabilityPlanText(s: ReplState, d: Deps, task: string): { ok: boolean; text: string } {
+  const agent = s.agent ? ["--agent", s.agent] : [];
+  const r = d.hostCall(["acs", "plan", "--task", task.trim(), ...agent, ...cfg(s)]);
+  if (!r.ok || !r.line) return { ok: false, text: renderCommandError(String(r.error)) };
+  const how: Record<string, string> = { baseline: "available now", automatic: "granted automatically when needed", approval_required: "you will be asked", never_delegable: "never delegated (refused)", traditional_rules: "decided by categories, rules and approvals" };
+  const out = [`Capability plan (${String(r.line.mode)} mode) for: ${String(r.line.task)}`];
+  const remember = (text: string) => { s.lastPlan = { task: task.trim(), text }; };
+  for (const i of arr(r.line.items)) out.push(`  ${String(i.risk).padEnd(8)} ${String(i.capability).padEnd(18)} ${how[String(i.disposition)] ?? String(i.disposition)}\n           ${String(i.operation)}; scope: ${String(i.scope)}\n           ${String(i.why)}`);
+  out.push(String(r.line.note ?? ""));
+  remember(out.join("\n"));
+  return { ok: true, text: out.join("\n") };
+}
+
+/** Commands that change what the agent may do: after one of them the last capability plan is made again, so it never goes stale. */
+const PERMISSION_COMMANDS = new Set(["/permission", "/allow", "/mode", "/rules"]);
+
+/** Re-makes the last capability plan (if one was shown) and says whether it changed. Nothing is granted by this. */
+export function refreshPlan(s: ReplState, d: Deps, why: string): void {
+  const last = s.lastPlan;
+  if (!last) return;
+  const fresh = capabilityPlanText(s, d, last.task);
+  if (!fresh.ok) return say(s, `The capability plan could not be re-made after ${why}: ${fresh.text}`);
+  if (fresh.text === last.text) return say(s, `Capability plan re-checked after ${why}: unchanged for "${last.task}".`);
+  say(s, `The capability plan changed after ${why}:`);
+  say(s, fresh.text);
+}
+
+/** NEXDRA_PLAN_PREVIEW=1 shows the plan before each request. Off by default: it adds a screenful to every message. */
+export function planPreviewEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NEXDRA_PLAN_PREVIEW === "1";
+}
+
+export function capabilitiesCommand(s: ReplState, d: Deps, arg: string): void {
+  if (!arg.trim()) return say(s, "Usage: /capabilities <what you want done>   (a prediction; nothing is granted)");
+  say(s, capabilityPlanText(s, d, arg).text);
+}
+
+export async function permissionCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  const sep = arg.indexOf(" -- ");
+  const head = (sep >= 0 ? arg.slice(0, sep) : arg).trim().toLowerCase();
+  const reason = sep >= 0 ? arg.slice(sep + 4).trim() : "";
+  const agent = s.agent ? ["--agent", s.agent] : [];
+  if (!head || head === "show") {
+    const r = d.hostCall(["acs", "show", ...agent, ...cfg(s)]);
+    if (!r.ok || !r.line) return say(s, renderCommandError(String(r.error)));
+    const l = r.line;
+    say(s, `Permission mode: ${String(l.mode)} (agent ${String(l.agent)}${l.migrated ? ", kept from before ACS existed" : ""}).`);
+    say(s, "acs = the agent asks for scoped, temporary capabilities within your policy; traditional = categories and approvals; hybrid = both must allow.");
+    say(s, "Change with /permission acs|traditional|hybrid -- why. The change applies from the next request and every earlier grant is revoked.");
+    return;
+  }
+  if (!["acs", "traditional", "hybrid"].includes(head)) return say(s, "Permission modes: acs, traditional, hybrid.");
+  if (!reason) return say(s, "A change needs a reason: /permission " + head + " -- why you are changing it");
+  const r = d.hostCall(["acs", "mode", "--to", head, "--reason", reason, ...agent, ...cfg(s)]);
+  say(s, r.ok ? `Permission mode is now ${head}. Applies from the next request; earlier delegations are revoked.` : renderCommandError(String(r.error)));
+}
+
+export async function modeCommand(s: ReplState, arg: string): Promise<void> {
+  let m: string | null = arg.trim().toLowerCase();
+  if (!m) {
+    say(s, `Mode: ${s.mode ?? "dynamic"}.`);
+    m = await pick(s.term, "Choose a mode", MODES.map((x) => ({ label: x.label, description: x.description, value: x.label as string })));
+    if (!m) return say(s, "No change.");
+  }
+  const found = MODES.find((x) => x.label === m);
+  if (!found) return say(s, "Modes: dynamic, ask, read.");
+  s.mode = found.label;
+  s.traditionalSet = true;
+  say(s, `Mode is now ${found.label}. ${found.description}.`);
+  if (found.label === "dynamic") say(s, "Dynamic Mode never widens beyond the workspace and still asks about deletion, network, installs and commands it cannot analyze; every automatic approval is shown and logged.");
+}
+
+const RULE_CATEGORIES = ["WRITE", "EXECUTE", "DELETE", "INSTALL", "NETWORK", "EXTERNAL_SIDE_EFFECT", "READ"];
+
+const RULES_USAGE = [
+  "Rules: every rule is an action, a category, a pattern and a REASON. A rule without a reason is refused.",
+  "  /rules                                  list the rules, then a menu",
+  "  /rules allow|prompt|deny CATEGORY PATTERN [priority=N] [id=NAME] -- why this rule exists",
+  "  /rules edit ID [pattern=..] [action=..] [category=..] [priority=N] [-- new reason]",
+  "  /rules delete ID -- why it is being removed      /rules disable ID -- why      /rules enable ID",
+  "  /rules validate | reload | audit",
+  "A pattern uses * and ? and is matched against each command segment or a resolved path. Rules apply to the next request.",
+].join("\n");
+
+function showRules(s: ReplState, line: HostLine): void {
+  const rules = arr(line.rules);
+  if (line.source && line.source !== "file") say(s, `(rules from: ${String(line.source)})`);
+  for (const w of Array.isArray(line.warnings) ? (line.warnings as unknown[]) : []) say(s, `warning: ${String(w)}`);
+  if (rules.length === 0) return say(s, "No rules.");
+  for (const r of rules) {
+    say(s, `  ${r.enabled ? "on " : "off"} ${String(r.id)}  ${String(r.action)} ${String(r.category)} ${String(r.pattern)}  (priority ${String(r.priority)}, ${String(r.source)})`);
+    say(s, `        why: ${String(r.reason)}`);
+  }
+}
+
+export async function rulesCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  const run = (args: string[]) => d.hostCall(["rules", ...args, ...cfg(s)]);
+  const sep = arg.indexOf(" -- ");
+  const head = (sep >= 0 ? arg.slice(0, sep) : arg).trim();
+  const reason = sep >= 0 ? arg.slice(sep + 4).trim() : "";
+  const [sub = "", ...rest] = head.split(/\s+/).filter(Boolean);
+  const changed = (r: ReturnType<typeof run>, what: string) => say(s, r.ok ? `${what} Applies from the next request.` : renderCommandError(String(r.error)));
+  switch (sub) {
+    case "": {
+      const r = run(["list"]);
+      if (!r.ok || !r.line) return say(s, renderCommandError(String(r.error)));
+      showRules(s, r.line);
+      const rules = arr(r.line.rules);
+      const act = await pick(s.term, "Rules", [
+        { label: "Done", value: "done" },
+        { label: "Add a rule", value: "add" },
+        { label: "Disable a rule", value: "disable" },
+        { label: "Enable a rule", value: "enable" },
+        { label: "Delete a rule", value: "delete" },
+        { label: "Check the rules file", value: "validate" },
+        { label: "Show the change log", value: "audit" },
+      ]);
+      if (!act || act === "done") return;
+      if (act === "validate" || act === "audit") return rulesCommand(s, d, act);
+      if (act === "add") {
+        const action = await pick(s.term, "What should the rule do?", [
+          { label: "allow", description: "approve automatically (only what the engine allows to be relaxed)", value: "allow" },
+          { label: "prompt", description: "always ask me", value: "prompt" },
+          { label: "deny", description: "always refuse", value: "deny" },
+        ]);
+        if (!action) return say(s, "Cancelled.");
+        const category = await pick(s.term, "For which category?", RULE_CATEGORIES.map((c) => ({ label: c, value: c })));
+        if (!category) return say(s, "Cancelled.");
+        const pattern = await ask(s, "Pattern (e.g. git push*, or */secrets/*): ");
+        if (!pattern) return say(s, "Cancelled.");
+        const why = await ask(s, "Why does this rule exist? (required): ");
+        if (!why) return say(s, "Cancelled: a rule needs a reason.");
+        return changed(run(["add", "--action", action, "--category", category, "--pattern", pattern, "--reason", why]), "Rule added.");
+      }
+      const target = await pick(s.term, `${act[0].toUpperCase()}${act.slice(1)} which rule?`, rules.filter((x) => (act === "enable" ? !x.enabled : act === "disable" ? x.enabled : true)).map((x) => ({ label: String(x.id), description: `${String(x.action)} ${String(x.category)} ${String(x.pattern)}`, value: String(x.id) })));
+      if (!target) return say(s, "No change.");
+      if (act === "enable") return changed(run(["enable", "--id", target]), "Rule enabled.");
+      const why = await ask(s, `Why ${act === "delete" ? "remove" : "disable"} it? (required): `);
+      if (!why) return say(s, "Cancelled: say why.");
+      return changed(run([act, "--id", target, "--reason", why]), act === "delete" ? "Rule deleted." : "Rule disabled.");
+    }
+    case "list": {
+      const r = run(["list"]);
+      return r.ok && r.line ? showRules(s, r.line) : say(s, renderCommandError(String(r.error)));
+    }
+    case "allow": case "prompt": case "deny": {
+      const [category, pattern, ...opts] = rest;
+      if (!category || !pattern || !reason) return say(s, `A rule needs a category, a pattern and a reason.\n${RULES_USAGE}`);
+      const args = ["add", "--action", sub, "--category", category, "--pattern", pattern, "--reason", reason];
+      for (const o of opts) {
+        const m = /^(priority|id)=(.+)$/.exec(o);
+        if (!m) return say(s, `Unknown option ${o}. Use priority=N or id=NAME.`);
+        args.push(`--${m[1]}`, m[2]);
+      }
+      return changed(run(args), "Rule added.");
+    }
+    case "edit": {
+      const [id, ...opts] = rest;
+      if (!id) return say(s, RULES_USAGE);
+      const args = ["edit", "--id", id];
+      for (const o of opts) {
+        const m = /^(pattern|action|category|priority)=(.+)$/.exec(o);
+        if (!m) return say(s, `Unknown option ${o}. Use pattern=, action=, category= or priority=.`);
+        args.push(`--${m[1]}`, m[2]);
+      }
+      if (reason) args.push("--reason", reason);
+      return changed(run(args), "Rule changed.");
+    }
+    case "delete": case "disable": {
+      const [id] = rest;
+      if (!id || !reason) return say(s, `Say which rule and why: /rules ${sub} ID -- the reason`);
+      return changed(run([sub, "--id", id, "--reason", reason]), sub === "delete" ? "Rule deleted." : "Rule disabled.");
+    }
+    case "enable": {
+      const [id] = rest;
+      if (!id) return say(s, "Say which rule: /rules enable ID");
+      return changed(run(["enable", "--id", id]), "Rule enabled.");
+    }
+    case "validate": {
+      const r = run(["validate"]);
+      if (!r.ok || !r.line) return say(s, renderCommandError(String(r.error)));
+      const errs = Array.isArray(r.line.errors) ? (r.line.errors as unknown[]) : [];
+      return say(s, r.line.valid ? `The rules file is valid.${r.line.note ? ` (${String(r.line.note)})` : ""}` : `The rules file is NOT valid; the last valid rules stay in force:\n${errs.map((e) => `  - ${String(e)}`).join("\n")}`);
+    }
+    case "reload": {
+      const r = run(["reload"]);
+      if (!r.ok || !r.line) return say(s, renderCommandError(String(r.error)));
+      showRules(s, r.line);
+      return say(s, `${String(r.line.note ?? "")}`);
+    }
+    case "audit": {
+      const r = run(["audit"]);
+      if (!r.ok || !r.line) return say(s, renderCommandError(String(r.error)));
+      const entries = arr(r.line.entries);
+      if (r.line.chain_ok === false) say(s, `WARNING: the change log was altered: ${String(r.line.chain)}`);
+      if (entries.length === 0) return say(s, "No changes recorded yet.");
+      for (const e of entries) say(s, `  ${new Date(Number(e.ts) * 1000).toISOString()}  ${String(e.action)} ${String(e.rule_id)}: ${String(e.reason)}`);
+      return;
+    }
+    default:
+      return say(s, `Unknown rules command '${sub}'.\n${RULES_USAGE}`);
+  }
+}
+
+export function diffCommand(s: ReplState, d: Deps): void {
+  if (!s.resume) return say(s, "Nothing to show yet: no request has run in this conversation.");
+  const st = s.state ? ["--state", s.state] : [];
+  const r = d.hostCall(["diff", "--session", s.resume, ...st]);
+  if (!r.ok || !r.line) return say(s, renderCommandError(String(r.error)));
+  say(s, renderDiff(r.line));
+}
+
+export async function rollbackCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  if (!s.resume) return say(s, "Nothing to undo yet: no request has run in this conversation.");
+  const preview = arg.trim().toLowerCase() === "preview";
+  if (arg.trim() && !preview) return say(s, "Use /rollback (undo) or /rollback preview (show what it would do).");
+  const st = s.state ? ["--state", s.state] : [];
+  const run = (dry: boolean) => d.hostCall(["rollback", "--session", s.resume as string, ...(dry ? ["--dry-run"] : []), ...st]);
+  const show = (l: HostLine) => {
+    for (const k of ["restored", "removed", "conflicts", "unrecoverable"] as const) for (const f of Array.isArray(l[k]) ? (l[k] as unknown[]) : []) say(s, `  ${k === "restored" ? "restore " : k === "removed" ? "remove  " : k === "conflicts" ? "CONFLICT" : "cannot  "} ${String(f)}${k === "conflicts" ? " (changed after the agent wrote it; left alone)" : ""}`);
+  };
+  const first = run(true);
+  if (!first.ok || !first.line) return say(s, renderCommandError(String(first.error)));
+  const total = ["restored", "removed", "conflicts", "unrecoverable"].reduce((n, k) => n + (Array.isArray(first.line![k]) ? (first.line![k] as unknown[]).length : 0), 0);
+  if (total === 0) return say(s, "No file changes to undo in the last request.");
+  say(s, preview ? "This would happen:" : "Undoing the last request's file changes:");
+  show(first.line);
+  say(s, "Files changed with the write tool are restored. Files changed by commands the agent ran are listed as \"cannot\": they were seen, but no copy was kept.");
+  if (preview) return;
+  const ok = await pick(s.term, "Go ahead?", [
+    { label: "No", value: false },
+    { label: "Yes, undo", value: true },
+  ]);
+  if (!ok) return say(s, "Nothing changed.");
+  const r = run(false);
+  say(s, r.ok ? "Done." : renderCommandError(String(r.error)));
+}
+
+function termStyle(s: ReplState): string[] {
+  const out = s.term.output;
+  const width = Math.max(24, Math.min(100, (out.columns ?? 60) - 2));
+  const unicode = !/^(C|POSIX)$/.test(process.env.LC_ALL || process.env.LANG || "") && process.env.TERM !== "linux" && !(process.platform === "win32" && !process.env.WT_SESSION);
+  return ["--width", String(width), ...(s.term.color ? ["--color"] : []), ...(unicode ? ["--unicode"] : [])];
+}
+
+/** /models <sub>: model cards, comparison, discovery, filters, benchmarks. `/models` alone keeps the old picker.
+ * Everything here is local except `discover`/`refresh` (the provider catalogs) and `benchmark` (real requests, which
+ * refuse unless you say `authorize`). */
+export function modelsIntel(s: ReplState, d: Deps, arg: string): void {
+  const words = arg.trim().split(/\s+/);
+  const sub = words[0].toLowerCase();
+  const rest = words.slice(1);
+  const base = [...cfg(s), ...termStyle(s)];
+  let args: string[];
+  switch (sub) {
+    case "list": args = ["models", "cards", ...base]; break;
+    case "free": args = ["models", "cards", "--view", "free", ...base]; break;
+    case "economical": args = ["models", "cards", "--view", "economical", ...base]; break;
+    case "local": {
+      const paths = rest.filter((w) => !w.startsWith("http") && !w.endsWith(".json"));
+      const url = rest.find((w) => w.startsWith("http"));
+      const manifest = rest.find((w) => w.endsWith(".json"));
+      if (paths.length || url || manifest) args = ["models", "local", ...(paths.length ? ["--paths", paths.join(",")] : []), ...(url ? ["--ollama-url", url] : []), ...(manifest ? ["--manifest", manifest] : []), ...cfg(s)];
+      else args = ["models", "cards", "--view", "local", ...base];
+      break;
+    }
+    case "card":
+      if (!rest[0]) return say(s, "Usage: /models card <provider/model>");
+      args = ["models", "card", "--id", rest[0], ...base];
+      break;
+    case "compare":
+      if (rest.length < 2) return say(s, "Usage: /models compare <id1> <id2> [id3...]");
+      args = ["models", "compare", "--ids", rest.join(","), ...base];
+      break;
+    case "discover": args = ["models", "refresh", ...(rest[0] ? ["--provider", rest[0]] : []), ...cfg(s)]; break;
+    case "refresh": args = ["models", "refresh", "--force", ...(rest[0] ? ["--provider", rest[0]] : []), ...cfg(s)]; break;
+    case "filter": {
+      // /models filter provider=NAME ctx=32000 price=2 cap=tools,image
+      const a: string[] = ["models", "cards"];
+      for (const w of rest) {
+        const [k, v] = w.split("=");
+        if (!v) return say(s, "Usage: /models filter provider=NAME ctx=TOKENS price=USD_PER_1M cap=tools,vision,reasoning");
+        if (k === "provider") a.push("--provider", v);
+        else if (k === "ctx") a.push("--min-context", v);
+        else if (k === "price") a.push("--max-price", v);
+        else if (k === "cap") a.push("--capability", v.replace(/\bvision\b/, "image").replace(/\btools\b/, "tool_calling"));
+        else return say(s, `Unknown filter '${k}'.`);
+      }
+      args = [...a, ...base];
+      break;
+    }
+    case "benchmark": {
+      if (!rest[0]) return say(s, "Usage: /models benchmark <id> [plan] [authorize] [max=USD]");
+      const a = ["models", "benchmark", "--id", rest[0], ...cfg(s)];
+      if (rest.includes("plan")) a.push("--plan-only");
+      if (rest.includes("authorize")) a.push("--authorize");
+      const m = rest.find((w) => w.startsWith("max="));
+      if (m) a.push("--max-cost", m.slice(4));
+      const r = d.hostCall(a);
+      if (!r.ok) return say(s, renderCommandError(String(r.error)));
+      const l = r.line ?? {};
+      if (l.refused) return say(s, String(l.refused));
+      const res = l.result as { overall?: number; tests?: number; date?: string; median_latency_ms?: number; ttft_ms?: number; model_version?: string } | undefined;
+      if (res) return say(s, `Benchmark ${rest[0]}: ${Math.round((res.overall ?? 0) * 100)}% of ${res.tests} checks, median ${res.median_latency_ms} ms, first token ${res.ttft_ms ?? "n/a"} ms, version ${res.model_version} (${res.date}). Saved; see /models card ${rest[0]}.`);
+      const p = l.plan as { requests?: number; worst_case_usd?: number | null; cost_known?: boolean } | undefined;
+      return say(s, p ? `Plan: ${p.requests} requests, worst case ${p.cost_known ? "$" + p.worst_case_usd : "unknown cost"}. Add 'authorize' to run.` : "No result.");
+    }
+    default:
+      return say(s, `Unknown: /models ${sub}. Try /models list | card <id> | compare <a> <b> | discover | refresh | filter | free | economical | local | benchmark <id>.`);
+  }
+  const r = d.hostCall(args);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const l = r.line ?? {};
+  if (typeof l.text === "string") return void s.out.write(l.text.endsWith("\n") ? l.text : l.text + "\n");
+  if (Array.isArray(l.providers)) {
+    const rows = (l.providers as Array<{ provider: string; cached?: boolean; listed?: number; added?: number; error?: string | null }>).map((p) =>
+      `${p.provider}: ${p.error ? "error: " + p.error : p.cached ? "cached (fresh)" : `${p.listed ?? 0} listed, ${p.added ?? 0} new`}`);
+    return say(s, rows.join("\n"));
+  }
+  say(s, typeof l.found === "number" ? `Local: ${l.found} found, ${l.added} new${(l.problems as string[])?.length ? "; " + (l.problems as string[]).join("; ") : ""}.` : "Done.");
+}
+
+const CONTEXT_VIEWS = ["all", "usage", "breakdown", "driver", "limits", "cloud", "history", "optimize"];
+
+/** /context: read-only. It asks the host for a report built from telemetry already on disk. It never starts a model, never
+ * goes through `chat`, and its output is printed, not appended to anything the model sees. */
+export function contextCommand(s: ReplState, d: Deps, arg: string): void {
+  const view = arg.trim().toLowerCase();
+  if (view && !CONTEXT_VIEWS.includes(view)) return say(s, `Unknown view '${view}'. Use /context ${CONTEXT_VIEWS.join(" | ")}.`);
+  const out = s.term.output;
+  const width = Math.max(24, Math.min(100, (out.columns ?? 60) - 2));
+  const color = s.term.color;
+  const unicode = !/^(C|POSIX)$/.test(process.env.LC_ALL || process.env.LANG || "") && process.env.TERM !== "linux" && !(process.platform === "win32" && !process.env.WT_SESSION);
+  const args = ["context", "--view", view || "summary", "--width", String(width), ...(color ? ["--color"] : []), ...(unicode ? ["--unicode"] : []), ...cfg(s)];
+  if (s.state) args.push("--state", s.state);
+  if (s.resume) args.push("--session", s.resume);
+  const r = d.hostCall(args);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const text = typeof r.line?.text === "string" ? r.line.text : "";
+  s.out.write(text.endsWith("\n") ? text : text + "\n");
+}
+
+/** /memory and /thinking: read-only reports from data already on disk (the host builds them; no model request is made).
+ * Words after the sub-command (a search query, an id) are passed through as words, never re-parsed as options. */
+export function introspectCommand(s: ReplState, d: Deps, which: "memory" | "thinking", arg: string): void {
+  const words = arg.trim().split(/\s+/).filter(Boolean).filter((w) => !w.startsWith("--"));
+  const args = [which, ...words, ...cfg(s)];
+  if (s.state) args.push("--state", s.state);
+  const r = d.hostCall(args);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const text = typeof r.line?.text === "string" ? r.line.text : "";
+  s.out.write(text.endsWith("\n") ? text : text + "\n");
+}
+
+/** Splits a line into words, keeping "quoted text" together, so `--text "- list messages"` stays one value. */
+export function splitWords(line: string): string[] {
+  const out: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line))) out.push(m[1] ?? m[2] ?? m[3] ?? "");
+  return out;
+}
+
+/** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
+export function resourceCommand(s: ReplState, d: Deps, which: "resource" | "secrets" | "intent", arg: string): void {
+  if (which === "secrets" && /^\s*(set|add)\b/.test(arg)) {
+    return say(s, "A secret value is never typed into the chat or passed as an argument (it would be kept in history). In a terminal run:  printf %s \"$VALUE\" | nexdra-host secrets set <alias>");
+  }
+  const args = [which, ...splitWords(arg), ...cfg(s)];
+  if (s.state) args.push("--state", s.state);
+  const r = d.hostCall(args);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const text = typeof r.line?.text === "string" ? r.line.text : "";
+  s.out.write(text.endsWith("\n") ? text : text + "\n");
+}
+
+export async function conversationsCommand(s: ReplState, d: Deps): Promise<void> {
+  const st = s.state ? ["--state", s.state] : [];
+  const r = d.hostCall(["conversations", ...st]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const all = arr(r.line?.conversations);
+  if (all.length === 0) return say(s, "No conversations in this state folder yet.");
+  const id = await pick(
+    s.term,
+    "Open which conversation?",
+    all.slice(0, 50).map((x) => ({ label: String(x.title || x.conversation_id), description: `${String(x.updated_at ?? "")}  ${String(x.requests ?? 1)} request(s)  ${String(x.outcome ?? "")}`, value: String(x.conversation_id) })),
+  );
+  if (!id) return say(s, "No change.");
+  const o = d.hostCall(["conversations", "--open", id, ...st]);
+  if (!o.ok || !o.line) return say(s, renderCommandError(String(o.error || "could not open the conversation")));
+  say(s, `--- conversation: ${String(o.line.title ?? id)} ---`);
+  for (const m of arr(o.line.messages)) {
+    const text = String(m.text ?? "");
+    const calls = Array.isArray(m.tool_calls) && m.tool_calls.length ? ` [tools: ${(m.tool_calls as unknown[]).join(", ")}]` : "";
+    say(s, `${m.role === "user" ? "you" : "nexdra"}> ${text.length > 2000 ? text.slice(0, 2000) + " ..." : text}${calls}`);
+  }
+  say(s, "--- end ---");
+  s.resume = String(o.line.last_session_id);
+  say(s, "Your next request continues this conversation. /new starts a fresh one.");
+}
+
+/** Runs one input line. Returns false when the REPL should end. */
+export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<boolean> {
+  const line = raw.trim();
+  if (!line) return true;
+  s.history.push(line);
+  if (s.historyFile) appendHistory(s.historyFile, line, s.history);
+  if (!line.startsWith("/")) {
+    await chat(s, d, line);
+    return true;
+  }
+  const sp = line.indexOf(" ");
+  const cmd = sp < 0 ? line : line.slice(0, sp);
+  const arg = sp < 0 ? "" : line.slice(sp + 1).trim();
+  switch (cmd) {
+    case "/help": help(s); break;
+    case "/provider": await addProvider(s, d); break;
+    case "/providers": await showProviders(s, d); break;
+    case "/remove": await removeProvider(s, d); break;
+    case "/models": if (arg.trim()) modelsIntel(s, d, arg); else await chooseModel(s, d); break;
+    case "/model": await modelCommand(s, d, arg); break;
+    case "/allow": allowCommand(s, arg); break;
+    case "/workspace": workspaceCommand(s, arg); break;
+    case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
+    case "/conversations": case "/resume": await conversationsCommand(s, d); break;
+    case "/mode": await modeCommand(s, arg); break;
+    case "/rules": await rulesCommand(s, d, arg); break;
+    case "/permission": await permissionCommand(s, d, arg); break;
+    case "/capabilities": capabilitiesCommand(s, d, arg); break;
+    case "/rollback": await rollbackCommand(s, d, arg); break;
+    case "/diff": diffCommand(s, d); break;
+    case "/activity": activityCommand(s, arg); break;
+    case "/deps": await depsCommand(s, d, arg); break;
+    case "/context": contextCommand(s, d, arg); break;
+    case "/memory": introspectCommand(s, d, "memory", arg); break;
+    case "/thinking": introspectCommand(s, d, "thinking", arg); break;
+    case "/resource": resourceCommand(s, d, "resource", arg); break;
+    case "/secrets": resourceCommand(s, d, "secrets", arg); break;
+    case "/intent": resourceCommand(s, d, "intent", arg); break;
+    case "/clear": s.term.write("\x1b[2J\x1b[H"); break;
+    case "/exit": case "/quit": return false;
+    default: say(s, `Unknown command ${cmd}. Type / to see the commands.`);
+  }
+  if (PERMISSION_COMMANDS.has(cmd) && arg.trim()) refreshPlan(s, d, `${cmd} ${arg.split(" -- ")[0]}`.trim());
+  return true;
+}
+
+export async function repl(s: ReplState, d: Deps = realDeps): Promise<number> {
+  try {
+    return await replLoop(s, d);
+  } finally {
+    s.serveConn?.close();
+  }
+}
+
+async function replLoop(s: ReplState, d: Deps): Promise<number> {
+  say(s, "Nexdra. Type a request, or / for commands.");
+  say(s, s.traditionalSet ? `Mode: ${s.mode ?? "dynamic"} (change with /mode).` : "Permissions follow the agent's permission mode (see /permission); /allow and /mode set the traditional modes.");
+  if (s.term.input.isTTY) await offerMissing(depsEnv(s, d)); // only on a real terminal; the answer is remembered
+  let interrupts = 0;
+  for (;;) {
+    const r = await readLine(s.term, { prompt: "nexdra> ", commands: COMMANDS, history: s.history });
+    if (r.kind === "eof") return 0;
+    if (r.kind === "interrupt") {
+      if (++interrupts >= 2) return 0;
+      say(s, "(press Ctrl-C again, Ctrl-D or type /exit to quit)");
+      continue;
+    }
+    interrupts = 0;
+    if (s.accepting && !s.accepting() && !/^\/(exit|quit)\b/.test(r.text.trim())) {
+      say(s, "This Nexdra is draining or in maintenance (set by the Bootloader): new requests are not accepted. /exit leaves.");
+      continue;
+    }
+    s.onBusy?.(true);
+    try {
+      if (!(await handleLine(s, d, r.text))) return 0;
+    } catch (e) {
+      say(s, renderCommandError(String(e instanceof Error ? e.message : String(e))));
+    } finally {
+      s.onBusy?.(false);
+    }
+  }
+}

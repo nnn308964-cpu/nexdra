@@ -1,0 +1,209 @@
+# Features and status
+
+Status vocabulary used in every document of this release:
+
+| Status | Meaning |
+|---|---|
+| **Implemented** | The code exists and is reachable in a stock build |
+| **Tested** | Implemented, and automated tests in this repository exercise it (`scripts/check.sh`) |
+| **Experimental** | Implemented and tested, but its behaviour or format is likely to change, or it is opt-in |
+| **Partially Implemented** | Some of the specified behaviour exists; the gaps are listed |
+| **Planned** | Not implemented; described in [ROADMAP.md](../ROADMAP.md) |
+| **Not Available** | Not implemented and not planned for the Alpha |
+
+"Tested" refers to automated tests. Unless stated otherwise those tests run on Linux x86-64, use local mock servers or
+scripted models instead of live services, and therefore do **not** prove behaviour against a real provider, device or
+terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.md).
+
+## Summary
+
+| Capability | Status | Notes |
+|---|---|---|
+| Multi-model support | Tested (mock servers); live use reported for OpenRouter only | §1 |
+| Model discovery | Tested (mock) | §1 |
+| Model routing and fallback | Tested | §1 |
+| Skills system | Tested | §2 |
+| Autonomous agents / delegation | Tested (scripted model) | §3 |
+| MCP integration | Tested against a mock server only | §4 |
+| Hooks system | Tested | §5 |
+| Tools system | Tested | §6 |
+| Memory management | Tested; retrieval is term overlap | §7 |
+| Context management | Tested; token counts are estimates | §7 |
+| Permission system, ACS, Traditional, Hybrid | Tested | §8 |
+| Dependency manager | Tested (shell level) | §9 |
+| CLI and workspace | Tested (emulated and pseudo-terminal) | §10 |
+| Event system | Tested | §11 |
+| Extension architecture | Tested (fixtures) | §12 |
+| Portable and installed modes | Tested (simulated storage) | §13 |
+| Diagnostic system | Tested | §14 |
+| Configuration system | Tested | §15 |
+| Resources (RAL) | Partially Implemented | §16 |
+| Unified intent routing (UIRE) | Tested; interpreter opt-in (Experimental) | §17 |
+| Rollback and diff | Tested | §18 |
+| Crash recovery | Tested | §19 |
+
+## 1. Multi-model support, discovery and routing
+
+- **Description.** Providers are adapters in the Python intelligence module behind one normalised interface: Gemini,
+  OpenRouter, OpenAI and any OpenAI-compatible endpoint, Anthropic, Groq, Ollama Cloud, Cloudflare Workers AI (and `custom`).
+- **Behaviour.** Streaming, tool calling, image input, usage reporting, `Retry-After` handling, retry and fallback
+  (`NEXDRA_FALLBACK_*`). A model registry (`model_registry.json`, locked for concurrent processes) stores tri-state
+  capabilities. Discovery lists a provider's models (`/models`, `nexdra models --provider`). The router ranks candidates by
+  declared capability, mode and quality tier. Optional model-assisted ranking of *capability search results* is a separate
+  feature (`--model-ranking`).
+- **Usage.** `/provider`, `/models`, `/model`; or `NEXDRA_PROVIDER`, `NEXDRA_API_KEY`, `NEXDRA_MODEL`, `NEXDRA_BASE_URL`.
+- **Status.** Tested against local mock servers. Live OpenRouter use (discovery, replies, conversation recall) was reported by
+  the project owner on Android/Termux; no logs are included. Gemini, Anthropic, OpenAI-compatible, Groq, Ollama Cloud and
+  Cloudflare have **not** been run against the live service by the maintainers. Cloudflare publishes no model-list
+  endpoint, so discovery may fail there; set the model by hand.
+- **Limitations.** Router weights are heuristics; quality tiers are user-declared. `scripts/provider_check.py` performs a live
+  smoke test with your own key.
+
+## 2. Skills
+
+Text files that explain how to use a capability. A skill never grants permission. Forms: a tool's usage skill
+(`skills/<tool>.md`), standalone skills (`<config>/skills/<name>/{skill.json,SKILL.md}`) and skills inside feature packages.
+Tools without a valid usage skill cannot be loaded in discovery mode. **Tested.** See
+[EXTENDING_NEXDRA.md](EXTENDING_NEXDRA.md).
+
+## 3. Agents and delegation
+
+The main agent loop plus **Agent Cards** (`<config>/agents/<id>/agent.json`) for specialists. Delegation with the `task`
+tool runs a child agent under a narrower principal; results follow a contract (evidence, optional required tool use and
+expected files verified on disk). Children may ask the user a question (`needs_input`, up to 5, waiting up to 7 days;
+encrypted at rest with OpenSSL 3). **Tested with a scripted model; no real model has delegated a task.** Tasks are not
+persisted or resumed after a crash; token budgets are per child, not per task tree.
+
+## 4. MCP integration
+
+An extension manifest of type `mcp` declares a server command and the permission categories its tools are assumed to need.
+The server is started only by the host after authorisation; tools are discovered, never trusted; each MCP tool needs its own
+usage skill to be loadable. **Tested against a mock MCP server only.** No real MCP server was used. Not supported: remote
+(HTTP) MCP servers are not documented or tested in this release.
+
+## 5. Hooks
+
+Hooks are extension processes (`pre_tool_use`, `post_tool_use`) that can only **block** a call; they fail closed. Built-in
+hooks: `builtin:session-close` and `builtin:secret-in-arguments`. Disabling a hook needs a reason and is audited.
+**Tested.** A hook sees the tool input, so a hook extension is trusted with it.
+
+## 6. Tools
+
+Built-in tools (each has a usage skill under `capabilities/*/skills/`):
+
+| Group | Tools |
+|---|---|
+| Core | `read`, `write`, `shell`, `powershell` (Windows; not tested), artifact tools, `request_capability` (ACS) |
+| Developer | `glob`, `grep`, `edit`, `notebook_edit`, `lsp`, `bg_start`/`bg_output`/`bg_wait`/`bg_kill`/`bg_list`, `worktree_create`/`worktree_list`/`worktree_remove`, `workflow` (up to 20 ordered calls under normal checks) |
+| Coordination | `task`, `todo_write`, task-list tools, `message_send`/`message_read`/`agent_list`, `team_create`/`team_list`/`team_delete`, `schedule_create`/`schedule_list`/`schedule_delete`/`schedule_due` (records prompts; nothing runs by itself), `push_notification`, `ask_user` |
+| Integration | `mcp_list_resources`, `mcp_read_resource` |
+| Memory and discovery | memory tools, `discover_capabilities`, `plan` |
+
+Each tool declares its schema and needs; the executor validates input and authorises
+every need. The shell tool uses a cleared environment allow-list, bounded output, timeouts and process-group cleanup.
+**Tested** (Linux). The shell tool is not tested on Windows and macOS; process-group kill uses `kill`, which is verified on
+Linux only.
+
+## 7. Memory and context
+
+Context is assembled under an estimated token budget; memory is a local store searched by term overlap (no stemming,
+synonyms or vectors; the index is in RAM). `/context`, `/memory`, `/thinking` are local read-only reports.
+**Tested.** Token counts are character-based estimates (about four characters per token); summarisation is extractive, not
+model-based.
+
+## 8. Permissions: ACS, Traditional and Hybrid
+
+Per-agent mode (see [MODES.md](MODES.md)). Rules with mandatory reasons, risk tiers, scoped delegations, audit,
+configuration integrity checks, capability planning (`acs plan`, `/capabilities`), risk-tier policy ceiling
+(`auto_max_risk`). **Tested** (kernel, host and CLI tests including concurrency and revocation races).
+Not available: an OS-level sandbox; policy selectors for provider, sensitivity, time and usage limit; natural-language rule
+proposals. The plan prediction is keyword analysis, not a model, and can miss or over-predict.
+
+## 9. Dependency manager
+
+`/deps` lists dependencies and what they enable; `/deps install <name>` and `/deps verify <name>` act on them. Implemented in
+the Bootstrap/CLI layer. **Tested** in shell tests with simulated environments; real package installation on devices is not
+covered by automated tests.
+
+## 10. CLI and workspace
+
+- Classic line interface (REPL, slash commands, history, paste, menu) and the full-screen workspace (default on a terminal):
+  conversation view, composer, status bar, optional sidebar, inbox, in-workspace questions, failure workarounds, diff view,
+  syntax highlighting of fenced code, opt-in mouse wheel (`NEXDRA_MOUSE=1`), opt-in capability-plan preview
+  (`NEXDRA_PLAN_PREVIEW=1`), standard and developer views.
+- **Tested** on an emulated screen and a Linux pseudo-terminal. Real terminals other than those used by the project owner
+  are not verified; Arabic/right-to-left shaping and emoji are the terminal's responsibility and are not claimed.
+- **Not available:** collapsible per-message execution details. Wide-character widths use a hand-written table.
+
+## 11. Event system
+
+Synchronous in-memory bus with subscriber isolation and a loop guard; durable, content-free event log with checksums,
+segment rotation and torn-write repair. **Tested**, including a process killed during a write. Event ids are unique per
+process; log opening reads every segment (no compaction or retention policy); append flushes to the OS without an `fsync` per
+event, so power loss can lose recent events.
+
+## 12. Extension architecture
+
+Extension manifests (`extension.json`), hot load/unload/reload, tool and hook processes over module protocol v1, MCP
+declarations, extension capability kinds (`service.<name>`), feature packages with dependency solving, journal and rollback,
+local registries with SHA-256 integrity and optional Ed25519 signatures. **Tested with fixtures.** There is no network
+registry and no real publisher. Extension processes are not sandboxed beyond a cleared environment and an authorised start.
+
+## 13. Portable and installed modes
+
+Portable: state beside the package. Installed: `scripts/install.sh` or the Bootstrap's "Install on this device" places the
+program and creates the `nexdra` command. On limited storage (Android shared storage) the Bootstrap builds into the user's
+home and keeps state there. **Tested** with simulated mount tables in `dash` and `bash`. Real-device behaviour is described in
+[TEST_REPORT.md](../TEST_REPORT.md).
+
+## 14. Diagnostics
+
+`nexdra --diagnose` / Bootstrap `diagnose` (location, storage, mode, build state), Bootloader `status` (`build-state`,
+`build-detail`), `nexdra-recover report`, `<state>/diagnostics.log` (credentials redacted), `NEXDRA_INPUT_DEBUG`,
+`nexdra acs audit`, `rules audit`, `/activity`. **Tested.**
+
+## 15. Configuration
+
+`providers.json`, `selection.json`, `credentials.json` (plaintext, owner-only), `network.json`, `rules.json`, `acs.json`,
+`features.json`, history, per-agent permission mode; environment overrides. Damaged files are set aside and the last good copy
+restored (`nexdra config repair`). **Tested.** Keys in `credentials.json` are not encrypted.
+
+## 16. Resources (RAL)
+
+Registry with integrity checks and audit log, usage specifications, lifecycle gates, capability exposure through the catalogue,
+broker, secret vault (`FileVault`, encrypted at rest with OpenSSL), network guard library. **Partially Implemented:** no
+adapter ships, so no resource can reach the ACTIVE state in a stock host; verification of external results, AI-generated
+adapters, and protection of secrets from other processes of the same user are Not Available.
+
+## 17. Unified intent routing
+
+Deterministic router with handlers for resources, tools, workflows/skills and administration commands; optional model
+interpreter (`NEXDRA_INTENT_MODEL=1`, **Experimental**, tested with a scripted model only). Handlers only propose. Logged by
+`/intent` without request text.
+
+## 18. Rollback and diff
+
+Changes made with the write tool are journalled. `/diff` shows a unified diff per file while the file still matches what the
+agent wrote; `/rollback` (`nexdra rollback`) restores them and refuses to overwrite later changes. Changes made by shell
+commands are not recorded and cannot be restored. **Tested.**
+
+## 19. Crash recovery
+
+`nexdra-recover report|sessions|session <state>` needs only the state folder. An interrupted session is **not** resumed;
+start a new request. **Tested.**
+
+## Known technical limitations (summary)
+
+- No OS-level isolation; permission decisions state `isolation: none`.
+- Command analysis is a name-based heuristic; path checks have a time-of-check/time-of-use window.
+- Secret redaction in audit events is best effort; transcripts can contain secrets that tools returned.
+- Protocol v1 has no cancel message: cancelling during a model call stops the model module process (the provider-side call
+  may still complete), and a non-streaming request is bounded by its timeout.
+- The host has no signal handler (standard library only): a raw SIGINT/SIGTERM ends it without cleanup; the lock is
+  replaced on the next start (Linux, through `/proc`).
+- Snapshots contain prompts and transcripts by design; there is no retention policy.
+- TypeScript runs by Node type stripping; there is no `tsc` type check in the build.
+- Child-process environment for the shell tool is an allow-list (`PATH`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `HOME`,
+  `CARGO_HOME`, `RUSTUP_HOME`, `PREFIX`); a build tool needing another variable will not see it.
+
+Release-level issues are in [ALPHA_RELEASE_NOTES.md](../ALPHA_RELEASE_NOTES.md).

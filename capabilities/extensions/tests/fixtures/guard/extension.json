@@ -1,0 +1,5 @@
+{
+  "module_id": "guard", "name": "Guard hook", "version": "1.0.0", "type": "hook", "runtime": "python",
+  "contract_version": "1", "entrypoint": "main.py", "permissions": [],
+  "hooks": [{"event": "pre_tool_use", "name": "veto", "description": "Vetoes tool calls it dislikes.", "tools": ["*"], "skill": "skills/veto.md"}, {"event": "post_tool_use", "tools": ["read"]}]
+}

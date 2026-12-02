@@ -1,0 +1,16 @@
+[package]
+name = "nexdra-features"
+version = "0.13.0"
+edition = "2021"
+description = "Layer 5: data-only feature packages (skills, workflows, agent cards): dependency graph, transactional install, upgrade, rollback, removal; discovery sources for skills, workflows, features and MCP servers"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }
+nexdra-tool-runtime = { path = "../../runtime/tool_registry" }
+nexdra-extensions = { path = "../extensions" }
+nexdra-orchestration = { path = "../../orchestration" }
+
+[dev-dependencies]
+nexdra-builtin-tools = { path = "../builtin_tools" }

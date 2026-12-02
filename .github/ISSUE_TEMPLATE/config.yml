@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability reporting
+    url: https://github.com/nnn308964-cpu/nexdra/security/advisories/new
+    about: لا تنشر تفاصيل الثغرات الأمنية في Issue عامة؛ استخدم بلاغًا خاصًا وفق SECURITY.md.
+  - name: Project rules and contribution guide
+    url: https://github.com/nnn308964-cpu/nexdra/blob/main/PROJECT_RULES.md
+    about: راجع قواعد المشروع قبل فتح Issue أو Pull Request.

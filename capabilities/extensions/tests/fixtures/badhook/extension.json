@@ -1,0 +1,5 @@
+{
+  "module_id": "badhook", "name": "Hook that does not answer the protocol (test fixture)", "version": "1.0.0", "type": "hook", "runtime": "python",
+  "contract_version": "1", "entrypoint": "main.py", "permissions": [],
+  "hooks": [{"event": "pre_tool_use", "name": "mute", "description": "Claims to guard but answers nonsense.", "tools": ["*"]}]
+}

@@ -1,0 +1,14 @@
+[package]
+name = "nexdra-extensions"
+version = "0.13.0"
+edition = "2021"
+description = "Layer 4/5: extension manifests, hot-plug of external tools, hooks, skills, MCP adapter"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }
+nexdra-tool-runtime = { path = "../../runtime/tool_registry" }
+
+[dev-dependencies]
+nexdra-builtin-tools = { path = "../builtin_tools" }

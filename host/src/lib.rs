@@ -1,0 +1,23 @@
+//! Host (Phase 9): the part that wires everything into a session. It owns no policy: permissions
+//! stay in the kernel, tools in the Executor, intelligence in the Python module.
+
+pub mod acs_admin;
+pub mod builtin_hooks;
+pub mod ctxcmd;
+pub mod deps_admin;
+pub mod features_admin;
+pub mod hooks_admin;
+pub mod inspect;
+pub mod intel;
+pub mod intent_model;
+pub mod introspect;
+pub mod lock;
+pub mod models;
+pub mod resourcecmd;
+pub mod route_handlers;
+pub mod rules_admin;
+pub mod session;
+pub mod userconfig;
+
+pub use inspect::{inspect_session, list_conversations, list_sessions, open_conversation, recovery_report};
+pub use session::{run_session, ApprovalAsk, ApprovalScope, RunOptions, Ui};

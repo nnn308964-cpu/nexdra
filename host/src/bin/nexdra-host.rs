@@ -1,0 +1,1031 @@
+//! Machine interface of Nexdra: JSON Lines on stdout, control lines on stdin.
+//! stdout: {"type": "event"|"delta"|"delta_reset"|"approval_request"|"warning"|"result"|"error", ...} (see docs/contracts/README.md)
+//! stdin:  {"type":"approval_response","id":N (the request's id; required),"approve":bool,"scope":"session"?} | {"type":"cancel"} | {"type":"question_response","id":N,"answers":[...]} (answer to a `question_request`)
+//! The user-facing CLI (interfaces/cli_typescript) renders this stream.
+
+use nexdra_host::session::ApprovalScope;
+use nexdra_host::userconfig::UserConfig;
+use nexdra_host::{inspect_session, list_conversations, list_sessions, models, open_conversation, run_session, ApprovalAsk, RunOptions, Ui};
+use nexdra_kernel::json::{self, Value};
+use nexdra_kernel::permissions::Category;
+use nexdra_request_runtime::clock::SystemClock;
+use nexdra_request_runtime::contracts::{Priority, UserRequest};
+use nexdra_request_runtime::journal::{Accepted, FileStorage, Journal, RecoveryAction};
+use nexdra_request_runtime::lifecycle::RequestState as RS;
+use nexdra_request_runtime::protocol_v2::{parse_inbound, tag, CancelOutcome, CancelRegistry, Delivery, Inbound, Mux, Reject, DEFAULT_WINDOW, MAX_LINE};
+use nexdra_request_runtime::scheduler::{Pool, Scheduler};
+use std::collections::HashMap;
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// A journal longer than this (in records) is compacted when `serve` starts, keeping the newest finished requests.
+const JOURNAL_COMPACT_AT: usize = 5000;
+const JOURNAL_KEEP_FINISHED: usize = 500;
+
+type Questions = Arc<Mutex<HashMap<String, Sender<(i64, Vec<String>)>>>>;
+type Approvals = Arc<Mutex<HashMap<String, Sender<(i64, ApprovalScope)>>>>;
+
+fn out(v: &Value) {
+    let stdout = std::io::stdout();
+    let mut l = stdout.lock();
+    let _ = writeln!(l, "{}", json::to_string(v));
+    let _ = l.flush();
+}
+
+struct StdioUi {
+    rx: Mutex<Receiver<(Option<u64>, ApprovalScope)>>,
+    answers: Mutex<Receiver<(u64, Vec<String>)>>,
+    /// How long a request waits for an answer before it expires and counts as declined.
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    ask_lock: Mutex<()>,
+    next: Mutex<u64>,
+}
+
+impl StdioUi {
+    fn start(timeout: Duration) -> Arc<StdioUi> {
+        let (tx, rx) = channel();
+        let (atx, arx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c2 = cancel.clone();
+        std::thread::spawn(move || {
+            let stdin = std::io::stdin();
+            for line in stdin.lock().lines() {
+                let Ok(line) = line else { break };
+                let Ok(v) = json::parse(&line) else { continue };
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("approval_response") => {
+                        let yes = v.get("approve").and_then(|a| a.as_bool()).unwrap_or(false);
+                        let scope = if !yes {
+                            ApprovalScope::Deny
+                        } else if v.get("scope").and_then(|s| s.as_str()) == Some("session") {
+                            ApprovalScope::Session
+                        } else {
+                            ApprovalScope::Once
+                        };
+                        let id = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64);
+                        let _ = tx.send((id, scope));
+                    }
+                    Some("question_response") => {
+                        let id = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64).unwrap_or(0);
+                        let a: Vec<String> = v.get("answers").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                        let _ = atx.send((id, a));
+                    }
+                    Some("cancel") => c2.store(true, Ordering::SeqCst),
+                    _ => {}
+                }
+            }
+            // stdin closed: nobody can answer approvals any more (the sender drops, recv fails -> decline)
+        });
+        Arc::new(StdioUi { rx: Mutex::new(rx), answers: Mutex::new(arx), timeout, cancel, ask_lock: Mutex::new(()), next: Mutex::new(0) })
+    }
+}
+
+impl Ui for StdioUi {
+    fn emit(&self, v: Value) {
+        out(&v);
+    }
+    fn approve(&self, a: &ApprovalAsk) -> bool {
+        self.approve_scope(a) != ApprovalScope::Deny
+    }
+    fn approve_scope(&self, a: &ApprovalAsk) -> ApprovalScope {
+        let _g = self.ask_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let id = {
+            let mut n = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            *n += 1;
+            *n
+        };
+        out(&Value::obj()
+            .with("type", Value::str("approval_request"))
+            .with("id", Value::Num(id as f64))
+            .with("principal", Value::str(&a.principal))
+            .with("category", Value::str(&a.category))
+            .with("target", Value::str(&a.target))
+            .with("reason", Value::str(&a.reason))
+            .with("risk", Value::str(&a.risk)));
+        let rx = self.rx.lock().unwrap_or_else(|e| e.into_inner());
+        // Poll so that a cancel (or closed stdin) ends the wait instead of blocking for the full timeout.
+        // An answer counts only if it names this request's id: each request is a one-time token, so a late or
+        // replayed answer to an earlier request can never approve a later, different action.
+        let deadline = std::time::Instant::now() + self.timeout;
+        while std::time::Instant::now() < deadline {
+            if self.cancel.load(Ordering::SeqCst) {
+                return ApprovalScope::Deny;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok((Some(got), scope)) if got == id => return scope,
+                Ok(_) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return ApprovalScope::Deny,
+            }
+        }
+        out(&Value::obj()
+            .with("type", Value::str("approval_expired"))
+            .with("id", Value::Num(id as f64))
+            .with("note", Value::str("no answer in time; the request is declined and cannot be approved later")));
+        ApprovalScope::Deny
+    }
+    fn notify(&self, title: &str, body: &str) -> bool {
+        out(&Value::obj().with("type", Value::str("notification")).with("title", Value::str(title)).with("body", Value::str(body)));
+        true
+    }
+    fn ask_question(&self, question: &str, options: &[String], multi: bool) -> Option<Vec<String>> {
+        let _g = self.ask_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let id = {
+            let mut n = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            *n += 1;
+            *n
+        };
+        out(&Value::obj()
+            .with("type", Value::str("question_request"))
+            .with("id", Value::Num(id as f64))
+            .with("question", Value::str(question))
+            .with("options", Value::Arr(options.iter().map(|o| Value::str(o)).collect()))
+            .with("multi_select", Value::Bool(multi)));
+        let rx = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = std::time::Instant::now() + self.timeout;
+        while std::time::Instant::now() < deadline {
+            if self.cancel.load(Ordering::SeqCst) {
+                return None;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok((got, a)) if got == id => return Some(a), // only an answer naming this question counts
+                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+/// Per-request UI of `serve`: its lines carry the request id, its approvals are routed by (request id, approval id), and
+/// its cancellation is its own token.
+struct ServeUi {
+    request_id: String,
+    rx: Mutex<Receiver<(i64, ApprovalScope)>>,
+    answers: Mutex<Receiver<(i64, Vec<String>)>>,
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    next: Mutex<i64>,
+}
+
+impl Ui for ServeUi {
+    fn emit(&self, v: Value) {
+        out(&tag(v, &self.request_id));
+    }
+    fn approve(&self, a: &ApprovalAsk) -> bool {
+        self.approve_scope(a) != ApprovalScope::Deny
+    }
+    fn approve_scope(&self, a: &ApprovalAsk) -> ApprovalScope {
+        let id = {
+            let mut n = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            *n += 1;
+            *n
+        };
+        self.emit(
+            Value::obj()
+                .with("type", Value::str("approval_request"))
+                .with("id", Value::Num(id as f64))
+                .with("principal", Value::str(&a.principal))
+                .with("category", Value::str(&a.category))
+                .with("target", Value::str(&a.target))
+                .with("reason", Value::str(&a.reason))
+                .with("risk", Value::str(&a.risk)),
+        );
+        let rx = self.rx.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = std::time::Instant::now() + self.timeout;
+        while std::time::Instant::now() < deadline {
+            if self.cancel.load(Ordering::SeqCst) {
+                return ApprovalScope::Deny;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok((got, scope)) if got == id => return scope,
+                Ok(_) => continue, // an answer to another approval: one-time tokens, never reused
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return ApprovalScope::Deny,
+            }
+        }
+        self.emit(Value::obj().with("type", Value::str("approval_expired")).with("id", Value::Num(id as f64)));
+        ApprovalScope::Deny
+    }
+    fn notify(&self, title: &str, body: &str) -> bool {
+        self.emit(Value::obj().with("type", Value::str("notification")).with("title", Value::str(title)).with("body", Value::str(body)));
+        true
+    }
+    fn ask_question(&self, question: &str, options: &[String], multi: bool) -> Option<Vec<String>> {
+        let id = {
+            let mut n = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            *n += 1;
+            *n
+        };
+        self.emit(
+            Value::obj()
+                .with("type", Value::str("question_request"))
+                .with("id", Value::Num(id as f64))
+                .with("question", Value::str(question))
+                .with("options", Value::Arr(options.iter().map(|o| Value::str(o)).collect()))
+                .with("multi_select", Value::Bool(multi)),
+        );
+        let rx = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = std::time::Instant::now() + self.timeout;
+        while std::time::Instant::now() < deadline {
+            if self.cancel.load(Ordering::SeqCst) {
+                return None;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok((got, a)) if got == id => return Some(a),
+                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+fn v2_error(msg: &str) {
+    out(&Value::obj().with("v", Value::Num(2.0)).with("type", Value::str("error")).with("message", Value::str(msg)));
+}
+
+/// `nexdra-host serve`: protocol V2. Many requests may be submitted on one connection; each has its own id, queue
+/// position, cancellation token, approvals and result. `--max-running N` (default 1) bounds how many run at once. The
+/// engine takes an exclusive lock on its state directory, so more than one needs a state directory per request; the
+/// default is therefore 1 and further requests wait in the queue (QUEUED) instead of failing on the lock.
+fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
+    if args.flag("model-ranking") {
+        std::env::set_var("NEXDRA_MODEL_RANKING", "1");
+    }
+    let window = args.get("window").and_then(|v| v.parse::<usize>().ok()).filter(|n| *n >= 1).unwrap_or(DEFAULT_WINDOW);
+    let mut sched = Scheduler::new(Arc::new(SystemClock::new()));
+    sched.max_running = args.get("max-running").and_then(|v| v.parse::<usize>().ok()).filter(|n| *n >= 1).unwrap_or(1);
+    sched.max_total = window;
+    let pool = Arc::new(Pool::new(sched));
+    // Durable acceptance: a request is acknowledged only after its record is on disk. The prompt itself is never
+    // journaled (only ids and states), so a request that had not started when the host died cannot be re-run from
+    // here: it is cancelled on recovery and the client is told. A request that was running goes to reconciliation.
+    let journal = Arc::new(
+        Journal::open(FileStorage::open(&state.join("requests.journal")).map_err(|e| format!("request journal: {}", e))?)
+            .map(|(j, rec)| {
+                for r in &rec.requests {
+                    let (st, action) = match r.action {
+                        RecoveryAction::Reconcile | RecoveryAction::Waiting => (r.state, "needs_reconciliation"),
+                        RecoveryAction::Final => continue,
+                        RecoveryAction::Resume => {
+                            let _ = j.transition(&r.id, r.state, RS::Failed).or_else(|_| j.transition(&r.id, r.state, RS::Cancelled));
+                            (j.state(&r.id).unwrap_or(r.state), "not_started_cancelled")
+                        }
+                    };
+                    out(&tag(Value::obj().with("type", Value::str("recovered")).with("state", Value::str(st.name())).with("action", Value::str(action)), &r.id));
+                }
+                if rec.torn_tail_bytes > 0 {
+                    v2_error(&format!("request journal: an incomplete last write ({} bytes) from a crash was discarded", rec.torn_tail_bytes));
+                }
+                // Keep the journal from growing without bound: once it is long, drop the oldest finished requests.
+                if rec.records > JOURNAL_COMPACT_AT {
+                    j.compact(JOURNAL_KEEP_FINISHED).map(|c| (j, Some(c)))
+                } else {
+                    Ok((j, None))
+                }
+            })
+            .map_err(|e| format!("request journal: {:?}", e))?
+            .map(|(j, c)| {
+                if let Some(c) = c {
+                    out(&Value::obj().with("type", Value::str("journal_compacted")).with("kept", Value::Num(c.kept as f64)).with("dropped", Value::Num(c.dropped as f64)));
+                }
+                j
+            })
+            .map_err(|e| format!("request journal compaction: {:?}", e))?,
+    );
+    let mux = Arc::new(Mux::new(window));
+    let cancels = Arc::new(CancelRegistry::new());
+    let approvals: Approvals = Arc::new(Mutex::new(HashMap::new()));
+    let questions: Questions = Arc::new(Mutex::new(HashMap::new()));
+    let timeout = Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300));
+    let stdin = std::io::stdin();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = stdin.lock().take(MAX_LINE as u64 + 1).read_line(&mut line).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let msg = match parse_inbound(line.trim_end()) {
+            Ok(m) => m,
+            Err(e) => {
+                v2_error(&e);
+                continue;
+            }
+        };
+        match msg {
+            Inbound::Shutdown => break,
+            Inbound::Cancel { target_id } => {
+                if pool.cancel_queued(&target_id) {
+                    let _ = journal.transition(&target_id, RS::Accepted, RS::Cancelled);
+                    out(&tag(Value::obj().with("type", Value::str("cancel_ack")).with("status", Value::str("cancelled_queued")), &target_id));
+                    out(&tag(Value::obj().with("type", Value::str("result")).with("outcome", Value::str("cancelled")).with("detail", Value::str("cancelled before it started")), &target_id));
+                    out(&tag(Value::obj().with("type", Value::str("request_done")), &target_id));
+                    cancels.finish(&target_id);
+                    approvals.lock().unwrap().remove(&target_id);
+                    mux.end(&target_id);
+                } else {
+                    let status = match cancels.cancel(&target_id) {
+                        CancelOutcome::Requested => "cancelling",
+                        CancelOutcome::Finished => "stale",
+                        CancelOutcome::Unknown => "unknown",
+                    };
+                    out(&tag(Value::obj().with("type", Value::str("cancel_ack")).with("status", Value::str(status)), &target_id));
+                }
+            }
+            Inbound::Question { request_id, question_id, answers } => {
+                if mux.check(&request_id) == Delivery::Stale {
+                    out(&tag(Value::obj().with("type", Value::str("stale")).with("note", Value::str("no such request in flight; the answer was dropped")), &request_id));
+                    continue;
+                }
+                if let Some(tx) = questions.lock().unwrap().get(&request_id) {
+                    let _ = tx.send((question_id, answers));
+                }
+            }
+            Inbound::Approval { request_id, approval_id, approve, session } => {
+                if mux.check(&request_id) == Delivery::Stale {
+                    out(&tag(Value::obj().with("type", Value::str("stale")).with("note", Value::str("no such request in flight; the answer was dropped")), &request_id));
+                    continue;
+                }
+                let scope = if !approve {
+                    ApprovalScope::Deny
+                } else if session {
+                    ApprovalScope::Session
+                } else {
+                    ApprovalScope::Once
+                };
+                if let Some(tx) = approvals.lock().unwrap().get(&request_id) {
+                    let _ = tx.send((approval_id, scope));
+                }
+            }
+            Inbound::Request { id, args: rargs } => {
+                let reject = |why: &str, detail: &str| out(&tag(Value::obj().with("type", Value::str("rejected")).with("reason", Value::str(why)).with("detail", Value::str(detail)), &id));
+                if let Err(r) = mux.begin(&id) {
+                    reject(
+                        if r == Reject::Busy { "busy" } else { "duplicate" },
+                        if r == Reject::Busy { "too many requests in flight; retry when one finishes" } else { "this request id was already used" },
+                    );
+                    continue;
+                }
+                let built = parse_args(&rargs).and_then(|a| {
+                    let owner = a.get("resume").unwrap_or("default").to_string();
+                    run_options(&a, state.clone()).map(|o| (o, owner))
+                });
+                let (mut opts, owner) = match built {
+                    Ok(x) => x,
+                    Err(e) => {
+                        mux.end(&id);
+                        reject("invalid", &e);
+                        continue;
+                    }
+                };
+                // A request that supplies no session id gets a unique one (the default is per second and process).
+                if opts.session_id.is_none() {
+                    opts.session_id = Some(format!("s{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0), id));
+                }
+                let ureq = UserRequest {
+                    user_request_id: id.clone(),
+                    conversation_id: owner.clone(),
+                    session_id: opts.session_id.clone().unwrap_or_default(),
+                    sequence_number: journal.ids().len() as i64 + 1,
+                    parent_request_id: None,
+                    source: "cli".into(),
+                    content_ref: "none".into(),
+                    priority: Priority::Normal,
+                    status: "accepted".into(),
+                    created_at: nexdra_kernel::event::iso_from_epoch(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
+                    deadline: None,
+                    workspace_id: "workspace".into(),
+                };
+                match journal.accept(&ureq) {
+                    Ok(Accepted::New { .. }) => {}
+                    Ok(Accepted::Duplicate) => {
+                        mux.end(&id);
+                        reject("duplicate", "this request id was already accepted (ids must be unique across restarts)");
+                        continue;
+                    }
+                    Err(e) => {
+                        mux.end(&id);
+                        reject("storage", &format!("the request could not be recorded durably, so it was not accepted: {:?}", e));
+                        continue;
+                    }
+                }
+                let token = cancels.register(&id);
+                let (tx, rx) = channel();
+                approvals.lock().unwrap().insert(id.clone(), tx);
+                let (qtx, qrx) = channel();
+                questions.lock().unwrap().insert(id.clone(), qtx);
+                let ui = Arc::new(ServeUi { request_id: id.clone(), rx: Mutex::new(rx), answers: Mutex::new(qrx), timeout, cancel: token, next: Mutex::new(0) });
+                out(&tag(Value::obj().with("type", Value::str("accepted")), &id));
+                let (mux2, cancels2, approvals2, questions2, id2, j2, tok2) = (mux.clone(), cancels.clone(), approvals.clone(), questions.clone(), id.clone(), journal.clone(), ui.cancel.clone());
+                let job = move || {
+                    for (a, b) in [(RS::Accepted, RS::Understanding), (RS::Understanding, RS::Planning), (RS::Planning, RS::Ready), (RS::Ready, RS::Running)] {
+                        let _ = j2.transition(&id2, a, b);
+                    }
+                    let r = run_session(opts, ui);
+                    let outcome = match &r {
+                        Ok(v) if v.get("outcome").and_then(|o| o.as_str()) == Some("completed") => RS::Completed,
+                        _ if tok2.load(Ordering::SeqCst) => RS::Cancelling,
+                        _ => RS::Failed,
+                    };
+                    let _ = j2.transition(&id2, RS::Running, outcome);
+                    if outcome == RS::Cancelling {
+                        let _ = j2.transition(&id2, RS::Cancelling, RS::Cancelled);
+                    }
+                    match r {
+                        Ok(v) => out(&tag(v, &id2)),
+                        Err(e) => out(&tag(Value::obj().with("type", Value::str("error")).with("message", Value::str(&e)), &id2)),
+                    }
+                    // Unregister first: once `request_done` is on the wire, a cancel for this id must already be "stale".
+                    cancels2.finish(&id2);
+                    approvals2.lock().unwrap().remove(&id2);
+                    questions2.lock().unwrap().remove(&id2);
+                    out(&tag(Value::obj().with("type", Value::str("request_done")), &id2));
+                    mux2.end(&id2);
+                };
+                if pool.submit(&id, &owner, Priority::Normal, job).is_err() {
+                    cancels.finish(&id);
+                    approvals.lock().unwrap().remove(&id);
+                    mux.end(&id);
+                    out(&tag(Value::obj().with("type", Value::str("rejected")).with("reason", Value::str("busy")), &id));
+                }
+            }
+        }
+    }
+    cancels.cancel_all();
+    pool.wait_idle();
+    Ok(())
+}
+
+fn find_repo_root() -> Option<PathBuf> {
+    if let Ok(h) = std::env::var("NEXDRA_HOME") {
+        return Some(PathBuf::from(h));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let mut d = exe.parent()?.to_path_buf();
+    loop {
+        if d.join("intelligence/main.py").exists() {
+            return Some(d);
+        }
+        if !d.pop() {
+            return None;
+        }
+    }
+}
+
+struct Args {
+    kv: Vec<(String, String)>,
+    flags: Vec<String>,
+}
+
+fn parse_args(a: &[String]) -> Result<Args, String> {
+    let mut kv = Vec::new();
+    let mut flags = Vec::new();
+    let mut i = 0;
+    while i < a.len() {
+        let k = a[i].strip_prefix("--").ok_or_else(|| format!("unexpected argument '{}'", a[i]))?;
+        if [
+            "transcript",
+            "allow-test-providers",
+            "key-stdin",
+            "cached",
+            "no-tools",
+            "no-stream",
+            "no-plan",
+            "all-tools",
+            "dry-run",
+            "enable",
+            "model-ranking",
+            "allow-unsigned",
+            "approve",
+            "color",
+            "unicode",
+            "force",
+            "authorize",
+            "plan-only",
+        ]
+        .contains(&k)
+        {
+            flags.push(k.to_string());
+            i += 1;
+        } else {
+            let v = a.get(i + 1).ok_or_else(|| format!("--{} needs a value", k))?;
+            kv.push((k.to_string(), v.clone()));
+            i += 2;
+        }
+    }
+    Ok(Args { kv, flags })
+}
+
+impl Args {
+    fn get(&self, k: &str) -> Option<&str> {
+        self.kv.iter().rev().find(|(x, _)| x == k).map(|(_, v)| v.as_str())
+    }
+    fn all(&self, k: &str) -> Vec<String> {
+        self.kv.iter().filter(|(x, _)| x == k).map(|(_, v)| v.clone()).collect()
+    }
+    fn flag(&self, k: &str) -> bool {
+        self.flags.iter().any(|f| f == k)
+    }
+}
+
+fn lock_live(state: &Path) -> bool {
+    std::fs::read_to_string(state.join("LOCK")).ok().and_then(|t| t.trim().parse::<u32>().ok()).is_some_and(|pid| Path::new(&format!("/proc/{}", pid)).exists())
+}
+
+fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {
+    let repo_root = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root).ok_or("cannot locate the Nexdra installation (set NEXDRA_HOME or --repo-root)")?;
+    // Modes: dynamic (default) = read plus automatic, audited grants of WRITE/EXECUTE inside the workspace, asking for the
+    // riskier categories; ask = read plus a question for WRITE/EXECUTE each time; read = read only, nothing can be requested.
+    // Explicit --allow / --ask override the mode's defaults.
+    let mode = args.get("mode").unwrap_or("dynamic").to_lowercase();
+    let def_ask = match mode.as_str() {
+        "dynamic" => "WRITE,EXECUTE,DELETE,INSTALL,NETWORK,EXTERNAL_SIDE_EFFECT",
+        "ask" => "WRITE,EXECUTE",
+        "read" => "none",
+        other => return Err(format!("unknown mode '{}': use dynamic, ask or read", other)),
+    };
+    let parse_cats = |list: &str| -> Result<Vec<Category>, String> {
+        let mut v = Vec::new();
+        for c in list.split(',').filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("none")) {
+            v.push(Category::parse(&c.to_uppercase()).ok_or_else(|| format!("unknown permission category '{}'", c))?);
+        }
+        Ok(v)
+    };
+    let requestable = parse_cats(args.get("ask").unwrap_or(def_ask))?;
+    let categories = parse_cats(args.get("allow").unwrap_or("READ"))?;
+    let opts = RunOptions {
+        state_dir: state,
+        workspace: PathBuf::from(args.get("workspace").unwrap_or(".")),
+        providers_file: args.get("providers").map(PathBuf::from),
+        config_dir: args.get("config").map(|s| s.to_string()),
+        stream: !args.flag("no-stream"),
+        repo_root,
+        session_id: args.get("session").map(|s| s.to_string()),
+        prompt: args.get("prompt").ok_or("--prompt is required")?.to_string(),
+        permission_mode: match args.get("permission-mode") {
+            Some(m) => Some(nexdra_kernel::acs::PermissionMode::parse(m).ok_or_else(|| format!("unknown permission mode '{}': use acs, traditional or hybrid", m))?),
+            None => None,
+        },
+        agent_profile: args.get("agent").unwrap_or(nexdra_kernel::acs::DEFAULT_PROFILE).to_string(),
+        traditional_flags_given: args.get("allow").is_some() || args.get("ask").is_some() || args.get("mode").is_some(),
+        categories,
+        requestable,
+        rules_relax: mode == "dynamic",
+        require_plan: !args.flag("no-plan"),
+        resume_checkpoint: args.get("resume-checkpoint").map(String::from),
+        plan_enforcement: {
+            let v = args.get("plan-enforcement").unwrap_or("warn").to_string();
+            if nexdra_agent_loop::controller::Enforcement::parse(&v).is_none() {
+                return Err(format!("--plan-enforcement must be off, warn or strict, not '{}'", v));
+            }
+            v
+        },
+        all_tools: args.flag("all-tools") || std::env::var("NEXDRA_ALL_TOOLS").map(|v| v == "1").unwrap_or(false),
+        resume: args.get("resume").map(|s| s.to_string()),
+        context_tokens: args.get("context-tokens").map(String::from).or_else(|| std::env::var("NEXDRA_CONTEXT_TOKENS").ok()).and_then(|s| s.trim().parse::<usize>().ok()).filter(|n| *n >= 500),
+        max_steps: args.get("max-steps").and_then(|s| s.parse().ok()).unwrap_or(20),
+        deadline_secs: args.get("deadline").and_then(|s| s.parse().ok()),
+        extensions_dir: args.get("extensions").map(PathBuf::from),
+        agents_dir: args.get("agents").map(PathBuf::from),
+        skills_dir: args.get("skills").map(PathBuf::from),
+        register_models: args.all("register"),
+        python: args.get("python").unwrap_or("python3").to_string(),
+        allow_test_providers: args.flag("allow-test-providers"),
+    };
+    Ok(opts)
+}
+
+fn real_main() -> Result<(), String> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
+    // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
+    // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
+    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network")
+        || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
+    let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
+    // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
+    let (isub, irest, iskip) = if matches!(cmd.as_str(), "memory" | "thinking" | "resource" | "secrets" | "intent") {
+        let sub = argv.get(1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
+        let from = if sub.is_empty() { 1 } else { 2 };
+        let words: Vec<String> = argv.iter().skip(from).take_while(|a| !a.starts_with("--")).cloned().collect();
+        let skip = from + words.len();
+        (sub, words, Some(skip))
+    } else {
+        (String::new(), Vec::new(), None)
+    };
+    let args = parse_args(if let Some(k) = iskip {
+        argv.get(k..).unwrap_or(&[])
+    } else if has_sub {
+        argv.get(2..).unwrap_or(&[])
+    } else {
+        &argv[1..]
+    })?;
+    let nx_paths = nexdra_kernel::paths::resolve(args.get("state"), &nexdra_kernel::paths::Snapshot::capture())?;
+    let state = nx_paths.root.clone();
+    if nx_paths.source == nexdra_kernel::paths::Source::Legacy && !matches!(cmd.as_str(), "version" | "paths" | "migrate") {
+        eprintln!("note: using the older state directory {} from the current directory; new data belongs in the central location (see `nexdra-host paths`)", state.display());
+    }
+    match cmd.as_str() {
+        "migrate" => {
+            // Where the data belongs: --state, the environment or the platform default (never the legacy directory itself).
+            let snap = nexdra_kernel::paths::Snapshot::capture();
+            let target = match args.get("state") {
+                Some(_) => nx_paths.root.clone(),
+                None => match snap.env.get("NEXDRA_STATE_DIR").or_else(|| snap.env.get("NEXDRA_DATA_DIR")) {
+                    Some(e) if !e.is_empty() => PathBuf::from(e),
+                    _ => nexdra_kernel::paths::platform_default(&snap)?,
+                },
+            };
+            let from = match args.get("from") {
+                Some(f) => PathBuf::from(f),
+                None => snap.cwd.clone().ok_or("the current directory is unavailable; give --from DIR")?.join(".nexdra"),
+            };
+            let r = nexdra_kernel::paths::migrate(&from, &target, args.flag("dry-run"))?;
+            out(&Value::obj()
+                .with("type", Value::str("migrated"))
+                .with("from", Value::str(&from.display().to_string()))
+                .with("to", Value::str(&target.display().to_string()))
+                .with("files", Value::Num(r.files as f64))
+                .with("bytes", Value::Num(r.bytes as f64))
+                .with("dry_run", Value::Bool(r.dry_run))
+                .with("skipped_links", Value::Arr(r.skipped_links.iter().map(|s| Value::str(s)).collect()))
+                .with("note", Value::str("the original directory was not changed or deleted")));
+            Ok(())
+        }
+        "paths" => {
+            let mut v = Value::obj().with("type", Value::str("paths")).with("root", Value::str(&nx_paths.root.display().to_string())).with("source", Value::str(nx_paths.source.name()));
+            for (n, p) in nx_paths.all() {
+                v = v.with(&n, Value::str(&p.display().to_string()));
+            }
+            out(&v);
+            Ok(())
+        }
+        "version" => {
+            out(&Value::obj().with("type", Value::str("version")).with("version", Value::str(env!("CARGO_PKG_VERSION"))));
+            Ok(())
+        }
+        "sessions" => {
+            let v = list_sessions(&state, lock_live(&state))?;
+            out(&v.with("type", Value::str("sessions")));
+            Ok(())
+        }
+        "diff" => {
+            // The change viewer: what the Write tool changed in a session, from the rollback journal (authoritative) and the files now.
+            let id = args.get("session").ok_or("--session is required")?;
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err("invalid session id".into());
+            }
+            let list = nexdra_builtin_tools::journal::changes(&state.join("journal").join(id))?;
+            out(&Value::obj()
+                .with("type", Value::str("diff"))
+                .with("session", Value::str(id))
+                .with("changes", Value::Arr(list))
+                .with("note", Value::str("Only changes made by the Write tool are listed. Files changed by shell commands are not shown here: the runtime cannot see inside a command. A diff is shown only while the file is exactly as the agent wrote it.")));
+            Ok(())
+        }
+        "rollback" => {
+            let id = args.get("session").ok_or("--session is required")?;
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err("invalid session id".into());
+            }
+            let dir = state.join("journal").join(id);
+            let dry = args.flag("dry-run");
+            // `--path FILE` undoes only that file's changes; everything else stays as it is, records included.
+            let only: Vec<std::path::PathBuf> = match args.get("path") {
+                Some(p) => vec![std::fs::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p))],
+                None => vec![],
+            };
+            let r = nexdra_builtin_tools::journal::rollback_paths(&dir, dry, &only)?;
+            let list = |v: &Vec<String>| Value::Arr(v.iter().map(|s| Value::str(s)).collect());
+            out(&Value::obj()
+                .with("type", Value::str("rollback"))
+                .with("session", Value::str(id))
+                .with("dry_run", Value::Bool(dry))
+                .with("entries", Value::Num(r.entries as f64))
+                .with("restored", list(&r.restored))
+                .with("removed", list(&r.removed))
+                .with("conflicts", list(&r.conflicts))
+                .with("unrecoverable", list(&r.unrecoverable))
+                .with("note", Value::str("Restores files changed by the Write tool. Changes made by shell commands are listed under unrecoverable: they were seen but no copy was kept, so they cannot be undone here. A file changed after the agent wrote it is left alone (conflict).")));
+            Ok(())
+        }
+        "conversations" => {
+            let v = match args.get("open") {
+                Some(id) => open_conversation(&state, id)?.with("type", Value::str("conversation")),
+                None => list_conversations(&state)?.with("type", Value::str("conversations")),
+            };
+            out(&v);
+            Ok(())
+        }
+        "context" => {
+            // Read-only and local: no model is started and nothing is written (see host/src/ctxcmd.rs).
+            let sub = args.get("view").unwrap_or("summary");
+            let mut registries = Vec::new();
+            if let Ok(cfg) = UserConfig::locate(args.get("config")) {
+                registries.push(cfg.registry_path());
+            }
+            registries.push(state.join("model_registry.json"));
+            let ca = nexdra_host::ctxcmd::ContextArgs {
+                sub,
+                conversation: args.get("conversation"),
+                session: args.get("session"),
+                width: args.get("width").and_then(|w| w.parse().ok()).unwrap_or(60),
+                color: args.flag("color"),
+                unicode: args.flag("unicode"),
+                registries,
+            };
+            out(&nexdra_host::ctxcmd::run(&state, &ca)?);
+            Ok(())
+        }
+        "memory" | "thinking" => {
+            // Read-only and local: no model is started, no network is used (see host/src/introspect.rs).
+            let ia = nexdra_host::introspect::Args {
+                sub: &isub,
+                rest: irest.clone(),
+                conversation: args.get("conversation"),
+                lang: nexdra_host::introspect::lang_of(args.get("lang")),
+                limit: args.get("limit").and_then(|x| x.parse().ok()).unwrap_or(8),
+            };
+            let text = if cmd == "memory" { nexdra_host::introspect::memory(&state, &ia)? } else { nexdra_host::introspect::thinking(&state, &ia)? };
+            out(&Value::obj().with("type", Value::str(&cmd)).with("text", Value::str(&text)));
+            Ok(())
+        }
+        "resource" | "secrets" | "intent" => {
+            // Local; writes only <state>/resources; no model, no network (see host/src/resourcecmd.rs).
+            let get = |k: &str| args.get(k).map(String::from);
+            let ra = nexdra_host::resourcecmd::Args { sub: &isub, rest: irest.clone(), opt: &get };
+            let text = match cmd.as_str() {
+                "resource" => nexdra_host::resourcecmd::resource(&state, &ra)?,
+                "secrets" => nexdra_host::resourcecmd::secrets(&state, &ra)?,
+                _ => nexdra_host::resourcecmd::intent(&state, &ra)?,
+            };
+            out(&Value::obj().with("type", Value::str(&cmd)).with("text", Value::str(&text)));
+            Ok(())
+        }
+        "inspect" => {
+            let id = args.get("session").ok_or("--session is required")?;
+            let v = inspect_session(&state, id, args.flag("transcript"))?;
+            out(&v.with("type", Value::str("inspect")));
+            Ok(())
+        }
+        "config" if sub == "repair" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let lines = cfg.repair()?;
+            let list = Value::Arr(lines.iter().map(|l| Value::str(l)).collect());
+            out(&Value::obj()
+                .with("type", Value::str("config_repaired"))
+                .with("changes", list)
+                .with("note", Value::str(if lines.is_empty() { "nothing was damaged" } else { "damaged files were kept next to the originals with a .broken-<time> suffix" })));
+            Ok(())
+        }
+        "network" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let net = match sub {
+                "show" | "" => cfg.network(),
+                "set" => {
+                    let k = args.get("key").ok_or("--key is required")?;
+                    cfg.network_set(k, args.get("value").ok_or("--value is required")?)?
+                }
+                "reset" => cfg.network_reset()?,
+                other => return Err(format!("unknown network command '{}': use show, set or reset", other)),
+            };
+            let mut v = Value::obj().with("type", Value::str("network")).with("settings", net.to_value()).with("file", Value::str(&cfg.dir.join("network.json").display().to_string()));
+            if let Some(w) = &net.warning {
+                v = v.with("warning", Value::str(w));
+            }
+            out(&v);
+            Ok(())
+        }
+        "provider" | "model" | "models" => manage(cmd.as_str(), sub, &args),
+        "rules" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let g = |k: &str| args.get(k).map(String::from);
+            let input = nexdra_host::rules_admin::RulesInput {
+                id: g("id"),
+                action: g("action"),
+                category: g("category"),
+                pattern: g("pattern"),
+                priority: g("priority"),
+                reason: g("reason"),
+                limit: g("limit"),
+            };
+            out(&nexdra_host::rules_admin::rules_command(sub, &cfg.dir, &input)?);
+            Ok(())
+        }
+        "acs" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let g = |k: &str| args.get(k).map(String::from);
+            let input = nexdra_host::acs_admin::AcsInput {
+                agent: g("agent"),
+                to: g("to"),
+                reason: g("reason"),
+                id: g("id"),
+                auto_delegation: g("auto-delegation"),
+                temporary: g("temporary"),
+                auto_categories: g("auto-categories"),
+                auto_max_risk: g("auto-max-risk"),
+                baseline: g("baseline"),
+                default_duration: g("default-duration"),
+                max_duration: g("max-duration"),
+                max_active: g("max-active"),
+                limit: g("limit"),
+                task: g("task"),
+            };
+            out(&nexdra_host::acs_admin::acs_command(sub, &cfg.dir, &input)?);
+            Ok(())
+        }
+        "deps" => {
+            out(&nexdra_host::deps_admin::deps_command(sub, args.get("id"), args.flag("approve"))?);
+            Ok(())
+        }
+        "hooks" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            out(&nexdra_host::hooks_admin::hooks_command(sub, &cfg.dir, args.get("extensions").map(std::path::Path::new), args.get("id"), args.get("reason"))?);
+            Ok(())
+        }
+        "features" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            if matches!(sub, "registry-add" | "registry-remove" | "registry-list" | "registry-index" | "registry-keygen" | "search" | "get") {
+                out(&nexdra_host::features_admin::registry_command(
+                    sub,
+                    &cfg.dir,
+                    args.get("id"),
+                    args.get("path"),
+                    args.get("query"),
+                    args.get("version"),
+                    args.flag("enable"),
+                    args.get("key"),
+                    args.get("sign-key"),
+                    args.flag("allow-unsigned"),
+                )?);
+            } else {
+                out(&nexdra_host::features_admin::features_command(sub, &cfg.dir, args.get("id"), args.get("path"))?);
+            }
+            Ok(())
+        }
+        "run" => {
+            if args.flag("model-ranking") {
+                // Read by the session; set here, before any thread starts. Off unless asked for.
+                std::env::set_var("NEXDRA_MODEL_RANKING", "1");
+            }
+            let opts = run_options(&args, state)?;
+            let ui = StdioUi::start(Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300)));
+            let result = run_session(opts, ui)?;
+            out(&result);
+            Ok(())
+        }
+        "serve" => serve(&args, state),
+        other => Err(format!("unknown command '{}'", other)),
+    }
+}
+
+fn main() -> ExitCode {
+    match real_main() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            out(&Value::obj().with("type", Value::str("error")).with("message", Value::str(&e)));
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn read_key_line() -> Result<String, String> {
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).map_err(|e| format!("reading the key from stdin: {}", e))?;
+    let k = line.trim_end_matches(['\n', '\r']).to_string();
+    if k.trim().is_empty() {
+        return Err("no key was provided on stdin".into());
+    }
+    Ok(k)
+}
+
+/// Provider, model-listing and model-selection commands. Output is one JSON line; a key is never printed.
+fn manage(cmd: &str, sub: &str, args: &Args) -> Result<(), String> {
+    let cfg = UserConfig::locate(args.get("config"))?;
+    let python = args.get("python").unwrap_or("python3").to_string();
+    let repo = || args.get("repo-root").map(PathBuf::from).or_else(find_repo_root).ok_or("cannot locate the Nexdra installation (set NEXDRA_HOME or --repo-root)".to_string());
+    match (cmd, sub) {
+        ("provider", "add") => {
+            let name = args.get("name").ok_or("--name is required")?;
+            let kind = args.get("kind").ok_or("--kind is required (gemini, openrouter, openai, anthropic, groq, ollama-cloud, cloudflare, custom)")?;
+            // Workers AI puts the account id in the URL; build it from --account-id (validated) unless a URL is given.
+            let cf_url = match (kind, args.get("account-id"), args.get("base-url")) {
+                ("cloudflare", Some(id), None) => Some(nexdra_host::userconfig::cloudflare_url(id)?),
+                _ => None,
+            };
+            let key = if args.flag("key-stdin") { Some(read_key_line()?) } else { None };
+            let e = cfg.add_provider(name, kind, cf_url.as_deref().or(args.get("base-url")), args.get("key-env"), key.as_deref())?;
+            out(&Value::obj()
+                .with("type", Value::str("provider_added"))
+                .with("name", Value::str(&e.name))
+                .with("kind", Value::str(&e.kind))
+                .with("base_url", Value::str(&e.base_url))
+                .with("key", Value::str(&cfg.key_status(&e))));
+            Ok(())
+        }
+        ("provider", "list") => {
+            let sel = cfg.selection()?;
+            let items: Vec<Value> = cfg
+                .providers()?
+                .iter()
+                .map(|p| {
+                    Value::obj()
+                        .with("name", Value::str(&p.name))
+                        .with("kind", Value::str(&p.kind))
+                        .with("base_url", Value::str(&p.base_url))
+                        .with("key", Value::str(&cfg.key_status(p)))
+                        .with("selected", Value::Bool(sel.as_ref().is_some_and(|s| s.provider == p.name)))
+                })
+                .collect();
+            out(&Value::obj().with("type", Value::str("providers")).with("providers", Value::Arr(items)));
+            Ok(())
+        }
+        ("provider", "remove") => {
+            let name = args.get("name").ok_or("--name is required")?;
+            let removed = cfg.remove_provider(name)?;
+            out(&Value::obj().with("type", Value::str("provider_removed")).with("name", Value::str(name)).with("removed", Value::Bool(removed)));
+            Ok(())
+        }
+        ("models", "cards" | "card" | "compare" | "refresh" | "local" | "benchmark") => {
+            let g = |k: &str| args.get(k).map(String::from);
+            let list = |k: &str| args.get(k).map(|v| v.split(',').filter(|x| !x.is_empty()).map(Value::str).collect::<Vec<_>>());
+            let mut p = Value::obj()
+                .with("width", Value::Num(args.get("width").and_then(|w| w.parse::<f64>().ok()).unwrap_or(60.0)))
+                .with("color", Value::Bool(args.flag("color")))
+                .with("unicode", Value::Bool(args.flag("unicode")));
+            for k in ["id", "provider", "view", "manifest"] {
+                if let Some(v) = g(k) {
+                    p = p.with(k, Value::str(&v));
+                }
+            }
+            if let Some(v) = g("ollama-url") {
+                p = p.with("ollama_url", Value::str(&v));
+            }
+            for (flag, key) in [("ids", "ids"), ("categories", "categories"), ("paths", "paths"), ("capability", "capabilities")] {
+                if let Some(l) = list(flag) {
+                    p = p.with(key, Value::Arr(l));
+                }
+            }
+            for (flag, key) in [("min-context", "min_context"), ("max-price", "max_price"), ("max-cost", "max_cost_usd")] {
+                if let Some(n) = args.get(flag).and_then(|v| v.parse::<f64>().ok()) {
+                    p = p.with(key, Value::Num(n));
+                }
+            }
+            for (flag, key) in [("force", "force"), ("authorize", "authorize"), ("plan-only", "plan_only")] {
+                if args.flag(flag) {
+                    p = p.with(key, Value::Bool(true));
+                }
+            }
+            let (method, timeout) = match sub {
+                "cards" => ("models.cards", 30),
+                "card" => ("models.card", 30),
+                "compare" => ("models.compare", 30),
+                "refresh" => ("models.refresh", 180),
+                "local" => ("models.local", 60),
+                _ => ("models.benchmark", 900),
+            };
+            let v = models::intel_call(&cfg, repo()?, &python, method, p, timeout)?;
+            out(&v.with("type", Value::str("model_intel")));
+            Ok(())
+        }
+        ("models", _) => {
+            let provider = args.get("provider").ok_or("--provider is required")?;
+            let v = models::list_models(&cfg, repo()?, &python, provider, !args.flag("cached"))?;
+            out(&v.with("type", Value::str("models")));
+            Ok(())
+        }
+        ("model", "select") => {
+            let sel = cfg.select(args.get("provider").ok_or("--provider is required")?, args.get("model").ok_or("--model is required")?, !args.flag("no-tools"))?;
+            out(&Value::obj()
+                .with("type", Value::str("model_selected"))
+                .with("provider", Value::str(&sel.provider))
+                .with("model", Value::str(&sel.model))
+                .with("declare_tools", Value::Bool(sel.declare_tools)));
+            Ok(())
+        }
+        ("model", "show") => {
+            let v = match cfg.selection()? {
+                Some(s) => Value::obj().with("provider", Value::str(&s.provider)).with("model", Value::str(&s.model)).with("declare_tools", Value::Bool(s.declare_tools)),
+                None => Value::obj().with("provider", Value::Null).with("model", Value::Null),
+            };
+            let env = std::env::var("NEXDRA_PROVIDER").ok().filter(|v| !v.is_empty());
+            out(&v.with("type", Value::str("model")).with("env_override", env.map(|e| Value::str(&e)).unwrap_or(Value::Null)));
+            Ok(())
+        }
+        _ => Err(format!("usage: nexdra-host provider add|list|remove | models --provider NAME | model select|show (got '{} {}')", cmd, sub)),
+    }
+}

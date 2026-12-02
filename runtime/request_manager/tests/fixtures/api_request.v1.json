@@ -1,0 +1,1 @@
+{"schema_version":1,"api_request_id":"api_001","user_request_id":"ureq_000001","task_id":"task_001","agent_run_id":"run_001","provider_id":"openrouter","requested_model":"aion-labs/aion-2.0","operation":"generate","tool_strategy":"text_protocol","priority":"normal","deadline":null,"idempotency_key":"operation_001","status":"queued"}

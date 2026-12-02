@@ -1,0 +1,348 @@
+#!/usr/bin/env node
+// Nexdra command line. A thin presentation layer over `nexdra-host` (the Rust binary): it spawns the
+// host, renders its JSON Lines, asks the user about approvals and forwards Ctrl-C as a cancel request.
+// It has no policy of its own: every permission decision is made by the kernel.
+
+import { spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
+import { readFileSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
+import { startBootLink } from "./bootlink.ts";
+import { hostBinary, hostCall, repoRoot } from "./host.ts";
+import { parseLine, renderCommandError } from "./render.ts";
+import { realDeps, repl } from "./repl.ts";
+import { runWorkspace } from "./ui/app.ts";
+import { fullScreenSupported } from "./ui/screen.ts";
+import { configDir, loadHistory } from "./history.ts";
+import { MAX_RERUNS, nextArgs, offerFor } from "./offers.ts";
+import { runSession, statusAfterSeconds } from "./session.ts";
+import { Terminal } from "./tui.ts";
+
+const USAGE = `usage:
+  nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME] [--mode dynamic|ask|read] [--allow READ,WRITE,...] [--workspace DIR] [--state DIR] [--session ID]
+                      [--max-steps N] [--deadline SECONDS] [--extensions DIR] [--skills DIR] [--agents DIR]
+                      [--resume SESSION] [--providers FILE] [--register provider/model] [--config DIR] [--no-stream] [--no-plan] [--all-tools] [--yes] [--json] [--developer]
+                      (--all-tools offers every tool up front instead of discovery; the agent must submit a plan before it may change anything; --no-plan removes that rule: use it only for a model you trust to act without one)
+  nexdra                         interactive mode (type / for the command menu); needs a terminal
+  nexdra ui                      full-screen workspace (the default on a terminal that supports it; falls back to the classic interface when it cannot)
+  nexdra classic                 the classic line interface (also --classic, NEXDRA_UI=0 or NEXDRA_CLASSIC=1)
+  nexdra provider add --name N --kind gemini|openrouter|openai|anthropic|groq|ollama-cloud|cloudflare|custom [--account-id ID (cloudflare)]
+                      [--base-url URL] [--key-env VAR | --key-stdin] [--config DIR]
+  nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
+  nexdra config repair [--config DIR]   set aside a damaged config file and restore the last good copy
+  nexdra provider list|remove [--name N] [--config DIR]
+  nexdra models --provider N [--cached] [--config DIR]   discover the models a provider offers
+  nexdra model select --provider N --model ID [--no-tools] | nexdra model show
+  nexdra features list|recover | validate|install|upgrade --path DIR | enable|disable|rollback|remove --id ID  [--config DIR]
+  nexdra features registry-keygen --path PREFIX | registry-index --path DIR [--sign-key KEY] | registry-add --id NAME --path DIR (--key PUB.pem | --allow-unsigned) | registry-remove --id NAME | registry-list | registry-index --path DIR | search --query WORDS | get --id ID [--version REQ] [--enable]
+                      (feature packages are data: skills, workflows, agent cards; only you manage them, the agent can only discover them)
+  nexdra hooks list [--extensions DIR] | disable --id EXT:HOOK --reason TEXT --extensions DIR | enable --id EXT:HOOK  [--config DIR]
+                      (a hook can only block calls; disabling one removes that safety check, so only you can, with a reason, and it is audited)
+  nexdra acs show [--agent NAME] | mode --to acs|traditional|hybrid --reason TEXT [--agent NAME] | new-agent-mode --to MODE --reason TEXT
+  nexdra acs policy --reason TEXT [--auto-delegation on|off] [--temporary on|off] [--auto-categories READ,WRITE,..] [--auto-max-risk GREEN|YELLOW|RED] [--baseline CATS] [--default-duration S] [--max-duration S] [--max-active N] [--agent NAME]
+  nexdra acs revoke --id ID --reason TEXT | revoke-all --reason TEXT | audit [--limit N] | adopt --reason TEXT   (the permission mode and ACS policy: only you change them, every change needs a reason and is audited)
+  nexdra rules list|validate|reload|audit [--config DIR]
+  nexdra rules add --action allow|prompt|deny --category CAT --pattern GLOB --reason TEXT [--id ID] [--priority N]
+  nexdra rules edit --id ID [--action A] [--category C] [--pattern P] [--priority N] [--reason TEXT]
+  nexdra rules delete|disable --id ID --reason TEXT | nexdra rules enable --id ID   (every rule carries its reason)
+  nexdra rollback <session> [--path FILE] [--dry-run] [--state DIR]   undo the file changes the agent made with the write tool (all, or one file)
+  nexdra sessions [--state DIR]
+  nexdra conversations [--open ID] [--state DIR]   list conversations, or show one as messages
+  nexdra inspect <session> [--state DIR] [--transcript]
+  nexdra recover [--state DIR]
+  nexdra version
+
+Permission modes (per agent): acs = the agent asks for capabilities and gets scoped, temporary, revocable grants within your policy
+(default for new agents); traditional = the categories and approvals below; hybrid = both must allow. --allow/--ask/--mode apply to
+traditional and hybrid. An agent that existed before ACS keeps traditional until you change it (nexdra acs mode).
+
+Traditional modes (default dynamic): dynamic = the agent starts with READ and the host approves WRITE and build/test commands
+inside the workspace automatically (each one logged); riskier things (delete, network, install, commands that cannot
+be analyzed) still ask. ask = every write or command asks. read = nothing but reading. Approvals are asked
+interactively; without a terminal they are declined. --yes approves every request automatically (unsafe; use deliberately).`;
+
+type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
+const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "allow-unsigned"]);
+
+function parseArgs(argv: string[]): Opts {
+  const o: Opts = { positional: [], values: new Map(), flags: new Set() };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--")) {
+      const k = a.slice(2);
+      if (FLAG_NAMES.has(k)) o.flags.add(k);
+      else {
+        const v = argv[++i];
+        if (v === undefined) throw new Error(`--${k} needs a value`);
+        o.values.set(k, [...(o.values.get(k) ?? []), v]);
+      }
+    } else o.positional.push(a);
+  }
+  return o;
+}
+
+const val = (o: Opts, k: string): string | undefined => o.values.get(k)?.at(-1);
+
+function passthrough(o: Opts, keys: string[]): string[] {
+  const out: string[] = [];
+  for (const k of keys) for (const v of o.values.get(k) ?? []) out.push(`--${k}`, v);
+  return out;
+}
+
+function ttyName(): string {
+  try {
+    return readlinkSync("/proc/self/fd/0");
+  } catch {
+    return "unknown";
+  }
+}
+
+function readVersion(): string {
+  try {
+    return readFileSync(join(repoRoot, "VERSION"), "utf8").trim() || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function run(o: Opts): Promise<number> {
+  const prompt = o.positional.join(" ").trim();
+  if (!prompt) throw new Error("run needs a prompt");
+  const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
+  if (o.flags.has("allow-test-providers")) hostArgs.push("--allow-test-providers");
+  if (o.flags.has("no-stream")) hostArgs.push("--no-stream");
+  if (o.flags.has("model-ranking")) hostArgs.push("--model-ranking");
+  const json = o.flags.has("json");
+  const tty = process.stdin.isTTY === true && !json ? createInterface({ input: process.stdin, output: process.stderr }) : null;
+  const ask = (): Promise<boolean | "session"> =>
+    new Promise((res) => (tty ? tty.question("Approve? [y = once, s = for this session, N = decline] ", (a) => res(/^s(ession)?$/i.test(a.trim()) ? "session" : /^y(es)?$/i.test(a.trim()))) : res(false)));
+  try {
+    const after = tty ? statusAfterSeconds(hostCall(["network", "show", ...passthrough(o, ["config"])])) : undefined;
+    let out = await runSession({ hostArgs, json, yes: o.flags.has("yes"), ask, stdout: process.stdout, stderr: process.stderr, statusAfter: after });
+    // At a terminal the person is asked before a workaround is used; with --json, --yes or no terminal nothing is
+    // applied automatically (the failure message names the flag).
+    const used: string[] = [];
+    let args = hostArgs;
+    for (let round = 0; tty && !o.flags.has("yes") && round < MAX_RERUNS; round++) {
+      const offer = offerFor(out.result, used);
+      if (!offer) break;
+      const lines = offer.choices.map((c, i) => `  ${i + 1}) ${c.label}${c.description ? ` - ${c.description}` : ""}`).join("\n");
+      const a = await new Promise<string>((res) => tty.question(`${offer.notice}\n${offer.question}\n${lines}\n  N) No, leave it\nChoose [1-${offer.choices.length}/N]: `, res));
+      const n = Number.parseInt(a.trim(), 10);
+      const picked = Number.isInteger(n) ? offer.choices[n - 1] : undefined;
+      if (!picked) break;
+      used.push(...picked.extra);
+      args = nextArgs(args, picked, out.result);
+      out = await runSession({ hostArgs: args, json, yes: false, ask, stdout: process.stdout, stderr: process.stderr, statusAfter: after });
+    }
+    return out.code;
+  } finally {
+    tty?.close();
+  }
+}
+
+/** provider / models / model: forwarded to the host, which owns the configuration. A key given with
+ * --key-stdin is read from this process's stdin and passed to the host the same way, never as an argument. */
+async function manage(cmd: string, sub: string | undefined, o: Opts): Promise<number> {
+  const args = [cmd, ...(sub ? [sub] : []), ...passthrough(o, ["name", "kind", "base-url", "account-id", "key-env", "provider", "model", "config"])];
+  for (const f of ["key-stdin", "cached", "no-tools"]) if (o.flags.has(f)) args.push(`--${f}`);
+  let input: string | undefined;
+  if (o.flags.has("key-stdin")) {
+    input = await new Promise<string>((res) => {
+      let b = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (d) => (b += d));
+      process.stdin.on("end", () => res(b));
+    });
+  }
+  const r = hostCall(args, input);
+  if (r.line) console.log(JSON.stringify(r.line, null, 2));
+  if (!r.ok) process.stderr.write(renderCommandError(String(r.error)) + "\n");
+  return r.ok ? 0 : 1;
+}
+
+function simple(sub: string, o: Opts, extra: string[]): number {
+  const r = spawnSync(hostBinary(), [sub, ...extra, ...passthrough(o, ["state"])], { encoding: "utf8" });
+  const lines = r.stdout.split("\n").map(parseLine).filter((x) => x !== null);
+  for (const l of lines) console.log(JSON.stringify(l, null, 2));
+  if (r.status !== 0) {
+    for (const l of lines) if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
+  }
+  return r.status ?? 1;
+}
+
+async function main(): Promise<number> {
+  // --developer: engine detail in the activity lines (same as NEXDRA_VIEW=developer); --standard turns it back off.
+  const argv = process.argv.slice(2).filter((a) => {
+    if (a === "--developer") { process.env.NEXDRA_VIEW = "developer"; return false; }
+    if (a === "--standard") { process.env.NEXDRA_VIEW = "standard"; return false; }
+    if (a === "--classic") { process.env.NEXDRA_UI = "0"; return false; }
+    return true;
+  });
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === "ui" || cmd === "classic") {
+    if (process.stdin.isTTY === true && process.stdout.isTTY === true) {
+      const term = new Terminal(process.stdin, process.stdout, process.env.NO_COLOR === undefined);
+      const dir = configDir();
+      const historyFile = dir && process.env.NEXDRA_NO_HISTORY === undefined ? `${dir}/history` : undefined;
+      // When the Bootloader started this process it gets a real instance record, health and graceful shutdown (bootlink.ts).
+      // Terminal ownership ends with the runtime: whatever way it exits, attributes, cursor and paste mode are put
+      // back and raw mode is switched off (the Bootloader also restores the saved tty modes afterwards).
+      process.once("exit", () => {
+        try {
+          (process.stdin as { setRawMode?: (b: boolean) => void }).setRawMode?.(false);
+          process.stdout.write("\x1b[0m\x1b[?25h\x1b[?2004l");
+        } catch {
+          /* terminal already gone */
+        }
+      });
+      const link = startBootLink({
+        env: process.env,
+        version: readVersion(),
+        health: () => hostCall(["version"]).ok,
+        where: () => `terminal=${ttyName()}; cwd=${process.cwd()}`,
+        exit: () => {
+          try {
+            (process.stdin as { setRawMode?: (b: boolean) => void }).setRawMode?.(false);
+          } catch {
+            /* not a terminal any more */
+          }
+          process.stdout.write("\n");
+          process.exit(0);
+        },
+      });
+      try {
+        const rs = { term, out: process.stdout, err: process.stderr, workspace: process.cwd(), allow: ["READ"], history: historyFile ? loadHistory(historyFile) : [], historyFile, onBusy: link ? (b: boolean) => link.busyChanged(b) : undefined, accepting: link ? () => link.accepting() : undefined };
+        // The full-screen workspace is the default on a terminal that can run it. It has been tested on an emulated terminal
+        // only (Termux, ARM32, Windows are UNVERIFIED), so the classic interface stays one switch away: `nexdra classic`,
+        // `--classic`, NEXDRA_UI=0 or NEXDRA_CLASSIC=1. A terminal it cannot use falls back to the classic interface by itself.
+        if (cmd === "ui" || (cmd !== "classic" && process.env.NEXDRA_UI !== "0" && process.env.NEXDRA_CLASSIC !== "1")) {
+          const ok = fullScreenSupported(process.stdout, process.env);
+          if (ok.ok) {
+            try {
+              return await runWorkspace(rs, realDeps, { input: process.stdin, output: process.stdout, env: process.env, version: readVersion() });
+            } finally {
+              rs.serveConn?.close();
+            }
+          }
+          process.stderr.write(`full-screen workspace not used (${ok.reason}); using the classic interface\n`);
+        }
+        return await repl(rs);
+      } finally {
+        link?.stop();
+      }
+    }
+    console.log(USAGE);
+    return 2;
+  }
+  if (cmd === "--help" || cmd === "help") {
+    console.log(USAGE);
+    return 0;
+  }
+  if (cmd === "config") {
+    if (rest[0] !== "repair") throw new Error("usage: nexdra config repair [--config DIR]");
+    const o3 = parseArgs(rest.slice(1));
+    return simple("config", o3, ["repair", ...passthrough(o3, ["config"])]);
+  }
+  if (cmd === "network") {
+    const sub = rest[0] ?? "show";
+    const o4 = parseArgs(rest.slice(1));
+    if (sub === "show" || sub === "reset") return simple("network", o4, [sub, ...passthrough(o4, ["config"])]);
+    if (sub === "set" && o4.positional.length === 2) return simple("network", o4, ["set", "--key", o4.positional[0], "--value", o4.positional[1], ...passthrough(o4, ["config"])]);
+    throw new Error("usage: nexdra network [show] | set KEY VALUE | reset   (keys: idle_timeout_s, total_factor, max_stream_s, retries_same, continue_min_chars, status_after_s, stream_fallback, partial_continue)");
+  }
+  if (cmd === "provider" || cmd === "model") {
+    const sub = rest[0];
+    return manage(cmd, sub, parseArgs(rest.slice(1)));
+  }
+  if (cmd === "memory" || cmd === "thinking") {
+    // Non-interactive form of /memory and /thinking: `nexdra memory search deploy`, `nexdra thinking tokens --lang ar`.
+    const o5 = parseArgs(rest);
+    const words = o5.positional;
+    const r = spawnSync(hostBinary(), [cmd, ...words, ...passthrough(o5, ["state", "conversation", "lang", "limit", "config"])], { encoding: "utf8" });
+    const lines = r.stdout.split("\n").map(parseLine).filter((x) => x !== null);
+    for (const l of lines) {
+      if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
+      else if (typeof l.text === "string") process.stdout.write(l.text.endsWith("\n") ? l.text : l.text + "\n");
+    }
+    return (r.status ?? 1) !== 0 ? 1 : 0;
+  }
+  if (cmd === "hooks") {
+    const o2 = parseArgs(rest.slice(1));
+    const r = spawnSync(hostBinary(), ["hooks", rest[0] ?? "list", ...passthrough(o2, ["id", "reason", "extensions", "config"])], { encoding: "utf8" });
+    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
+      console.log(JSON.stringify(l, null, 2));
+      if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
+    }
+    return (r.status ?? 1) !== 0 ? 1 : 0;
+  }
+  if (cmd === "features") {
+    const o2 = parseArgs(rest.slice(1));
+    const r = spawnSync(hostBinary(), ["features", rest[0] ?? "list", ...passthrough(o2, ["id", "path", "query", "version", "key", "sign-key", "config"]), ...(o2.flags.has("enable") ? ["--enable"] : []), ...(o2.flags.has("allow-unsigned") ? ["--allow-unsigned"] : [])], { encoding: "utf8" });
+    let failed = (r.status ?? 1) !== 0;
+    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
+      console.log(JSON.stringify(l, null, 2));
+      if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
+    }
+    return failed ? 1 : 0;
+  }
+  if (cmd === "acs") {
+    const o2 = parseArgs(rest.slice(1));
+    const r = spawnSync(hostBinary(), ["acs", rest[0] ?? "show", ...passthrough(o2, ["agent", "to", "reason", "id", "auto-delegation", "temporary", "auto-categories", "auto-max-risk", "task", "baseline", "default-duration", "max-duration", "max-active", "limit", "config"])], { encoding: "utf8" });
+    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
+      console.log(JSON.stringify(l, null, 2));
+      if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
+    }
+    return (r.status ?? 1) !== 0 ? 1 : 0;
+  }
+  if (cmd === "rules") {
+    const o2 = parseArgs(rest.slice(1));
+    const r = spawnSync(hostBinary(), ["rules", rest[0] ?? "list", ...passthrough(o2, ["id", "action", "category", "pattern", "priority", "reason", "limit", "config"])], { encoding: "utf8" });
+    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
+      console.log(JSON.stringify(l, null, 2));
+      if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
+    }
+    return r.status ?? 1;
+  }
+  const o = parseArgs(rest);
+  switch (cmd) {
+    case "run":
+      return run(o);
+    case "models":
+      return manage("models", undefined, o);
+    case "sessions":
+      return simple("sessions", o, []);
+    case "rollback": {
+      const id = o.positional[0];
+      if (!id) throw new Error("rollback needs a session id (see: nexdra sessions)");
+      return simple("rollback", o, ["--session", id, ...(val(o, "path") ? ["--path", val(o, "path") as string] : []), ...(o.flags.has("dry-run") ? ["--dry-run"] : [])]);
+    }
+    case "conversations":
+      return simple("conversations", o, val(o, "open") ? ["--open", val(o, "open") as string] : []);
+    case "inspect": {
+      const id = o.positional[0];
+      if (!id) throw new Error("inspect needs a session id");
+      return simple("inspect", o, ["--session", id, ...(o.flags.has("transcript") ? ["--transcript"] : [])]);
+    }
+    case "recover": {
+      const bin = process.env.NEXDRA_RECOVER_BIN ?? hostBinary().replace(/nexdra-host$/, "nexdra-recover");
+      const r = spawnSync(bin, ["report", ...(val(o, "state") ? [val(o, "state")!] : [])], { encoding: "utf8" });
+      process.stdout.write(r.stdout);
+      process.stderr.write(r.stderr);
+      return r.status ?? 1;
+    }
+    case "version":
+      return simple("version", o, []);
+    default:
+      console.error(USAGE);
+      return 2;
+  }
+}
+
+main().then(
+  (c) => process.exit(c),
+  (e) => {
+    console.error(renderCommandError(e instanceof Error ? e.message : String(e)));
+    process.exit(1);
+  },
+);

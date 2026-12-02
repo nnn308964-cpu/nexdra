@@ -1,0 +1,8 @@
+{
+  "features": {
+    "multi_agent": false,
+    "experimental_memory": false,
+    "dynamic_model_routing": false,
+    "distributed_execution": false
+  }
+}

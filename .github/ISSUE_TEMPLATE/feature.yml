@@ -1,0 +1,26 @@
+name: Feature request
+description: اقترح ميزة أو تحسينًا لـ nexdra
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: المشكلة أو الحاجة
+      description: ما المشكلة التي ستعالجها الميزة؟
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: الاقتراح
+      description: صف السلوك المقترح والبدائل التي فكرت فيها.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: الأثر والاختبارات والتوثيق
+      description: اذكر الأثر على التوافق والأداء والأمن، وكيف ستختبر الميزة وتوثقها.
+    validations:
+      required: true

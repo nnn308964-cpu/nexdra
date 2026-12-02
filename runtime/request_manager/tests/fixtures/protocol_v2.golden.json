@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {"line": "{\"v\":2,\"type\":\"request\",\"id\":\"ureq_0001\",\"args\":[\"--prompt\",\"hi\"]}", "ok": {"type": "request", "id": "ureq_0001", "args": ["--prompt", "hi"]}},
+    {"line": "{\"v\":2,\"type\":\"cancel\",\"target_id\":\"ureq_0001\"}", "ok": {"type": "cancel", "target_id": "ureq_0001"}},
+    {"line": "{\"v\":2,\"type\":\"approval_response\",\"request_id\":\"ureq_0002\",\"id\":3,\"approve\":true,\"scope\":\"session\"}", "ok": {"type": "approval", "request_id": "ureq_0002", "approval_id": 3, "approve": true, "session": true}},
+    {"line": "{\"v\":2,\"type\":\"approval_response\",\"request_id\":\"ureq_0002\",\"id\":4,\"approve\":false}", "ok": {"type": "approval", "request_id": "ureq_0002", "approval_id": 4, "approve": false, "session": false}},
+    {"line": "{\"v\":2,\"type\":\"shutdown\"}", "ok": {"type": "shutdown"}},
+    {"line": "{\"v\":1,\"type\":\"shutdown\"}", "error": true},
+    {"line": "{\"type\":\"shutdown\"}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"request\",\"id\":\"bad id\",\"args\":[]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"request\",\"id\":\"req_1\",\"args\":[]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"request\",\"id\":\"ureq_1\",\"args\":[1]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"request\",\"id\":\"ureq_1\"}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"cancel\"}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"approval_response\",\"request_id\":\"ureq_1\",\"id\":\"x\",\"approve\":true}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"question_response\",\"request_id\":\"ureq_0003\",\"id\":2,\"answers\":[\"postgres\"]}", "ok": {"type": "question", "request_id": "ureq_0003", "question_id": 2, "answers": ["postgres"]}},
+    {"line": "{\"v\":2,\"type\":\"question_response\",\"request_id\":\"ureq_0003\",\"id\":3,\"answers\":[]}", "ok": {"type": "question", "request_id": "ureq_0003", "question_id": 3, "answers": []}},
+    {"line": "{\"v\":2,\"type\":\"question_response\",\"request_id\":\"ureq_0003\",\"id\":\"x\",\"answers\":[]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"question_response\",\"request_id\":\"ureq_0003\",\"id\":1,\"answers\":[1]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"question_response\",\"request_id\":\"bad\",\"id\":1,\"answers\":[]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"question_response\",\"request_id\":\"ureq_0003\",\"id\":1,\"answers\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]}", "error": true},
+    {"line": "{\"v\":2,\"type\":\"launch\"}", "error": true},
+    {"line": "not json", "error": true}
+  ]
+}

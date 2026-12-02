@@ -1,0 +1,4 @@
+[workspace]
+resolver = "2"
+members = ["kernel", "runtime/tool_registry", "runtime/request_manager",
+    "capabilities/dev_tools", "capabilities/builtin_tools", "state", "runtime/agent_loop", "orchestration", "capabilities/extensions", "capabilities/features", "host", "memory", "capabilities/memory_tools", "runtime/uire", "runtime/resources"]

@@ -1,0 +1,11 @@
+[package]
+name = "nexdra-builtin-tools"
+version = "0.13.0"
+edition = "2021"
+description = "Layer 4: built-in Read, Write and Shell tools"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }
+nexdra-tool-runtime = { path = "../../runtime/tool_registry" }

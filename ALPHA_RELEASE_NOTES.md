@@ -1,0 +1,77 @@
+# Nexdra 0.13.0 — Alpha Release Notes
+
+**Release:** Nexdra 0.13.0, channel **Alpha** (archive `nexdra-0.13.0-alpha.zip`). The authoritative version is the `VERSION`
+file; `nexdra version` prints it. Internal component versions (crate manifests, protocol and contract versions) are
+independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.md).
+
+> Alpha means: experimental, interfaces and file formats may change, no support or security-fix timeline, no independent
+> security review. Keep your work under version control and do not use it where loss or exposure is unacceptable.
+
+## What Nexdra is
+
+A modular, event-driven, model-agnostic agent runtime: a language model works on one folder through tools, and a permission
+engine decides what may happen. See [README.md](README.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Platform compatibility
+
+| Platform | Verification Status |
+|---|---|
+| Linux | Tested |
+| Android 32-bit / Termux | Tested |
+| Windows | Not Tested |
+| macOS | Not Tested |
+
+"Not Tested" does not mean incompatible; it means compatibility has not been verified for this release. What each status
+rests on, including which results were obtained by the maintainers' own runs and which by the project owner on a device, is
+stated in [TEST_REPORT.md](TEST_REPORT.md). Termux testing was partial.
+
+## Capabilities (status per [docs/FEATURES.md](docs/FEATURES.md))
+
+- Agent loop with plan gate, limits, retries, cancellation and sub-agent delegation — Implemented, Tested (scripted models;
+  live-model use reported by the owner at smoke level).
+- Permission system: ACS, Traditional, Hybrid; risk tiers; rules with reasons; audit chain — Implemented, Tested.
+- Providers: Gemini, OpenRouter, OpenAI-compatible, Anthropic, Groq, Ollama Cloud, Cloudflare — Implemented; live-service
+  verification only for some (see FEATURES.md); the rest are tested against local mock servers.
+- Tools: read, write, shell, artifacts, memory, tasks, discovery, worktrees — Implemented, Tested.
+- Skills, workflows, agent cards, feature packages, local signed registries — Implemented, Tested.
+- Extension tools and hooks over protocol v1 — Implemented, Tested (fixtures). MCP adapter — Experimental (mock server only).
+- Full-screen workspace and classic interface — Implemented; real-terminal verification is limited (Linux pseudo-terminals).
+- Event log, snapshots, rollback and diff viewer, memory, crash recovery — Implemented, Tested.
+- Intent routing (UIRE) — Tested; the model interpreter is opt-in, Experimental.
+- Resources (RAL): registry, vault, permission path — Partially Implemented; no adapters ship.
+- Network guard library — Implemented as a library; not used by any adapter yet.
+- Bootstrap/Bootloader (POSIX shell), portable and installed modes — Implemented, Tested on Linux; Termux partial.
+
+## Changes since the previous internal build
+
+- Documentation rewritten from the code, with statuses stated explicitly.
+- Fixes found while running every documented command: `nexdra acs plan --task`, `nexdra network`, and a misleading hint on
+  usage errors. Regression tests added. Details: [CHANGELOG.md](CHANGELOG.md).
+- Internal hand-over files and development artefacts removed from the archive.
+
+## Requirements
+
+Rust toolchain (checked with the version in `TESTED_RUST_VERSION`), Python 3.10+, Node.js 22+, POSIX `sh`, a provider API
+key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+## Known issues and limitations
+
+1. **No `LICENSE` file is included.** The owner must choose and add one before publication; until then no permission to use,
+   copy or distribute the code is granted.
+2. The archive is **unsigned**; verify it against checksums supplied by the publisher.
+3. **No OS-level sandbox.** Approved commands and extensions run with your user's rights ([SECURITY.md](SECURITY.md)).
+4. API keys are stored in plaintext (owner-only file) unless supplied by environment variable; state and snapshots are not
+   encrypted.
+5. Windows and macOS: Not Tested. Linux ARM64: not run.
+6. Live-provider coverage is incomplete; MCP has only been tested against a mock server.
+7. No resource adapters; the network guard is not wired to anything.
+8. The `request_manager` crate is a library not connected to the host.
+9. The CI workflow in `.github` has never been executed.
+10. First start builds `nexdra-host` from source (needs Rust and takes time, especially on phones).
+11. Termux: build in Termux's home, not shared storage (noexec); keyboard handling in the interactive interface had limited
+    testing.
+
+## Alpha warnings
+
+Back up your work. Run untrusted projects in `ask` mode. Revoke and replace any API key that was ever displayed or logged.
+Expect breaking changes before any stable release. Roadmap: [ROADMAP.md](ROADMAP.md).

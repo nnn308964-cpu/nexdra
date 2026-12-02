@@ -1,0 +1,12 @@
+[package]
+name = "nexdra-memory-tools"
+version = "0.13.0"
+edition = "2021"
+description = "Layer 4: model-facing control plane for durable memory and context (Tool trait over nexdra-memory)"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }
+nexdra-tool-runtime = { path = "../../runtime/tool_registry" }
+nexdra-memory = { path = "../../memory" }

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Entry point inside the package: `sh nexdra` (or ./nexdra) starts Nexdra from this folder, runs the first-time setup when
+# it is needed, and (in Installed mode) creates the global `nexdra` command. Works from storage that cannot run programs,
+# because it is started with `sh`.
+d=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) || { echo "nexdra: cannot find the package folder" >&2; exit 75; }
+exec sh "$d/START-NEXDRA-UNIX.sh" "$@"

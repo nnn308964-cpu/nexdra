@@ -1,0 +1,22 @@
+{
+  "module_id": "textstats", "name": "Text statistics", "version": "1.0.0", "type": "tool", "runtime": "python",
+  "contract_version": "1", "entrypoint": "main.py",
+  "permissions": ["READ", "WRITE", "NETWORK"],
+  "tools": [
+    {"name": "word_count", "description": "Count words in a file.", "read_only": true,
+     "input_schema": {"type":"object","required":["path"],"additionalProperties":false,"properties":{"path":{"type":"string"}}},
+     "paths": [{"arg":"path","access":"read"}], "skill": "skills/word_count.md"},
+    {"name": "save_note", "description": "Write text to a file.",
+     "input_schema": {"type":"object","required":["path","text"],"additionalProperties":false,"properties":{"path":{"type":"string"},"text":{"type":"string"}}},
+     "paths": [{"arg":"path","access":"write"}]},
+    {"name": "fetch", "description": "Pretends to fetch a URL (needs network approval).",
+     "input_schema": {"type":"object","required":["url"],"additionalProperties":false,"properties":{"url":{"type":"string"}}},
+     "network": true},
+    {"name": "env_keys", "description": "Returns the environment variable names the extension sees.", "read_only": true,
+     "input_schema": {"type":"object","additionalProperties":false,"properties":{}}},
+    {"name": "crash", "description": "Exits the process.",
+     "input_schema": {"type":"object","additionalProperties":false,"properties":{}}},
+    {"name": "sleep", "description": "Sleeps for a while.", "timeout_ms": 600,
+     "input_schema": {"type":"object","additionalProperties":false,"properties":{"seconds":{"type":"integer"}}}}
+  ]
+}

@@ -1,0 +1,894 @@
+//! Runs one agent session end to end. The model is the Python intelligence module (module protocol
+//! v1); everything it can cause goes through the Executor and the kernel's permission engine.
+
+use crate::intel::{self, IntelSetup};
+use crate::lock::StateLock;
+use crate::userconfig::UserConfig;
+use nexdra_agent_loop::{Agent, AgentConfig, CheckpointSink, Delta, ModuleModelClient, Outcome, PlanSink};
+use nexdra_extensions::{discover, ExtensionManager, HookRegistry, SkillRegistry, SkillTool};
+use nexdra_kernel::acs::{self, PermissionMode};
+use nexdra_kernel::event::Event;
+use nexdra_kernel::event_bus::EventBus;
+use nexdra_kernel::json::Value;
+use nexdra_kernel::permissions::{Category, PermissionEngine, Principal};
+use nexdra_kernel::registry::ModuleRegistry;
+use nexdra_orchestration::{TaskLimits, TaskManager, TaskTool, TodoStore, TodoWriteTool};
+use nexdra_state::recovery::StateDir;
+use nexdra_tool_runtime::Executor;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub struct ApprovalAsk {
+    pub principal: String,
+    pub category: String,
+    pub target: String,
+    pub reason: String,
+    /// GREEN, YELLOW, RED or CRITICAL, computed by the engine.
+    pub risk: String,
+}
+
+/// The presentation side. The host never prints by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalScope {
+    Deny,
+    Once,
+    /// Every later request of the same category in this session that needs only this kind of approval.
+    Session,
+}
+
+/// Part of the reason text the engine gives when the only thing missing is a category the person may grant.
+pub use nexdra_kernel::permissions::ESCALATION_MARKER;
+
+pub trait Ui: Send + Sync {
+    fn emit(&self, v: Value);
+    /// Blocks until the user decides. Must return false when nobody can answer.
+    fn approve(&self, ask: &ApprovalAsk) -> bool;
+    /// Like `approve`, but the person may also approve a whole category for the rest of the session.
+    fn approve_scope(&self, ask: &ApprovalAsk) -> ApprovalScope {
+        if self.approve(ask) {
+            ApprovalScope::Once
+        } else {
+            ApprovalScope::Deny
+        }
+    }
+    /// Sends a notification to the person (the `push_notification` tool). `false` when nobody is listening.
+    fn notify(&self, _title: &str, _body: &str) -> bool {
+        false
+    }
+    /// Asks the person a question (the `ask_user` tool). `None` when nobody can answer.
+    fn ask_question(&self, _question: &str, _options: &[String], _multi: bool) -> Option<Vec<String>> {
+        None
+    }
+    fn cancelled(&self) -> bool;
+}
+
+pub struct RunOptions {
+    pub state_dir: PathBuf,
+    pub workspace: PathBuf,
+    pub repo_root: PathBuf,
+    /// Explicit providers file (legacy/test path): discovery runs over all of its providers. When None the
+    /// user's configuration (providers, keys, selected model) and the NEXDRA_* environment decide.
+    pub providers_file: Option<PathBuf>,
+    pub config_dir: Option<String>,
+    /// Stream model text to the UI as it arrives.
+    pub stream: bool,
+    pub session_id: Option<String>,
+    /// Continue the conversation saved by this earlier session (its transcript is sent to the model first).
+    pub resume: Option<String>,
+    pub prompt: String,
+    /// ACS: the permission mode for this run only (a flag). `None`: the agent's stored mode, or, the first time an
+    /// agent is seen, the new-agent default (ACS Only). It is never written to the settings.
+    pub permission_mode: Option<PermissionMode>,
+    /// Which agent's permission settings apply. Default `main`.
+    pub agent_profile: String,
+    /// The person passed `--allow`, `--ask` or `--mode` explicitly (they only apply to Traditional and Hybrid).
+    pub traditional_flags_given: bool,
+    pub categories: Vec<Category>,
+    /// Categories not in `categories` that the person is asked about, call by call, when the agent needs them.
+    pub requestable: Vec<Category>,
+    /// Dynamic Mode: ALLOW rules (rules.json, or the built-in defaults) may stand in for the person on approvals the
+    /// engine marks as relaxable, and every such decision is logged with the rule and its reason. When false (ask
+    /// mode, read mode) DENY and PROMPT rules still apply but nothing is approved without the person.
+    pub rules_relax: bool,
+    /// Plan before acting: tools that change anything are refused until the model submits a valid plan. On by default
+    /// in the CLI; switching it off is an explicit, visible choice.
+    pub require_plan: bool,
+    /// "off", "warn" or "strict" (see the agent loop's controller). Strict refuses changing calls outside the accepted plan.
+    pub plan_enforcement: String,
+    /// A checkpoint file written by an earlier run (`<state>/checkpoints/<session>.json`); the plan is not asked for again.
+    pub resume_checkpoint: Option<String>,
+    /// Offer every allowed tool up front instead of only `discover_capabilities` (an escape hatch for models that
+    /// cannot use the discovery tool; the default is Harness-first discovery).
+    pub all_tools: bool,
+    pub max_steps: usize,
+    /// Estimated-token budget for what is sent to the model (older conversation is summarized or dropped to fit). Default 24000.
+    pub context_tokens: Option<usize>,
+    pub deadline_secs: Option<u64>,
+    pub extensions_dir: Option<PathBuf>,
+    /// Directory of Agent Cards (`<id>/agent.json`). Default: `agents` in the configuration directory. No cards: no agents.
+    pub agents_dir: Option<PathBuf>,
+    pub skills_dir: Option<PathBuf>,
+    /// "provider/model" entries registered manually (for providers without a model list).
+    pub register_models: Vec<String>,
+    pub python: String,
+    pub allow_test_providers: bool,
+}
+
+fn ev(bus: &EventBus, t: &str, p: Value) {
+    let _ = bus.publish(Event::new(t, "host", p));
+}
+
+fn warn(ui: &Arc<dyn Ui>, msg: &str) {
+    ui.emit(Value::obj().with("type", Value::str("warning")).with("message", Value::str(msg)));
+}
+
+pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
+    let session = o.session_id.clone().unwrap_or_else(|| {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        format!("s{}-{}", t, std::process::id())
+    });
+    if !nexdra_kernel::artifacts::valid_session_id(&session) {
+        return Err("invalid session id".into());
+    }
+    std::fs::create_dir_all(&o.state_dir).map_err(|e| format!("state dir: {}", e))?;
+    let state_dir = std::fs::canonicalize(&o.state_dir).map_err(|e| e.to_string())?;
+    let _lock = StateLock::acquire(&state_dir)?;
+    let workspace = std::fs::canonicalize(&o.workspace).map_err(|e| format!("workspace: {}", e))?;
+    let agent_requestable: Vec<Category> = o.requestable.iter().copied().filter(|c| !o.categories.contains(c) && !matches!(c, Category::Administration | Category::AccessSecret)).collect();
+    let repo_root = std::fs::canonicalize(&o.repo_root).map_err(|e| format!("repo root: {}", e))?;
+    let sd = StateDir::open(&state_dir, 8 << 20)?;
+    let (history, conversation_id) = load_history(&sd, o.resume.as_deref())?;
+
+    let bus = Arc::new(EventBus::new());
+    sd.log.attach(&bus);
+    {
+        let ui = ui.clone();
+        bus.subscribe(
+            "*",
+            Box::new(move |e: &Event| {
+                let mut line = Value::obj()
+                    .with("type", Value::str("event"))
+                    .with("event_type", Value::str(&e.event_type))
+                    .with("event_id", Value::str(&e.event_id))
+                    .with("source", Value::str(&e.source))
+                    .with("payload", e.payload.clone());
+                if let Some(c) = &e.correlation_id {
+                    line = line.with("correlation_id", Value::str(c));
+                }
+                ui.emit(line);
+                Ok(())
+            }),
+        );
+    }
+
+    // Execution trace for /thinking: real agent events only, one bounded file per conversation, pruned by age and count.
+    let trace_file = {
+        let dir = state_dir.join("trace");
+        nexdra_kernel::tracelog::prune(&dir, 14 * 86_400, 40);
+        nexdra_kernel::tracelog::file_for(&dir, &conversation_id.clone().unwrap_or_else(|| session.clone()))
+    };
+    {
+        let tf = trace_file.clone();
+        bus.subscribe(
+            "agent.*",
+            Box::new(move |e: &Event| {
+                let kind = e.event_type.clone();
+                if matches!(
+                    kind.as_str(),
+                    "agent.run.started"
+                        | "agent.step.started"
+                        | "agent.model.responded"
+                        | "agent.tool.result"
+                        | "agent.plan.state"
+                        | "agent.plan.rejected"
+                        | "agent.plan.required"
+                        | "agent.plan.deviation"
+                        | "agent.tool.not_loaded"
+                        | "agent.tool.repeat_blocked"
+                        | "agent.causality.refused"
+                        | "agent.context.calibrated"
+                        | "agent.final.unverified"
+                        | "agent.model.empty_reply"
+                        | "agent.run.finished"
+                ) {
+                    let line = Value::obj()
+                        .with("ts", Value::Num(nexdra_state::ctxintel::now_ts() as f64))
+                        .with("run_id", Value::str(e.correlation_id.as_deref().unwrap_or("")))
+                        .with("kind", Value::str(&kind))
+                        .with("data", e.payload.clone());
+                    let _ = nexdra_kernel::tracelog::append(&tf, &line, 600, 600_000);
+                }
+                Ok(())
+            }),
+        );
+    }
+
+    // Permissions: the state directory is protected from every tool; the module launch is trusted
+    // only by exact command match, everything else goes to the user.
+    let engine = Arc::new(PermissionEngine::new(bus.clone()));
+    engine.protect_path(&state_dir)?;
+    // Policy rules: every rule carries its reason. A broken rules file never leaves the engine without rules
+    // (the last valid copy, then the built-in defaults, are used) and the problem is reported, not hidden.
+    let rules_dir = UserConfig::locate(o.config_dir.as_deref()).map(|c| c.dir).unwrap_or_else(|_| state_dir.join("config"));
+    let loaded = nexdra_kernel::rules::load(&rules_dir);
+    for w in &loaded.warnings {
+        warn(&ui, &format!("rules: {}", w));
+    }
+    let rule_count = loaded.set.rules.iter().filter(|r| r.enabled).count();
+    engine.set_rules(loaded.set, o.rules_relax)?;
+    engine.exempt_from_rules("host");
+    engine.watch_rules(&rules_dir);
+    // ACS: which permission system is the source of authorization for this agent (flag > stored > new-agent default).
+    if !acs::valid_profile_name(&o.agent_profile) {
+        return Err(format!("invalid agent name '{}'", o.agent_profile));
+    }
+    let acs_res = acs::resolve(&rules_dir, &o.agent_profile, o.permission_mode);
+    for w in &acs_res.warnings {
+        warn(&ui, &format!("permissions: {}", w));
+    }
+    let mode = acs_res.settings.mode;
+    if mode == PermissionMode::Acs && o.traditional_flags_given {
+        warn(&ui, "permissions: --allow, --ask and --mode apply to the Traditional and Hybrid modes; this agent runs in ACS Only, where they are not used (choose the mode with --permission-mode or `nexdra-host acs mode`)");
+    }
+    ui.emit(
+        Value::obj()
+            .with("type", Value::str("permission_mode"))
+            .with("mode", Value::str(mode.name()))
+            .with("label", Value::str(mode.label()))
+            .with("agent", Value::str(&o.agent_profile))
+            .with("source", Value::str(acs_res.source.name())),
+    );
+    // The policy files (settings, rules, audit logs, stored keys) are out of the model's reach: no tool may read or
+    // change them. If the configuration directory contains the workspace, only the individual files can be protected.
+    if let Ok(cfg_canon) = std::fs::canonicalize(&rules_dir) {
+        if workspace.starts_with(&cfg_canon) {
+            for f in
+                [acs::CONFIG_FILE, acs::LAST_GOOD_FILE, acs::AUDIT_FILE, nexdra_kernel::rules::RULES_FILE, nexdra_kernel::rules::LAST_GOOD_FILE, nexdra_kernel::rules::AUDIT_FILE, "credentials.json"]
+            {
+                let _ = engine.protect_path(&cfg_canon.join(f));
+            }
+            warn(&ui, "permissions: the configuration directory contains the workspace; its policy files are protected one by one");
+        } else {
+            let _ = engine.protect_path(&cfg_canon);
+        }
+    }
+    let explicit = o.providers_file.clone();
+    let (setup, selection) = match &explicit {
+        Some(f) => (
+            IntelSetup {
+                repo_root: repo_root.clone(),
+                python: o.python.clone(),
+                providers_file: f.clone(),
+                registry_file: state_dir.join("model_registry.json"),
+                extra_env: vec![],
+                allow_test_providers: o.allow_test_providers,
+            },
+            None,
+        ),
+        None => {
+            let cfg = UserConfig::locate(o.config_dir.as_deref())?;
+            let mut setup = crate::models::setup_for(&cfg, repo_root.clone(), &o.python)?;
+            setup.allow_test_providers = o.allow_test_providers;
+            // An explicit NEXDRA_PROVIDER in the environment wins over the saved selection.
+            let sel = if std::env::var("NEXDRA_PROVIDER").map(|v| !v.is_empty()).unwrap_or(false) { None } else { cfg.selection()? };
+            (setup, sel)
+        }
+    };
+    // A refused call that only lacks an ACS delegation asks ACS for exactly that capability over the workspace (granted by the
+    // policy or by the person) and is decided again, so an agent is not stuck with read access when its model never asks.
+    // NEXDRA_ACS_AUTO_ACQUIRE=0 keeps the strict behaviour: the model must call request_capability itself.
+    engine.set_auto_acquire(std::env::var("NEXDRA_ACS_AUTO_ACQUIRE").map(|v| v != "0").unwrap_or(true));
+    {
+        let ui = ui.clone();
+        let trusted = setup.command_text();
+        let session_ok: Arc<Mutex<Vec<Category>>> = Arc::new(Mutex::new(Vec::new()));
+        engine.set_approver(Some(Arc::new(move |req| {
+            if req.category == Category::Execute && req.target == trusted {
+                return true;
+            }
+            let escalation = req.reason.contains(ESCALATION_MARKER);
+            if escalation && session_ok.lock().map(|g| g.contains(&req.category)).unwrap_or(false) {
+                return true;
+            }
+            let scope = ui.approve_scope(&ApprovalAsk {
+                principal: req.principal_id.clone(),
+                category: req.category.name().to_string(),
+                target: req.target.clone(),
+                reason: req.reason.clone(),
+                risk: req.risk.name().to_string(),
+            });
+            if scope == ApprovalScope::Session && escalation {
+                if let Ok(mut g) = session_ok.lock() {
+                    g.push(req.category);
+                }
+            }
+            scope != ApprovalScope::Deny
+        })));
+    }
+
+    let ext_root_canon = match &o.extensions_dir {
+        Some(d) => Some(std::fs::canonicalize(d).map_err(|e| format!("extensions dir: {}", e))?),
+        None => None,
+    };
+    let mut launch_roots = vec![repo_root.clone(), workspace.clone()];
+    if let Some(d) = &ext_root_canon {
+        launch_roots.push(d.clone());
+    }
+    let launcher = Principal::root("host", &[Category::Execute, Category::Read], &launch_roots, &[])?;
+
+    // Intelligence module.
+    let mut proc = intel::start(&engine, &launcher, &setup)?;
+    if explicit.is_some() {
+        if let Err(e) = proc.request("models.discover", Value::obj(), Duration::from_secs(60)) {
+            warn(&ui, &format!("model discovery failed: {}", e));
+        }
+    }
+    for m in &o.register_models {
+        let (p, id) = m.split_once('/').ok_or("--register expects provider/model")?;
+        let fields = Value::obj().with("availability", Value::str("available")).with("tools", Value::Bool(true));
+        proc.request("models.register", Value::obj().with("provider", Value::str(p)).with("model_id", Value::str(id)).with("fields", fields), Duration::from_secs(10))
+            .map_err(|e| format!("register {}: {}", m, e))?;
+    }
+    let mut requirements = Value::obj().with("needs_tools", Value::Bool(true)).with("universal_tools", Value::Bool(true));
+    if let Some(sel) = &selection {
+        // The user chose this model; register it (no network) so routing can pick exactly it.
+        let fields = Value::obj().with("availability", Value::str("available")).with("tools", Value::Bool(sel.declare_tools)).with("streaming", Value::Bool(true));
+        proc.request("models.register", Value::obj().with("provider", Value::str(&sel.provider)).with("model_id", Value::str(&sel.model)).with("fields", fields), Duration::from_secs(10))
+            .map_err(|e| format!("selected model {}/{}: {}", sel.provider, sel.model, e))?;
+        requirements = requirements.with("preferred", Value::str(&format!("{}/{}", sel.provider, sel.model)));
+    }
+    // Tools.
+    let exec = Arc::new(Executor::new(bus.clone(), engine.clone()));
+    let artifacts = nexdra_kernel::artifacts::ArtifactManager::open(&state_dir.join("artifacts"), bus.clone(), Default::default()).map_err(|e| e.to_string())?;
+    nexdra_builtin_tools::register_all_with_artifacts(&exec, nexdra_builtin_tools::output::ArtifactTarget { manager: artifacts.clone(), session: session.clone() })?;
+    nexdra_builtin_tools::register_acs(&exec, engine.clone())?;
+    nexdra_dev_tools::register_all(&exec, &state_dir.join("tasks"))?;
+    nexdra_dev_tools::workflow::register(&exec)?;
+    let mut memory_tool: Option<Arc<nexdra_memory_tools::MemoryTool>> = None;
+    {
+        // Durable memory + context control plane. Failure to open it must not stop the session: the tool is then absent
+        // and the reason is written to stderr, never silently ignored.
+        let conv = conversation_id.clone().unwrap_or_else(|| session.clone());
+        let scopes = nexdra_memory_tools::Scopes { project: "default".into(), conversation: conv, user: "local".into() };
+        match nexdra_memory_tools::register(&exec, &state_dir.join("memory2"), scopes, 24_000) {
+            Ok(mt) => {
+                match mt.import_legacy(&state_dir.join("memory").join("memory.jsonl")) {
+                    Ok(r) if r.imported + r.skipped_secret + r.duplicates > 0 => eprintln!(
+                        "[memory] migrated old memory store: {} read, {} imported, {} duplicates, {} secrets skipped, old file removed: {}",
+                        r.read, r.imported, r.duplicates, r.skipped_secret, r.legacy_removed
+                    ),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("[memory] migration of the old store failed (old file untouched): {}", e),
+                }
+                memory_tool = Some(mt);
+            }
+            Err(e) => eprintln!("[memory] memory tool unavailable: {}", e),
+        }
+    }
+    {
+        let ui = ui.clone();
+        nexdra_dev_tools::extras::register_notify(&exec, Arc::new(move |t, b| ui.notify(t, b)))?;
+    }
+    {
+        let ui = ui.clone();
+        nexdra_dev_tools::extras::register_ask_user(&exec, Arc::new(move |q, o, m| ui.ask_question(q, o, m)))?;
+    }
+    exec.register(Arc::new(TodoWriteTool::new(TodoStore::new())))?;
+    // File changes made by the Write tool are journaled so they can be rolled back (`nexdra rollback`).
+    let journal_dir = state_dir.join("journal").join(&session);
+    nexdra_builtin_tools::journal::activate(&journal_dir)?;
+    let system_prompt = {
+        let mut tools = exec.tool_ids();
+        tools.push("task".to_string());
+        if o.skills_dir.is_some() {
+            tools.push("skill".to_string());
+        }
+        tools.sort();
+        let model_desc = match (&selection, std::env::var("NEXDRA_PROVIDER").ok().filter(|v| !v.is_empty())) {
+            (_, Some(p)) => format!("{} / {} (from NEXDRA_PROVIDER and NEXDRA_MODEL)", p, std::env::var("NEXDRA_MODEL").unwrap_or_else(|_| "default model of that provider".into())),
+            (Some(sel), None) => format!("{} / {} (selected by the user)", sel.provider, sel.model),
+            (None, None) => "chosen by the runtime's router from the configured providers".to_string(),
+        };
+        let vars = Value::obj()
+            .with("model", Value::str(&model_desc))
+            .with("workspace", Value::str(&workspace.display().to_string()))
+            .with("permissions", Value::str(&if mode == PermissionMode::Acs { acs_res.settings.policy.baseline.iter().map(|c| c.name().to_string()).collect::<Vec<_>>().join(", ") + " (the ACS baseline)" } else { o.categories.iter().map(|c| c.name().to_string()).collect::<Vec<_>>().join(", ") }))
+            .with("permission_mode", Value::str(&mode_text(mode)))
+            .with("requestable", Value::str(&if mode == PermissionMode::Acs { "any capability, through the request_capability tool (see Permission mode)".to_string() } else { let r: Vec<String> = agent_requestable.iter().map(|c| c.name().to_string()).collect(); let mut t = if r.is_empty() { "none".to_string() } else { r.join(", ") }; if o.rules_relax { t.push_str(&format!(" (Dynamic Mode: {} policy rules are active; a request an ALLOW rule covers is approved automatically and logged with the rule's reason, a request a DENY rule covers is refused with that reason, and anything the rules do not cover or that is risky still asks the person)", rule_count)); } t }))
+            .with("plan_required", Value::str(if o.require_plan { "Yes. Before any tool that changes anything (write, run commands, install, delete) you must call the `plan` tool; the runtime refuses those calls until a valid plan exists. Reading and searching are allowed first." } else { "No." }))
+            .with("tools", Value::str(&if o.all_tools { tools.join(", ") } else { "discover_capabilities (finds and loads every other capability on demand), plan".to_string() }))
+            .with("platform", Value::str(&format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)))
+            .with("today", Value::str(&utc_date()))
+            .with("max_steps", Value::Num(o.max_steps as f64));
+        let mut text = String::new();
+        for (name, v) in [("system/main", None), ("agents/orchestrator", None), ("system/environment", Some(vars)), ("system/safety", None)] {
+            let mut params = Value::obj().with("name", Value::str(name));
+            if let Some(v) = v {
+                params = params.with("variables", v);
+            }
+            match proc.request("prompt.render", params, Duration::from_secs(5)) {
+                Ok(v) => {
+                    text.push_str(v.get("text").and_then(|t| t.as_str()).unwrap_or(""));
+                    text.push_str("\n\n");
+                }
+                Err(e) => warn(&ui, &format!("prompt {} unavailable ({}); using a built-in minimal prompt", name, e)),
+            }
+        }
+        if text.trim().is_empty() {
+            text = "You are Nexdra. Use tools only through the runtime and report refusals plainly.".into();
+        }
+        text
+    };
+    let client = ModuleModelClient::new(proc, Duration::from_secs(180));
+    // The person's network settings (network.json); a damaged file never stops a run, it only warns.
+    if let Ok(cfg) = UserConfig::locate(o.config_dir.as_deref()) {
+        let net = cfg.network();
+        if let Some(w) = &net.warning {
+            warn(&ui, w);
+        }
+        client.set_network(Some(nexdra_agent_loop::NetworkTuning {
+            idle: Duration::from_secs(net.number("idle_timeout_s").max(1) as u64),
+            retries_same: net.number("retries_same").max(0) as u64,
+            params: net.module_params(),
+        }));
+    }
+    if o.stream {
+        let ui = ui.clone();
+        client.set_delta_sink(Some(Arc::new(move |d| match d {
+            Delta::Progress(n) => ui.emit(Value::obj().with("type", Value::str("progress")).with("chunks", Value::Num(n as f64))),
+            Delta::Notice(t) => ui.emit(Value::obj().with("type", Value::str("notice")).with("text", Value::str(&t))),
+            Delta::Text(t) => ui.emit(Value::obj().with("type", Value::str("delta")).with("text", Value::str(&t))),
+            Delta::Reset => ui.emit(Value::obj().with("type", Value::str("delta_reset"))),
+        })));
+    }
+    let model = Arc::new(client);
+
+    let task_manager = Arc::new(TaskManager::new(bus.clone(), TaskLimits::default()));
+    // Checkpoints belong to the conversation, not to the (new each time) session id.
+    let checkpoint_key = conversation_id.clone().unwrap_or_else(|| session.clone()).replace(['/', '\\'], "_");
+    let checkpoint_file = state_dir.join("checkpoints").join(format!("{}.json", checkpoint_key));
+    let base_cfg = AgentConfig { system_prompt: system_prompt.clone(), ..AgentConfig::default() };
+    let task_tool = Arc::new(TaskTool::new(&exec, model.clone(), bus.clone(), task_manager, base_cfg));
+    if let Err(e) = task_tool.enable_waiting_store(state_dir.join("tasks"), state_dir.join("keys")) {
+        warn(&ui, &format!("waiting sub-agents are kept in memory for this session only (no encrypted store: {}). Nothing is stored unencrypted; they are lost when this session ends. In the terminal, /deps explains how to enable encrypted storage.", e));
+    }
+    exec.register(task_tool.clone())?;
+    if let Some(d) = &o.skills_dir {
+        let reg = SkillRegistry::new();
+        for (p, why) in reg.scan(d) {
+            warn(&ui, &format!("skill {} ignored: {}", p.display(), why));
+        }
+        exec.register(Arc::new(SkillTool::new(reg)))?;
+    }
+    let hooks = HookRegistry::new();
+    hooks.add(Arc::new(crate::builtin_hooks::SessionCloseArtifacts { artifacts: artifacts.clone() }));
+    hooks.add(Arc::new(crate::builtin_hooks::SecretInArguments));
+    if let Ok(c) = UserConfig::locate(o.config_dir.as_deref()) {
+        hooks.set_state_file(c.dir.join("hooks.json")); // hooks the user switched off (see `nexdra hooks`)
+    }
+    hooks.attach_all(&exec);
+    let registry = Arc::new(ModuleRegistry::new(bus.clone()));
+    let mgr = Arc::new(ExtensionManager::new(exec.clone(), engine.clone(), bus.clone(), registry, hooks.clone(), Some(repo_root.join("capabilities/mcp/mcp_adapter.py"))));
+    if let Some(d) = &ext_root_canon {
+        let (found, bad) = discover(d);
+        for (p, why) in bad {
+            warn(&ui, &format!("extension {} ignored: {}", p.display(), why));
+        }
+        for m in found {
+            if let Err(e) = mgr.load(&m, &launcher) {
+                warn(&ui, &format!("extension {} not loaded: {}", m.base.module_id, e));
+            }
+        }
+    }
+
+    // Background: artifact expiry.
+    let done = Arc::new(AtomicBool::new(false));
+    let janitor = {
+        let (a, done) = (artifacts.clone(), done.clone());
+        std::thread::spawn(move || {
+            let mut waited = 0u32;
+            while !done.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(100));
+                waited += 1;
+                if waited >= 300 {
+                    waited = 0;
+                    a.cleanup_expired_now();
+                }
+            }
+        })
+    };
+    artifacts.cleanup_expired_now();
+
+    // Run.
+    let agent_principal = Arc::new(Principal::root("agent", &o.categories, std::slice::from_ref(&workspace), std::slice::from_ref(&workspace))?.with_requestable(&o.requestable));
+    engine.acs_start(&o.agent_profile, &session, &acs_res.settings, o.permission_mode, &agent_principal);
+    engine.watch_acs(&rules_dir, &o.agent_profile, o.permission_mode);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (ui, cancel, done) = (ui.clone(), cancel.clone(), done.clone());
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                if ui.cancelled() {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+    };
+    let cats: Vec<Value> = o.categories.iter().map(|c| Value::str(c.name())).collect();
+    ev(
+        &bus,
+        "session.started",
+        Value::obj().with("session_id", Value::str(&session)).with("categories", Value::Arr(cats)).with("permission_mode", Value::str(mode.name())).with("agent", Value::str(&o.agent_profile)),
+    );
+    // Resource Abstraction Layer: ACTIVE resources are registered as ordinary tools (same Executor, so the permission
+    // engine and the broker's re-checks apply). No adapter ships, so in a stock host none is ACTIVE and nothing is added.
+    let ral = match nexdra_resources::Registry::open(&state_dir) {
+        Ok(r) => {
+            let reg = Arc::new(std::sync::Mutex::new(r));
+            let ad = Arc::new(std::sync::Mutex::new(nexdra_resources::AdapterRegistry::new()));
+            // Encrypted vault; if it cannot be opened (no OpenSSL, damaged file) there is NO vault, never a plaintext one.
+            let vault: Arc<dyn nexdra_resources::SecretStore> = match nexdra_resources::FileVault::open(&state_dir) {
+                Ok(v) => Arc::new(v),
+                Err(e) => {
+                    warn(&ui, &format!("secret vault unavailable ({}); resources that need a credential cannot run", e));
+                    Arc::new(nexdra_resources::MemoryVault::new())
+                }
+            };
+            let broker = Arc::new(nexdra_resources::Broker::new(reg.clone(), ad.clone(), vault));
+            nexdra_resources::sync_tools(&exec, &broker);
+            Some((reg, ad))
+        }
+        Err(e) => {
+            warn(&ui, &format!("resources unavailable: {}", e));
+            None
+        }
+    };
+    // Harness-first: the model starts with the discovery meta-tool only; tools are loaded (schema + skill together) on demand.
+    let harness_catalog = if o.all_tools {
+        None
+    } else {
+        let cat = nexdra_tool_runtime::catalog::Catalog::new();
+        cat.add_source(Arc::new(nexdra_tool_runtime::catalog::ToolSource::new(exec.clone(), "builtin")));
+        cat.add_source(Arc::new(nexdra_extensions::HookSource::new(hooks.clone())));
+        if let Some((reg, ad)) = &ral {
+            cat.add_source(Arc::new(nexdra_resources::ResourceSource { registry: reg.clone() }));
+            cat.add_source(Arc::new(nexdra_resources::AdapterSource { adapters: ad.clone() }));
+        }
+        let config_dir = UserConfig::locate(o.config_dir.as_deref()).ok().map(|c| c.dir);
+        // Installed, ENABLED features add skills, workflows and agent cards. They are read on every discovery call, so
+        // enabling or disabling a feature (a separate admin command) is visible without restarting the session.
+        let store: Option<Arc<nexdra_features::FeatureStore>> =
+            config_dir.as_ref().map(|c| c.join("features")).filter(|d| d.exists()).and_then(|d| match nexdra_features::FeatureStore::open(&d, env!("CARGO_PKG_VERSION")) {
+                Ok(s) => Some(Arc::new(s)),
+                Err(e) => {
+                    warn(&ui, &format!("features unavailable: {}", e));
+                    None
+                }
+            });
+        let feature_dirs = move |store: &Option<Arc<nexdra_features::FeatureStore>>, kind: &'static str| -> Vec<(PathBuf, String)> { store.as_ref().map(|s| s.enabled_dirs(kind)).unwrap_or_default() };
+        let agents = o.agents_dir.clone().or_else(|| config_dir.as_ref().map(|c| c.join("agents")));
+        let dirs_for = |own: Option<PathBuf>, label: &'static str, kind: &'static str| -> nexdra_orchestration::cards::DirsFn {
+            let store = store.clone();
+            Arc::new(move || {
+                let mut v: Vec<(PathBuf, String)> = own.iter().map(|d| (d.clone(), label.to_string())).collect();
+                v.extend(feature_dirs(&store, kind));
+                v
+            })
+        };
+        let card_dirs = dirs_for(agents.clone(), "agent-card", "agents");
+        cat.add_source(Arc::new(nexdra_orchestration::cards::AgentCardSource::from_fn(card_dirs.clone())));
+        cat.add_source(Arc::new(nexdra_features::SkillSource::new(dirs_for(o.skills_dir.clone().or_else(|| config_dir.as_ref().map(|c| c.join("skills"))), "skill-dir", "skills"))));
+        cat.add_source(Arc::new(nexdra_features::WorkflowSource::new(dirs_for(config_dir.as_ref().map(|c| c.join("workflows")), "workflow-dir", "workflows"))));
+        if let Some(s) = &store {
+            cat.add_source(Arc::new(nexdra_features::FeatureSource::new(s.clone())));
+        }
+        if let Some(d) = &ext_root_canon {
+            cat.add_source(Arc::new(nexdra_features::McpSource::new(d.clone(), mgr.clone())));
+        }
+        let discover = Arc::new(nexdra_tool_runtime::catalog::DiscoverTool::new(cat.clone()));
+        // Delegated children follow the same discovery rules, each with a catalogue of its own.
+        task_tool.enable_discovery(discover.bindings(), Some(card_dirs));
+        // Children discover the other read-only kinds too (not tools beyond their allow-list, not agents).
+        task_tool.enable_child_sources(cat.sources_except(&["tool", "agent"]));
+        let ranking = std::env::var("NEXDRA_MODEL_RANKING").map(|v| v == "1").unwrap_or(false);
+        task_tool.enable_child_ranking(ranking);
+        if ranking {
+            cat.set_ranker(Some(nexdra_agent_loop::ranker::model_ranker(model.clone(), Arc::downgrade(&cat), bus.clone(), Default::default())));
+        }
+        exec.register(discover)?;
+        Some(cat)
+    };
+    let config = AgentConfig {
+        system_prompt: format!("{}{}", system_prompt, task_tool.waiting_note()),
+        max_steps: o.max_steps,
+        deadline: o.deadline_secs.map(Duration::from_secs),
+        requirements,
+        context_budget_tokens: o.context_tokens.unwrap_or(AgentConfig::default().context_budget_tokens),
+        require_plan: o.require_plan,
+        plan_enforcement: nexdra_agent_loop::controller::Enforcement::parse(&o.plan_enforcement).unwrap_or(nexdra_agent_loop::controller::Enforcement::Warn),
+        catalog: harness_catalog.clone(),
+        resume: match &o.resume_checkpoint {
+            Some(f) => Some(
+                nexdra_kernel::json::parse(&std::fs::read_to_string(f).map_err(|e| format!("cannot read the checkpoint {}: {}", f, e))?)
+                    .map_err(|e| format!("the checkpoint {} is not valid: {}", f, e))?,
+            ),
+            // Automatic: continuing a conversation whose last run did not finish (crash, kill, cancel, deadline) picks up its
+            // contract where it stopped. A checkpoint older than a week is ignored, and a corrupt one is ignored, never fatal.
+            None => auto_checkpoint(&checkpoint_file).inspect(|_| ev(&bus, "agent.plan.resumed_automatically", Value::obj().with("conversation", Value::str(&checkpoint_key)))),
+        },
+        checkpoint_sink: Some(CheckpointSink({
+            let file = checkpoint_file.clone();
+            let dir = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            Arc::new(move |image: &Value| {
+                // Atomic: a crash leaves the previous complete checkpoint, never half of one.
+                let _ = std::fs::create_dir_all(&dir);
+                let tmp = file.with_extension("json.tmp");
+                if std::fs::write(&tmp, nexdra_kernel::json::to_string(image)).is_ok() {
+                    let _ = std::fs::rename(&tmp, &file);
+                }
+            })
+        })),
+        plan_sink: Some(PlanSink({
+            let ui = ui.clone();
+            let tf = trace_file.clone();
+            Arc::new(move |plan: &Value, revised: bool| {
+                let line = Value::obj()
+                    .with("ts", Value::Num(nexdra_state::ctxintel::now_ts() as f64))
+                    .with("run_id", Value::str(""))
+                    .with("kind", Value::str(if revised { "plan.revised" } else { "plan.submitted" }))
+                    .with("data", plan.clone());
+                let _ = nexdra_kernel::tracelog::append(&tf, &line, 600, 600_000);
+                ui.emit(Value::obj().with("type", Value::str("plan")).with("revised", Value::Bool(revised)).with("plan", plan.clone()));
+            })
+        })),
+        context_observer: Some(nexdra_agent_loop::ContextObserver({
+            // Telemetry goes to its own files, never into the transcript. A failure to write it never touches the run.
+            let hist = nexdra_state::ctxintel::History::new(&state_dir);
+            let conv = conversation_id.clone().unwrap_or_else(|| session.clone());
+            let registered = exec.tool_ids().len() as u64;
+            Arc::new(move |request: &Value, st: &nexdra_agent_loop::ContextStep| {
+                let acc = nexdra_state::ctxintel::account(request);
+                let snap = nexdra_state::ctxintel::Snapshot {
+                    ts: nexdra_state::ctxintel::now_ts(),
+                    conversation: conv.clone(),
+                    run_id: st.run_id.clone(),
+                    step: st.step as u64,
+                    model: st.model.clone(),
+                    items: acc.items,
+                    messages: acc.messages,
+                    offered_tools: acc.offered_tools,
+                    registered_tools: registered,
+                    provider_input: st.input_tokens,
+                    provider_output: st.output_tokens,
+                    provider_cached: st.cached_tokens,
+                    reserved_output: st.reserved_output,
+                    budget_tokens: st.budget_tokens as u64,
+                };
+                let _ = hist.append(&snap);
+            })
+        })),
+        token_observer: memory_tool.clone().map(|m| nexdra_agent_loop::TokenObserver(Arc::new(move |text: &str, n: u64| m.observe_tokens(text, n)))),
+        ..AgentConfig::default()
+    };
+    let agent = Agent { exec, principal: agent_principal, model: model.clone(), bus: bus.clone(), config };
+    // Unified routing (deterministic unless NEXDRA_INTENT_MODEL=1): handlers for resources (RAL), tools, workflows/skills
+    // (the existing capability catalogue) and administration (the existing slash commands). Every handler only PROPOSES: it
+    // grants and executes nothing, and the request itself always goes on to the model. The decision is logged (metadata
+    // only). A named resource that cannot be used is explained to the person; an administration request gets a hint
+    // naming the command that manages it.
+    {
+        let mut router = nexdra_uire::Router::new(&[]);
+        if let Some((reg, _)) = &ral {
+            router.add_handler(Box::new(nexdra_resources::RalHandler { registry: reg.clone() }));
+        }
+        if let Some(cat) = &harness_catalog {
+            router.add_handler(Box::new(crate::route_handlers::CatalogHandler::tools(cat.clone())));
+            router.add_handler(Box::new(crate::route_handlers::CatalogHandler::workflows(cat.clone())));
+        }
+        router.add_handler(Box::new(crate::route_handlers::AdminHandler));
+        // Opt-in model-backed interpretation: the model only proposes; trusted code validates and resolves.
+        let interp = (std::env::var("NEXDRA_INTENT_MODEL").map(|v| v == "1").unwrap_or(false)).then(|| crate::intent_model::ModelInterpreter { model: model.clone(), timeout_secs: 20 });
+        let routed = router.route(&o.prompt, interp.as_ref().map(|i| i as &dyn nexdra_uire::Interpreter));
+        nexdra_uire::record(&state_dir, conversation_id.as_deref().unwrap_or(&session), &routed);
+        match &routed.route {
+            nexdra_uire::Route::Unavailable { reason } if !crate::route_handlers::is_quiet_reason(reason) => warn(&ui, reason),
+            nexdra_uire::Route::Clarify { question, options } if options.iter().any(|m| m.kind == "resource") => warn(&ui, question),
+            nexdra_uire::Route::Proposal(p) if p.destination == nexdra_uire::Destination::Administration => {
+                ui.emit(
+                    Value::obj()
+                        .with("type", Value::str("notice"))
+                        .with("text", Value::str(&format!("This looks like a settings request. It is managed with {} (nothing was changed): {}", p.action, p.summary))),
+                );
+            }
+            _ => {}
+        }
+    }
+    let run = agent.run_with_history(&history, &o.prompt, cancel);
+    // Everything ACS issued for this session ends with it (delegations are never kept for a later session).
+    engine.acs_end_session(&session);
+    // A run that reached its end has nothing to resume; one that was cut off keeps its checkpoint for the next turn.
+    if matches!(run.outcome, Outcome::Completed) {
+        let _ = std::fs::remove_file(&checkpoint_file);
+    }
+    let outcome = run.outcome.label();
+    let conversation = conversation_id.clone().unwrap_or_else(|| session.clone());
+    if let Some(m) = &memory_tool {
+        // The run's user/assistant messages go into the conversation archive; real provider token counts refit the estimator.
+        // The transcript starts with earlier runs of this conversation (already archived); only this run's part is new.
+        let start = run.transcript.iter().rposition(|x| x.get("role").and_then(|r| r.as_str()) == Some("user") && x.get("content").and_then(|c| c.as_str()) == Some(o.prompt.as_str()));
+        let archived = start.map(|i| m.archive_transcript(&conversation, &run.transcript[i..])).unwrap_or(0);
+        match m.persist_tokens() {
+            Ok(f) => ev(
+                &bus,
+                "memory.session.archived",
+                Value::obj().with("messages", Value::Num(archived as f64)).with("token_samples", Value::Num(f.samples as f64)).with("token_estimator_calibrated", Value::Bool(f.calibrated)),
+            ),
+            Err(e) => eprintln!("[memory] could not save token calibration: {}", e),
+        }
+    }
+    // The model is the author and librarian of memory: after a completed run it gets one bounded pass of its own, with only
+    // the memory tool, to decide what to remember, link, correct, expire and summarise. It never sees tool outputs.
+    if let (Some(m), Outcome::Completed) = (&memory_tool, &run.outcome) {
+        if m.autonomous && std::env::var("NEXDRA_MEMORY_CURATOR").map(|v| v != "off").unwrap_or(true) {
+            let start = run.transcript.iter().rposition(|x| x.get("role").and_then(|r| r.as_str()) == Some("user") && x.get("content").and_then(|c| c.as_str()) == Some(o.prompt.as_str()));
+            let digest = start.map(|i| m.run_digest(&run.transcript[i..], 8000)).unwrap_or_default();
+            // Trivial exchanges are not worth an extra model call.
+            if digest.chars().count() >= 80 {
+                let curator = Agent {
+                    exec: agent.exec.clone(),
+                    principal: agent.principal.clone(),
+                    model: model.clone(),
+                    bus: bus.clone(),
+                    config: AgentConfig {
+                        system_prompt: nexdra_memory_tools::CURATOR_PROMPT.to_string(),
+                        max_steps: 8,
+                        deadline: Some(Duration::from_secs(120)),
+                        allowed_tools: Some(vec!["memory".to_string()]),
+                        require_plan: false,
+                        ..AgentConfig::default()
+                    },
+                };
+                let prompt = format!("Conversation id: {}\n\n{}", conversation, digest);
+                let c = curator.run_with_history(&[], &prompt, Arc::new(AtomicBool::new(false)));
+                ev(
+                    &bus,
+                    "memory.curator.finished",
+                    Value::obj()
+                        .with("outcome", Value::str(c.outcome.label()))
+                        .with("input_tokens", Value::Num(c.total_input_tokens as f64))
+                        .with("output_tokens", Value::Num(c.total_output_tokens as f64)),
+                );
+            }
+        }
+    }
+    let detail = match &run.outcome {
+        Outcome::ModelFailed(m) | Outcome::ContextTooLarge(m) => m.clone(),
+        _ => String::new(),
+    };
+    let tokens = (run.total_input_tokens + run.total_output_tokens) as f64;
+    ev(
+        &bus,
+        "session.finished",
+        Value::obj().with("session_id", Value::str(&session)).with("outcome", Value::str(outcome)).with("steps", Value::Num(run.steps.len() as f64)).with("tokens", Value::Num(tokens)),
+    );
+    // The snapshot holds content (prompt, transcript) on purpose; events never do.
+    let snap = Value::obj()
+        .with("session_id", Value::str(&session))
+        .with("conversation_id", Value::str(&conversation))
+        .with("resumed_from", o.resume.as_deref().map(Value::str).unwrap_or(Value::Null))
+        .with("prompt", Value::str(&o.prompt))
+        .with("outcome", Value::str(outcome))
+        .with("final_text", Value::str(&run.final_text))
+        .with("plan", run.plan.clone().unwrap_or(Value::Null))
+        .with("transcript", Value::Arr(run.transcript.clone()));
+    let checkpoint = sd.checkpoint(&format!("session-{}", session), &snap);
+
+    done.store(true, Ordering::SeqCst);
+    let _ = janitor.join();
+    let _ = watcher.join();
+    mgr.unload_all();
+    // Lifecycle hooks (built-in session-close cleanup, and any an extension adds). Reported by id and note only.
+    for (id, note) in hooks.run_session_close(&session) {
+        ev(&bus, "hook.session_close", Value::obj().with("hook", Value::str(&id)).with("note", Value::str(&note)));
+    }
+    let mut result = Value::obj()
+        .with("type", Value::str("result"))
+        .with("session_id", Value::str(&session))
+        .with("conversation_id", Value::str(&conversation))
+        .with("outcome", Value::str(outcome))
+        .with("permission_mode", Value::str(engine.acs_mode().name()))
+        .with("agent", Value::str(&o.agent_profile))
+        .with("detail", Value::str(&detail))
+        // What the interface may offer the person after this failure (never applied by the runtime itself).
+        .with("offer", nexdra_agent_loop::failure_offer(&run.outcome).map(Value::str).unwrap_or(Value::Null))
+        .with("final_text", Value::str(&run.final_text))
+        .with("final_synthesized", Value::Bool(run.final_synthesized))
+        .with("steps", Value::Num(run.steps.len() as f64))
+        .with("tokens", Value::Num(tokens))
+        .with("plan", run.plan.clone().unwrap_or(Value::Null))
+        .with("plan_revisions", Value::Num(run.plan_revisions as f64))
+        .with("plan_state", run.plan_state.clone().unwrap_or(Value::Null))
+        .with("unverified_steps", Value::Arr(run.unverified_steps.iter().map(|s| Value::str(s)).collect()))
+        .with(
+            "completion",
+            Value::str(if !run.unverified_steps.is_empty() {
+                "unverified_steps"
+            } else if run.plan_state.is_some() {
+                "verified"
+            } else {
+                "no_plan"
+            }),
+        )
+        .with("journal_entries", Value::Num(nexdra_builtin_tools::journal::count(&journal_dir) as f64));
+    if let Err(e) = checkpoint {
+        result = result.with("checkpoint_error", Value::str(&e));
+    }
+    Ok(result)
+}
+
+/// What the model is told about how permissions work for this run.
+fn mode_text(mode: PermissionMode) -> String {
+    match mode {
+        PermissionMode::Acs => "ACS Only (Autonomous Capability System). You hold only the baseline above. You decide what you need: when a call is refused with \"capability not granted\", call request_capability with the capability, the smallest scope that does the job, and a short reason, then repeat the call. Routine capabilities inside the workspace are granted automatically and expire on their own; riskier ones ask the user. Every call is checked again when you make it, so a grant outside its scope, expired or revoked does nothing. A refusal that is an explicit denial (a rule the user set) or a boundary (outside the workspace, secrets, administration) cannot be requested away: report it. If a request is denied, say so plainly and do not claim to have done the work.".to_string(),
+        PermissionMode::Traditional => "Traditional: the permissions listed above, with the user asked for the ones you may request. request_capability is not available in this mode.".to_string(),
+        PermissionMode::Hybrid => "Hybrid: the traditional permissions above AND ACS both apply, and an operation needs both to allow it. Request what you need with request_capability (it is refused for a category the traditional permissions neither grant nor let you request); the user may still be asked by the traditional rules. An explicit denial in either system is final.".to_string(),
+    }
+}
+
+/// Today's date (UTC) from the system clock, as YYYY-MM-DD. Civil-from-days algorithm; no date library needed.
+pub fn utc_date() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    date_from_days(secs.div_euclid(86_400))
+}
+
+fn date_from_days(z: i64) -> String {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// The transcript and conversation id saved by an earlier session, or nothing when not resuming.
+fn load_history(sd: &StateDir, resume: Option<&str>) -> Result<(Vec<Value>, Option<String>), String> {
+    let Some(id) = resume else { return Ok((Vec::new(), None)) };
+    if !nexdra_kernel::artifacts::valid_session_id(id) {
+        return Err(format!("invalid session id '{}'", id));
+    }
+    let loaded =
+        sd.snapshots.load_latest(&format!("session-{}", id))?.ok_or_else(|| format!("no saved conversation for session '{}' in this state directory (run `nexdra-host sessions` to list them)", id))?;
+    let transcript = loaded.data.get("transcript").and_then(|t| t.as_array()).cloned().unwrap_or_default();
+    let conv = loaded.data.get("conversation_id").and_then(|c| c.as_str()).unwrap_or(id).to_string();
+    Ok((transcript, Some(conv)))
+}
+
+/// The checkpoint a previous, unfinished run of this conversation left behind, if it is recent and readable.
+fn auto_checkpoint(file: &std::path::Path) -> Option<Value> {
+    let meta = std::fs::metadata(file).ok()?;
+    let age = std::time::SystemTime::now().duration_since(meta.modified().ok()?).ok()?;
+    if age > std::time::Duration::from_secs(7 * 24 * 3600) {
+        return None;
+    }
+    nexdra_kernel::json::parse(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_from_days;
+
+    #[test]
+    fn civil_dates_are_correct() {
+        assert_eq!(date_from_days(0), "1970-01-01");
+        assert_eq!(date_from_days(19_782), "2024-02-29"); // leap day
+        assert_eq!(date_from_days(20_408), "2025-11-16");
+        assert_eq!(date_from_days(47_482), "2100-01-01");
+    }
+}

@@ -1,0 +1,11 @@
+format_version=1
+product=Nexdra
+version=0.13.0
+distribution_id=nexdra-universal
+bootstrap_protocol=1
+bootloader_protocol=1
+entry_bootloader_posix=bootloader/posix/boot.sh
+entry_rescue_posix=rescue/posix/rescue.sh
+require=bootstrap/posix/main.sh
+require=bootloader/posix/boot.sh
+require=rescue/posix/rescue.sh

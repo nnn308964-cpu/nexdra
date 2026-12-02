@@ -1,0 +1,5 @@
+{
+  "module_id": "mockmcp", "name": "Mock MCP server (test fixture)", "version": "1.0.0", "type": "mcp", "runtime": "python",
+  "contract_version": "1", "entrypoint": "unused.py", "permissions": ["EXTERNAL_SIDE_EFFECT"],
+  "mcp": {"command": "python3", "args": ["server.py"], "permissions": ["EXTERNAL_SIDE_EFFECT"]}
+}

@@ -1,0 +1,84 @@
+# Troubleshooting
+
+Each entry: symptom, verified cause, fix. Error codes come from the program's own messages. For installation and
+Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, check `<state>/diagnostics.log`
+(credentials are redacted).
+
+## Installation and start
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `[FAILED] BOOT-005 Incomplete or damaged distribution: damaged or changed: <file>` | A file no longer matches `manifests/files.sha256` (edited, truncated or partially extracted) | Extract the archive again; `sh START-NEXDRA-UNIX.sh --verify` confirms. The independent Rescue entry (`rescue/`) still runs |
+| `BOOT-004 Invalid distribution manifest` | `manifests/` is missing or malformed | Re-extract |
+| `BOOT-002/003` interpreter unavailable or unsupported | No compatible `python3`, `node` (22+) or shell found | Install the named tool yourself; Nexdra never installs anything automatically |
+| `BOOT-006 Nexdra project not found` | The launcher cannot find a project | Run from inside the package or pass `--project PATH` |
+| `BOOT-007 Project identity conflict` | Two projects claim the same identity | Choose explicitly with `--project` |
+| `BOOT-008 Storage inaccessible` | The state or build directory cannot be created or written | Check permissions and free space; `--state-dir DIR` |
+| `BOOT-012 Runtime prerequisite missing` | `cargo`, Python or Node missing | Install it; see [INSTALLATION.md](INSTALLATION.md) |
+| `BOOT-013/014` Bootloader or Rescue entry unavailable | Incomplete distribution | Re-extract |
+| `BOOT-015 Unsupported protocol version` | Bootstrap and Bootloader come from different releases | Use files from one package |
+| `Permission denied (os error 13)` when building or running tests | The package is on Android shared storage (`noexec`) | Copy it to Termux's home (`~/`) or let Nexdra build into `~/.nexdra/build/<id>` (limited-storage handling) |
+| `nexdra: command not found` right after unpacking | The command exists only after installation | Use `sh nexdra` from the package folder, then choose installed mode |
+| `nexdra-0.13.0/nexdra-0.13.0` nesting | Extracted into a folder with the same name | `cd` into the inner folder containing `START-NEXDRA-UNIX.sh` |
+| `library "libicui18n.so.<n>" not found` | Termux Node is out of step with its libraries | `pkg upgrade` or reinstall `nodejs` |
+| `node: bad option` / TypeScript syntax errors | Node older than 22 | Install Node 22 or newer |
+| Build is very slow | Compiling Rust on a phone | Let it finish; stopping and restarting is safe |
+| `clippy` errors on a newer compiler (development only) | Compiler differs from `TESTED_RUST_VERSION` | `scripts/check.sh` still runs clippy but does not fail on it unless `NEXDRA_STRICT_CLIPPY=1`; pin with `rustup override set 1.97.0` |
+
+## Build state (`sh START-NEXDRA-UNIX.sh --command status`)
+
+| `build-state` | Meaning | Fix |
+|---|---|---|
+| `not-built` | No host binary for this project | Start (it builds) or `--command build` |
+| `corrupted` | The recorded binary does not match its checksum, or does not run | `--command repair` or `rebuild` |
+| `incompatible` | Built for another OS or architecture (for example copied between devices) | Rebuild |
+| `stale` | Sources are newer than the build, or the version differs | Rebuild |
+| `changed` | The binary changed after it was recorded | Rebuild or restore the last known good (`--command restore`, `lkg`) |
+| `unverified` | A binary exists but has no build record | Rebuild to record one |
+| `ok` | Matches its record | — |
+
+## Providers and models
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `ERR-AUTH` (401/403, "API key not valid") | Key missing, wrong, expired or out of credit; "forbidden" means the key is known but not allowed (plan, region, scope); "blocked" (for example Cloudflare error 1010) means the provider's edge refused Nexdra itself | Re-run `/provider`; check plan and scope. Keys are never shown. If a key was ever displayed anywhere, revoke it |
+| `ERR-LIMIT` (429, quota) | Rate limit, including limits reported inside an otherwise successful reply | Wait; choose another model with `/models`; configure `NEXDRA_FALLBACK_*` |
+| `ERR-NETWORK` (timeout, DNS, refused) | Connection problem | Check the connection; tune `nexdra network` (for example `nexdra network set idle_timeout_s 30`); on a weak link choose "Try again without streaming" |
+| `ERR-MODEL` | No model selected | `/models` or `nexdra model select` |
+| "context_length_exceeded" | Conversation too large for the model | `--context-tokens 12000` or `/new` |
+| The model ignores tools or only writes text | The model may not support tool calling | Choose another model; `nexdra model select ... --no-tools` marks one that cannot |
+| "did not submit a plan" or "empty reply" | The model does not cope with the plan requirement or returned nothing | Pick another model; the workaround offer re-runs once without the plan requirement (`--no-plan`; permissions still apply) |
+| Model listing fails (Cloudflare, or a blocked edge) | The service offers no list endpoint or blocks it | Register the model by hand: `/model provider/model-id` (unverified until a request succeeds) |
+| `providers.json`/`selection.json`/`credentials.json` reported damaged | Interrupted write or manual edit | `nexdra config repair` (keeps the damaged file as `<name>.broken-<time>` and restores the last good copy) |
+
+## Runs and results
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `RUN-001 the runtime ended without sending a result` | The runtime process died or was killed before its last line | Run the request again; check `<state>/diagnostics.log`; `nexdra --diagnose` |
+| `RUN-002 the request finished but no answer text was returned` | The model produced no final text | Ask again, or choose another model |
+| A run ends on a limit or cancellation | Step, deadline or token limit, or Ctrl-C | The final message names the reason; raise `--max-steps`/`--deadline` or continue the conversation |
+| "state directory is in use by process N" / "could not acquire the state lock" | Another host runs on this state directory | Wait for it. A dead owner's lock is replaced on Linux automatically; elsewhere confirm no host runs and delete `<state>/LOCK` |
+| "could not lock the model registry" | Another process held the registry lock for over 15 s | Check for a hung `nexdra-host`; the OS releases the lock when it dies |
+| A session was interrupted | Crash, power loss, killed terminal | `nexdra-recover report ./.nexdra`; an unfinished session is not resumed; start a new request |
+| The agent keeps asking for permission | Dynamic mode asks for deletion, network, installs, commands it cannot analyse (substitutions, `python -c`, redirections) and anything outside the workspace | Answer once, or use `read` mode to stop all requests; do not use `--yes` casually |
+| The agent changed a file you did not want changed | — | `/rollback preview`, then `/rollback` (write-tool changes only; files changed by commands are listed but cannot be restored) |
+| A warning says `acs.json` was changed outside the permission commands | The edit is **not in force** | Inspect the file; accept it with `nexdra acs adopt --reason "why"` if it is yours |
+| An old binary runs after a rebuild | The CLI uses the newest of `target/release` and `target/debug` | Rebuild the other profile or run `scripts/check.sh` |
+
+## Interface
+
+| Symptom | Fix |
+|---|---|
+| The full-screen workspace does not suit your terminal | `nexdra classic`, `nexdra --classic`, `NEXDRA_UI=0` or `NEXDRA_CLASSIC=1`. It also falls back by itself when the output is not a terminal, `TERM=dumb` or `TERM` is unset |
+| Colours or box characters look wrong | `NO_COLOR=1` disables colour; the workspace uses ASCII borders when Unicode is unavailable |
+| Mouse wheel does not scroll | Wheel support is opt-in: `NEXDRA_MOUSE=1`; text selection then usually needs Shift |
+| Keys do not register on Termux | `NEXDRA_INPUT_DEBUG=1` records input categories (never text) to `<config>/logs/input-debug.log` |
+| Pasted multi-line text | A paste arrives as one block (`[pasted N lines]`); typed multi-line input is not supported |
+| `Choose a number:` shown twice on a device | Reported once on Termux; not reproduced. A hint now appears for blank or invalid input. Please report with `--diagnose` output |
+
+## Backups and cleanup
+
+Conversations and audit events live in `<state>` (copy the folder to back it up). Config and keys: `~/.config/nexdra`
+(owner-only; contains keys). There is no command to delete a conversation; delete the `session-*` snapshots by hand (their
+events remain in the log).

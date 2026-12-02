@@ -1,0 +1,129 @@
+# Configuration
+
+## 1. Locations
+
+| What | Location |
+|---|---|
+| **Config directory** | `$NEXDRA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/nexdra`, else `~/.config/nexdra` (created 0700) |
+| **State directory** | `./.nexdra` (relative to where you start Nexdra, normally the workspace); `--state DIR`; `NEXDRA_STATE_DIR`. On limited storage (Android shared storage) the Bootstrap keeps state under `~/.nexdra` |
+| Bootstrap state | `~/.local/state/nexdra` (`--state-dir`) |
+| Build output on limited storage | `$HOME/.nexdra/build/<project-id>` (`NEXDRA_BUILD_DIR` chooses; `NEXDRA_BUILD_IN_TREE=1` forces the package folder) |
+| Repository defaults | `config/` (`features.json`, `identity.json`, `providers.example.json`), `prompts/system/*.md` |
+
+### Files in the config directory
+
+| File | Content |
+|---|---|
+| `providers.json` | Provider list. **Never contains a key** |
+| `selection.json` | Selected provider and model |
+| `credentials.json` | Keys you chose to store: **plaintext**, mode 0600 |
+| `network.json` | Timeouts, retries, continuation (see §3) |
+| `rules.json`, `rules.lastgood.json`, `rules.audit.jsonl` | Policy rules (schema version 1), last valid copy, change log |
+| `acs.json`, `acs.lastgood.json`, `acs.audit.jsonl` | Permission mode and ACS policy per agent, last good copy, hash-chained audit |
+| `features/`, `features/audit.log` | Installed feature packages and their log |
+| `agents/<id>/agent.json`, `skills/<name>/`, `workflows/<id>/workflow.json` | Standalone Agent Cards, skills, workflows |
+| `hooks-audit.log` | Hook enable/disable changes |
+| `history` | REPL history (owner-only; `NEXDRA_NO_HISTORY=1` turns it off) |
+| `logs/` | Logs such as `input-debug.log` |
+
+A damaged `providers.json`, `selection.json`, `credentials.json` or `network.json` is reported; `nexdra config repair` keeps the
+damaged file as `<name>.broken-<time>` and restores the last good copy. A broken `rules.json` leaves the previous rules in force.
+
+### State directory contents
+
+Sessions and conversations, event log segments, snapshots, `model_registry.json` (locked), `diagnostics.log` (credentials
+redacted), `journal/` (rollback journal), `intent/<conversation>.jsonl`, `resources/`, `tasks/` and `keys/` (encrypted waiting
+sub-agent conversations: do not delete them), `LOCK`, task list, artifacts. Tools cannot read or write the state directory.
+
+## 2. Providers and models
+
+```sh
+nexdra provider add --name groq --kind groq --key-env GROQ_API_KEY      # key by environment variable name
+echo "$KEY" | nexdra provider add --name gem --kind gemini --key-stdin   # key stored in credentials.json
+nexdra models --provider gem
+nexdra model select --provider gem --model gemini-2.5-flash
+```
+
+| Kind | Endpoint (default) |
+|---|---|
+| `gemini` | Google Generative Language API |
+| `openrouter` | OpenRouter |
+| `openai` / `custom` | OpenAI-compatible; `custom` needs `--base-url` (for a local Ollama server: `http://localhost:11434/v1`) |
+| `anthropic` | Anthropic Messages API |
+| `groq` | `https://api.groq.com/openai/v1` |
+| `ollama-cloud` | `https://ollama.com/v1` |
+| `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/<account id>/ai/v1` (needs `--account-id`, 32 hex characters; no model-list endpoint, so type the model id) |
+
+Precedence: environment (`NEXDRA_PROVIDER`, `NEXDRA_API_KEY`, `NEXDRA_MODEL`, `NEXDRA_BASE_URL`) over the saved selection over
+an explicit `--providers FILE` (legacy/tests). Fallback provider for rate limits and outages: `NEXDRA_FALLBACK_PROVIDER`,
+`NEXDRA_FALLBACK_API_KEY`, `NEXDRA_FALLBACK_MODEL`, `NEXDRA_FALLBACK_BASE_URL`. A model that cannot call tools can be
+marked with `nexdra model select ... --no-tools`.
+
+## 3. Network settings (`network.json`)
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `idle_timeout_s` | 60 | 5–600 | Silence before a request fails |
+| `total_factor` | 10 | 1–60 | Multiplier for the longest stream that keeps delivering |
+| `max_stream_s` | 900 | 30–3600 | Longest a stream that keeps delivering may run |
+| `retries_same` | 1 | 0–5 | Extra retries for a dropped connection |
+| `continue_min_chars` | 400 | 50–100000 | Minimum text before a cut stream is continued |
+| `status_after_s` | 3 | 1–60 | Seconds of silence before "Waiting for the model…" |
+| `stream_fallback` | true | | Try one non-streamed request after a failure |
+| `partial_continue` | true | | Continue from partial text instead of starting over |
+
+Change with `nexdra network set KEY VALUE`, restore with `nexdra network reset`. The defaults are estimates; tune them for
+your connection.
+
+## 4. Memory and context
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `--context-tokens N` / `NEXDRA_CONTEXT_TOKENS` | 24000 (minimum 500) | Estimated-token budget of the conversation sent to the model |
+| `NEXDRA_MEMORY_AUTONOMY` | on | `supervised` turns autonomous memory writing off |
+| `NEXDRA_MEMORY_CURATOR` | on | `off` disables the memory curator step |
+
+## 5. Permissions
+
+Mode, policy and rules are changed only with `nexdra acs …`, `nexdra rules …` or the matching slash commands; see
+[MODES.md](MODES.md). Defaults: new agents start in `acs`; agents that existed before ACS keep `traditional`; traditional
+mode `dynamic`; ACS policy `auto_categories` READ, WRITE, EXECUTE, `auto_max_risk` YELLOW, durations 900 s default and 3600 s
+maximum, 64 active delegations. Built-in rules (for example `default-write-workspace`) can be listed with `nexdra rules list`.
+
+## 6. Environment variables
+
+| Variable | Effect |
+|---|---|
+| `NEXDRA_CONFIG_DIR`, `NEXDRA_STATE_DIR` | Directories (see §1) |
+| `NEXDRA_PROVIDER`, `NEXDRA_API_KEY`, `NEXDRA_MODEL`, `NEXDRA_BASE_URL` | Provider selection by environment (wins over saved choices) |
+| `NEXDRA_FALLBACK_PROVIDER`, `_API_KEY`, `_MODEL`, `_BASE_URL` | Fallback provider |
+| `NEXDRA_CONTEXT_TOKENS` | Context budget |
+| `NEXDRA_ALL_TOOLS=1` | Offer every tool up front |
+| `NEXDRA_MODEL_RANKING=1` | Model-assisted ranking of capability search results |
+| `NEXDRA_ACS_AUTO_ACQUIRE=0` | Strict ACS: the model must call `request_capability` itself |
+| `NEXDRA_INTENT_MODEL=1` | Model-backed intent proposals (Experimental; one extra short model call per request that has candidates) |
+| `NEXDRA_PLAN_PREVIEW=1` | Show the capability plan before each request |
+| `NEXDRA_UI=0`, `NEXDRA_CLASSIC=1` | Use the classic interface |
+| `NEXDRA_VIEW=developer\|standard` | Output view |
+| `NEXDRA_MOUSE=1` | Mouse-wheel scrolling in the workspace |
+| `NEXDRA_NO_HISTORY=1` | Do not persist REPL history |
+| `NEXDRA_NO_SERVE=1` | One host process per request in the REPL |
+| `NEXDRA_LANG=en\|ar` | Interface language for Bootstrap and reports |
+| `NEXDRA_QUIET=1` | Hide progress notes |
+| `NEXDRA_INPUT_DEBUG=1` | Input-category log (never typed text) |
+| `NEXDRA_START_DIRECT=1` | Skip the Bootloader menu on a plain terminal run |
+| `NEXDRA_MENU=plain` | Numbered Bootloader menu |
+| `NEXDRA_OPENSSL` | OpenSSL binary to use |
+| `NEXDRA_HOST_BIN`, `NEXDRA_TARGET_DIR`, `CARGO_TARGET_DIR` | Locate the host binary |
+| `NEXDRA_DIAG_LOG` | Diagnostics log path (intelligence module) |
+| `NEXDRA_PRICING_TTL_S`, `NEXDRA_AVAILABILITY_TTL_S` | Cache lifetimes of model price and availability data (defaults 86400 and 900 seconds) |
+| `NEXDRA_BIN_DIR` | Where the Bootstrap creates the global command |
+| `NO_COLOR`, `TERM=dumb` | Disable colour / force the classic interface |
+
+Other `NEXDRA_*` variables are internal to the Bootstrap, Bootloader and tests and are not a supported interface.
+
+## 7. Defaults for new installations
+
+Provider: none (add one). Model: none. Permission mode: `acs`. Traditional mode: `dynamic`. Interface: workspace on a
+terminal. Context budget: 24000 tokens. Streaming: on. Plan-before-acting: on. Discovery: the agent starts with
+`discover_capabilities` and `plan` only.

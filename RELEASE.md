@@ -1,0 +1,18 @@
+# Release process
+
+Nexdra follows Semantic Versioning. While the project is below 1.0.0, minor releases may contain breaking changes; patch releases are reserved for compatible fixes. Pre-release identifiers are used in this order when appropriate: `alpha`, `beta`, and `rc`.
+
+Examples include `v0.13.0-alpha.1`, `v0.13.0-beta.1`, `v0.13.0-rc.1`, and `v1.0.0`.
+
+## Release checklist
+
+1. Confirm that `main` is green and the full project check passes.
+2. Update `VERSION`, `CHANGELOG.md`, release notes, and affected documentation.
+3. Run the release consistency checks and review the complete diff.
+4. Create an annotated tag in the form `vMAJOR.MINOR.PATCH` with the pre-release suffix when applicable.
+5. Create a GitHub pre-release for alpha, beta, and release-candidate versions. Mark only stable releases as latest.
+6. Record known limitations, tested platforms, and verification results in the release notes.
+
+Release branches are created only when maintenance is needed. New features continue on `main`; maintenance branches receive only approved fixes and security updates. Any backport must be recorded in the changelog.
+
+Alpha, beta, and release-candidate builds are not promised to be stable. Users should verify the release notes before upgrading.

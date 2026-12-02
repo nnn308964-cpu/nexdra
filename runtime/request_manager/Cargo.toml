@@ -1,0 +1,10 @@
+[package]
+name = "nexdra-request-runtime"
+version = "0.13.0"
+edition = "2021"
+description = "Request runtime: versioned request/task/API contracts, lifecycle transitions, atomic API admission (injectable clock)"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }

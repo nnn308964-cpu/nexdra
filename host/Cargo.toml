@@ -1,0 +1,31 @@
+[package]
+name = "nexdra-host"
+version = "0.13.0"
+edition = "2021"
+description = "Host: wires kernel, state, tools, intelligence module, agent loop, orchestration and extensions into sessions"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../kernel" }
+nexdra-tool-runtime = { path = "../runtime/tool_registry" }
+nexdra-builtin-tools = { path = "../capabilities/builtin_tools" }
+nexdra-dev-tools = { path = "../capabilities/dev_tools" }
+nexdra-memory-tools = { path = "../capabilities/memory_tools" }
+nexdra-memory = { path = "../memory" }
+nexdra-state = { path = "../state" }
+nexdra-agent-loop = { path = "../runtime/agent_loop" }
+nexdra-orchestration = { path = "../orchestration" }
+nexdra-extensions = { path = "../capabilities/extensions" }
+nexdra-features = { path = "../capabilities/features" }
+nexdra-request-runtime = { path = "../runtime/request_manager" }
+nexdra-uire = { path = "../runtime/uire" }
+nexdra-resources = { path = "../runtime/resources" }
+
+[[bin]]
+name = "nexdra-host"
+path = "src/bin/nexdra-host.rs"
+
+[[bin]]
+name = "nexdra-recover"
+path = "src/bin/nexdra-recover.rs"

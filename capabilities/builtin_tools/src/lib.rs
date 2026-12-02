@@ -1,0 +1,62 @@
+//! Layer 4 built-in tools: Read, Write and Shell. Every tool acts only on the resolved,
+//! confined paths and commands carried by the permission engine's `Grant`s.
+
+pub mod acs;
+pub mod artifact;
+pub mod diff;
+pub mod journal;
+pub mod output;
+mod platform_other;
+mod platform_unix;
+pub mod read;
+pub mod shell;
+pub mod write;
+
+use nexdra_kernel::json::{self, Value};
+use nexdra_kernel::platform::Support;
+use nexdra_tool_runtime::Executor;
+use std::sync::Arc;
+
+#[cfg(not(unix))]
+use platform_other as platform_adapter;
+#[cfg(unix)]
+use platform_unix as platform_adapter;
+
+/// Parses a schema literal that is part of this crate's source. A failure is a programming error.
+pub(crate) fn schema(text: &str) -> Value {
+    json::parse(text).expect("built-in schema literal must be valid JSON")
+}
+
+/// Registers `request_capability` (ACS). It needs the engine, so it is separate from `register_all`.
+pub fn register_acs(exec: &Executor, engine: Arc<nexdra_kernel::permissions::PermissionEngine>) -> Result<(), String> {
+    exec.register(Arc::new(acs::RequestCapabilityTool::new(engine)))
+}
+
+/// Registers Read, Write and Shell with the executor.
+pub fn register_all(exec: &Executor) -> Result<(), String> {
+    exec.register(Arc::new(read::ReadTool::new()))?;
+    exec.register(Arc::new(write::WriteTool::new()))?;
+    exec.register(Arc::new(shell::ShellTool::new()))?;
+    exec.register(Arc::new(shell::ShellTool::powershell()))?;
+    Ok(())
+}
+
+/// Like `register_all`, but Shell spills large output to artifacts of `session` (data plane, spec V1.1).
+pub fn register_all_with_artifacts(exec: &Executor, target: output::ArtifactTarget) -> Result<(), String> {
+    exec.register(Arc::new(read::ReadTool::new()))?;
+    exec.register(Arc::new(write::WriteTool::new()))?;
+    exec.register(Arc::new(artifact::ArtifactTool::new(target.manager.clone(), &target.session)))?;
+    exec.register(Arc::new(shell::ShellTool::with_artifacts(target.clone())))?;
+    exec.register(Arc::new(shell::ShellTool::powershell_with_artifacts(target)))?;
+    Ok(())
+}
+
+/// Platform entries shared by file tools. Only Linux is exercised by automated tests so far.
+pub(crate) fn file_tool_platforms() -> Vec<(&'static str, Support)> {
+    vec![
+        ("linux", Support::Supported),
+        ("android", Support::SupportedWithLimitations("not yet tested on Termux")),
+        ("macos", Support::SupportedWithLimitations("not tested")),
+        ("windows", Support::SupportedWithLimitations("not yet tested on Windows")),
+    ]
+}

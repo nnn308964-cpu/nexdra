@@ -1,0 +1,10 @@
+[package]
+name = "nexdra-tool-runtime"
+version = "0.13.0"
+edition = "2021"
+description = "Layer 2: tool registry, input/output schema validation and the authorizing executor"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }

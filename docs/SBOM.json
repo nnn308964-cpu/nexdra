@@ -1,0 +1,204 @@
+{
+ "bomFormat": "CycloneDX",
+ "components": [
+  {
+   "name": "nexdra-agent-loop",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-builtin-tools",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-dev-tools",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-extensions",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-features",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-host",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-kernel",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-memory",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-memory-tools",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-orchestration",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-request-runtime",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-resources",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-state",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-tool-runtime",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  },
+  {
+   "name": "nexdra-uire",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.13.0"
+  }
+ ],
+ "metadata": {
+  "component": {
+   "name": "nexdra",
+   "type": "application",
+   "version": "0.13.0"
+  },
+  "properties": [
+   {
+    "name": "third-party-dependencies",
+    "value": "none (verified by scripts/sbom.py --check)"
+   },
+   {
+    "name": "not-covered",
+    "value": "rustc/cargo, python3, node and the operating system"
+   }
+  ]
+ },
+ "specVersion": "1.5",
+ "version": 1
+}

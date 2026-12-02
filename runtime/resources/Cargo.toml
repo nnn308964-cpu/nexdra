@@ -1,0 +1,12 @@
+[package]
+name = "nexdra-resources"
+version = "0.13.0"
+edition = "2021"
+description = "Resource Abstraction Layer: registry, usage specifications, adapters, broker (execution boundary)"
+publish = false
+
+# Policy: only internal path dependencies (see DECISIONS.md D-003).
+[dependencies]
+nexdra-kernel = { path = "../../kernel" }
+nexdra-tool-runtime = { path = "../tool_registry" }
+nexdra-uire = { path = "../uire" }

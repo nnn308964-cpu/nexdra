@@ -1,0 +1,7 @@
+# The repository owner is the required reviewer for sensitive project controls.
+* @nnn308964-cpu
+/LICENSE @nnn308964-cpu
+/NOTICE @nnn308964-cpu
+/SECURITY.md @nnn308964-cpu
+/.github/ @nnn308964-cpu
+/.github/workflows/ @nnn308964-cpu

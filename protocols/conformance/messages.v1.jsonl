@@ -1,0 +1,42 @@
+{"name": "request minimal", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"echo\",\"params\":{\"a\":1}}"}
+{"name": "request without params", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"echo\"}"}
+{"name": "response with object result", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"response\",\"id\":\"1\",\"result\":{}}"}
+{"name": "response with scalar result", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"response\",\"id\":\"1\",\"result\":5}"}
+{"name": "error", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\",\"error\":{\"code\":\"x\",\"message\":\"y\"}}"}
+{"name": "error with empty message", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\",\"error\":{\"code\":\"x\",\"message\":\"\"}}"}
+{"name": "notification", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"notification\",\"method\":\"progress\",\"params\":{}}"}
+{"name": "unknown extra fields ignored", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\",\"future_field\":[1,2]}"}
+{"name": "unicode in params", "valid": true, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\",\"params\":{\"t\":\"\\u00e9\\ud83d\\ude00\"}}"}
+{"name": "whitespace around object", "valid": true, "raw": "  {\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\"}  "}
+{"name": "not json", "valid": false, "raw": "hello there"}
+{"name": "empty line", "valid": false, "raw": ""}
+{"name": "top-level array", "valid": false, "raw": "[]"}
+{"name": "top-level string", "valid": false, "raw": "\"x\""}
+{"name": "trailing garbage", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\"} x"}
+{"name": "missing version", "valid": false, "raw": "{\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\"}"}
+{"name": "wrong version", "valid": false, "raw": "{\"protocol_version\":2,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\"}"}
+{"name": "version as string", "valid": false, "raw": "{\"protocol_version\":\"1\",\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\"}"}
+{"name": "version true", "valid": false, "raw": "{\"protocol_version\":true,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\"}"}
+{"name": "missing kind", "valid": false, "raw": "{\"protocol_version\":1,\"id\":\"1\",\"method\":\"m\"}"}
+{"name": "unknown kind", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"banana\",\"id\":\"1\"}"}
+{"name": "request without id", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"method\":\"m\"}"}
+{"name": "request empty id", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"\",\"method\":\"m\"}"}
+{"name": "request numeric id", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":1,\"method\":\"m\"}"}
+{"name": "request without method", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\"}"}
+{"name": "request empty method", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"\"}"}
+{"name": "request method not string", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":7}"}
+{"name": "params is array", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\",\"params\":[]}"}
+{"name": "params is null", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\",\"params\":null}"}
+{"name": "response without result", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"response\",\"id\":\"1\"}"}
+{"name": "response without id", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"response\",\"result\":{}}"}
+{"name": "error without error object", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\"}"}
+{"name": "error not an object", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\",\"error\":\"bad\"}"}
+{"name": "error empty code", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\",\"error\":{\"code\":\"\",\"message\":\"m\"}}"}
+{"name": "error code not string", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\",\"error\":{\"code\":4,\"message\":\"m\"}}"}
+{"name": "error message not string", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"error\",\"id\":\"1\",\"error\":{\"code\":\"c\",\"message\":4}}"}
+{"name": "notification with id", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"notification\",\"id\":\"1\",\"method\":\"m\"}"}
+{"name": "notification without method", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"notification\"}"}
+{"name": "NaN constant", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"response\",\"id\":\"1\",\"result\":NaN}"}
+{"name": "Infinity constant", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"response\",\"id\":\"1\",\"result\":Infinity}"}
+{"name": "single quotes", "valid": false, "raw": "{'protocol_version':1,'kind':'request','id':'1','method':'m'}"}
+{"name": "trailing comma", "valid": false, "raw": "{\"protocol_version\":1,\"kind\":\"request\",\"id\":\"1\",\"method\":\"m\",}"}

@@ -1,0 +1,9 @@
+format_version=1
+product=Nexdra
+project_id=nx-cb0477ec99045ee335ec4c0579469a7d
+project_name=Nexdra
+project_layout=1
+bootloader_compatibility=1
+marker=Cargo.toml
+marker=kernel
+marker=interfaces

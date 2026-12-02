@@ -1,0 +1,298 @@
+// Tests for the TypeScript CLI. The end-to-end tests drive the real nexdra-host binary and Python module with a
+// SCRIPTED model (deterministic script, not a real LLM).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseLine, renderApproval, renderEvent, renderPlan, renderResult } from "../render.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cli = resolve(here, "..", "nexdra.ts");
+
+test("renderEvent shows progress, hides noise, never invents content", () => {
+  assert.equal(renderEvent({ type: "event", event_type: "tool.execution.completed", payload: { tool_id: "read" } }), "  tool read ok");
+  assert.equal(renderEvent({ type: "event", event_type: "task.finished", payload: { task_id: "task-1", state: "completed" } }), "  task task-1 completed");
+  assert.equal(renderEvent({ type: "event", event_type: "permission.decided", payload: { decision: "allow" } }), null);
+  assert.match(renderEvent({ type: "event", event_type: "permission.decided", payload: { decision: "deny", category: "WRITE", principal: "agent", reason: "outside roots" } })!, /denied WRITE for agent: outside roots/);
+  assert.equal(renderEvent({ type: "event", event_type: "some.unknown.event", payload: {} }), null);
+  assert.equal(renderEvent({ type: "result" }), null);
+});
+
+test("renderApproval and renderResult include what the user must see", () => {
+  const a = renderApproval({ type: "approval_request", principal: "agent", category: "EXECUTE", target: "rm -rf x", reason: "needs approval" });
+  assert.ok(a.includes("EXECUTE") && a.includes("rm -rf x") && a.includes("agent"));
+  const r = renderResult({ type: "result", session_id: "s1", outcome: "max_steps", steps: 20, tokens: 5, final_text: "hello", detail: "why" });
+  assert.ok(r.includes("max_steps") && r.includes("hello") && r.includes("why"));
+});
+
+test("parseLine ignores garbage", () => {
+  assert.equal(parseLine("not json"), null);
+  assert.equal(parseLine("[1]"), null);
+  assert.equal(parseLine('{"x":1}'), null);
+  assert.deepEqual(parseLine('{"type":"a"}'), { type: "a" });
+});
+
+function setup(script: string) {
+  const base = mkdtempSync(join(tmpdir(), "nexdra-cli-"));
+  const ws = join(base, "ws");
+  mkdirSync(ws);
+  writeFileSync(join(ws, "make.py"), "open('made.txt','w').write('x')\n");
+  writeFileSync(join(base, "script.json"), script);
+  writeFileSync(join(base, "providers.json"), JSON.stringify([{ name: "scripted", type: "scripted", script_file: join(base, "script.json") }]));
+  return { base, ws, state: join(base, "state"), providers: join(base, "providers.json") };
+}
+
+// Most tests here exercise modes and presentation with a scripted model that acts without planning, so they run with
+// --no-plan. A test that wants the plan gate passes "--with-plan" (removed before the call).
+function run(f: ReturnType<typeof setup>, prompt: string, extra: string[]) {
+  // Discovery (the default) is tested elsewhere; these tests script tool calls directly, so they offer all tools.
+  const plan = [...(extra.includes("--with-plan") ? [] : ["--no-plan"]), ...(extra.includes("--with-discovery") ? [] : ["--all-tools"])];
+  // These tests are about the Traditional system (modes, categories, approvals): they pin it for the run unless a test
+  // names another permission mode. The ACS tests are below and in the kernel, host and tool suites. The configuration
+  // directory is private to the test so nothing is read from or written to the person's own.
+  const pin = extra.includes("--permission-mode") || extra.includes("--default-permission") ? [] : ["--permission-mode", "traditional"];
+  return spawnSync("node", [cli, "run", prompt, "--workspace", f.ws, "--state", f.state, "--providers", f.providers, "--register", "scripted/m", "--allow-test-providers", ...pin, ...plan, ...extra.filter((x) => x !== "--with-plan" && x !== "--with-discovery" && x !== "--default-permission")], {
+    env: { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg") },
+    encoding: "utf8",
+    input: "", // no terminal
+    timeout: 90_000,
+  });
+}
+
+const WRITE_SCRIPT = JSON.stringify([
+  { tool_calls: [{ id: "t1", name: "write", arguments: { path: "out.txt", operation: "create", content: "from cli" } }], finish_reason: "tool_calls" },
+  { text: "wrote out.txt", finish_reason: "stop" },
+]);
+
+test("run: end to end through the CLI, with readable progress and exit code 0", () => {
+  const f = setup(WRITE_SCRIPT);
+  const r = run(f, "write a file", ["--allow", "READ,WRITE", "--session", "c1"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(readFileSync(join(f.ws, "out.txt"), "utf8"), "from cli");
+  assert.match(r.stderr, /tool write ok/);
+  assert.match(r.stdout, /completed/);
+  assert.match(r.stdout, /wrote out\.txt/);
+  const s = spawnSync("node", [cli, "sessions", "--state", f.state], { encoding: "utf8" });
+  assert.equal(JSON.parse(s.stdout).sessions[0].outcome, "completed");
+  const i = spawnSync("node", [cli, "inspect", "c1", "--state", f.state], { encoding: "utf8" });
+  assert.equal(JSON.parse(i.stdout).snapshot.final_text, "wrote out.txt");
+  const rec = spawnSync("node", [cli, "recover", "--state", f.state], { encoding: "utf8" });
+  assert.equal(JSON.parse(rec.stdout).interrupted_sessions.length, 0);
+});
+
+test("run: read mode is read-only, so a write is refused and shown as denied", () => {
+  const f = setup(WRITE_SCRIPT);
+  const r = run(f, "write a file", ["--mode", "read"]);
+  assert.ok(!existsSync(join(f.ws, "out.txt")));
+  assert.match(r.stderr, /denied WRITE/);
+});
+
+const SHELL_SCRIPT = JSON.stringify([
+  { tool_calls: [{ id: "t1", name: "shell", arguments: { command: "python3 make.py" } }], finish_reason: "tool_calls" },
+  { text: "ok", finish_reason: "stop" },
+]);
+
+test("run: dynamic mode (the default) writes and runs build/test tools without asking, and says so", () => {
+  const f = setup(WRITE_SCRIPT);
+  const r = run(f, "write a file", []);
+  assert.ok(existsSync(join(f.ws, "out.txt")), r.stderr);
+  assert.match(r.stderr, /rule default-write-workspace approved WRITE/);
+  const g = setup(SHELL_SCRIPT);
+  const r2 = run(g, "run python", []);
+  assert.ok(existsSync(join(g.ws, "made.txt")), r2.stderr);
+  assert.match(r2.stderr, /rule default-execute-workspace approved EXECUTE/);
+});
+
+test("run: in ask mode without a terminal approvals are declined; --yes approves", () => {
+  const f = setup(SHELL_SCRIPT);
+  const r = run(f, "run python", ["--mode", "ask", "--allow", "READ,EXECUTE"]);
+  assert.match(r.stderr, /Approval needed/);
+  assert.match(r.stderr, /declined/);
+  assert.ok(!existsSync(join(f.ws, "made.txt")));
+  const g = setup(SHELL_SCRIPT);
+  const r2 = run(g, "run python", ["--mode", "ask", "--allow", "READ,EXECUTE", "--yes"]);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.ok(existsSync(join(g.ws, "made.txt")));
+});
+
+test("run --json passes the host stream through unchanged", () => {
+  const f = setup(WRITE_SCRIPT);
+  const r = run(f, "write a file", ["--allow", "READ,WRITE", "--json"]);
+  const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(lines.some((l) => l.type === "event"));
+  assert.equal(lines.at(-1).type, "result");
+});
+
+test("usage errors give exit code 2 or 1 and a message", () => {
+  assert.equal(spawnSync("node", [cli], { encoding: "utf8" }).status, 2);
+  assert.equal(spawnSync("node", [cli, "bogus"], { encoding: "utf8" }).status, 2);
+  const r = spawnSync("node", [cli, "run"], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /needs a prompt/);
+  const bad = setup("[]");
+  const r2 = run(bad, "x", ["--allow", "BOGUS"]);
+  assert.notEqual(r2.status, 0);
+  assert.match(r2.stderr, /unknown permission category/);
+});
+
+test("event rendering is driven by type=event + event_type only, and never invents text", () => {
+  // a known event: an automatic approval is shown with the rule, the risk, the target and the rule's reason
+  assert.equal(
+    renderEvent({ type: "event", event_type: "permission.auto_granted", payload: { category: "WRITE", target: "/ws/out.txt", rule_id: "default-write-workspace", risk: "YELLOW", reason: "Editing files is the normal work." } }),
+    "  rule default-write-workspace approved WRITE [YELLOW]: /ws/out.txt\n    why: Editing files is the normal work.",
+  );
+  // long targets are cut
+  assert.ok((renderEvent({ type: "event", event_type: "permission.auto_granted", payload: { category: "EXECUTE", target: "x".repeat(500), rule_id: "r", risk: "YELLOW", reason: "why" } }) ?? "").length < 260);
+  // an unknown event is not shown
+  assert.equal(renderEvent({ type: "event", event_type: "something.new", payload: { secret: "v" } }), null);
+  // an event with no event_type, or with the name in `type` (the old, wrong shape), is not shown
+  assert.equal(renderEvent({ type: "event", payload: {} }), null);
+  assert.equal(renderEvent({ type: "permission.auto_granted", payload: { category: "WRITE", target: "x" } }), null);
+  // a message that is not an event
+  assert.equal(renderEvent({ type: "result", outcome: "completed" }), null);
+  // approval requests are not events and are not rendered by renderEvent
+  assert.equal(renderEvent({ type: "approval_request", category: "WRITE", target: "x" }), null);
+  // tool execution
+  assert.equal(renderEvent({ type: "event", event_type: "tool.execution.completed", payload: { tool_id: "shell" } }), "  tool shell ok");
+  // invalid JSON and non-objects are dropped by the parser
+  for (const bad of ["", "not json", "[1,2]", "42", "null", '{"no_type":1}', '{"type":5}']) assert.equal(parseLine(bad), null, bad);
+});
+
+test("a plan is shown with every step's reason, and the approval prompt shows risk and why you are asked", () => {
+  const text = renderPlan({ type: "plan", revised: false, plan: { objective: "Create hello.txt", steps: [{ id: "s1", action: "write hello.txt", why: "the task asks for it", tool: "write", expected_result: "file exists" }], completion_criteria: "reads back" } });
+  for (const part of ["Plan:", "objective: Create hello.txt", "1. write hello.txt [write]", "why: the task asks for it", "expect: file exists", "done when: reads back"]) assert.ok(text.includes(part), part);
+  const revised = renderPlan({ type: "plan", revised: true, plan: { objective: "o", steps: [], completion_criteria: "c", revision_reason: "the file already exists" } });
+  assert.ok(revised.startsWith("Plan (revised):") && revised.includes("changed because: the file already exists"));
+  const ask = renderApproval({ type: "approval_request", principal: "agent", category: "WRITE", target: "/ws/x", reason: "rule confirm-out: published file", risk: "YELLOW" });
+  assert.ok(ask.includes("[risk YELLOW]") && ask.includes("why you are asked: rule confirm-out: published file"));
+  assert.equal(renderEvent({ type: "event", event_type: "agent.plan.required", payload: { tool: "write" } }), "  refused write: no plan yet (the agent must plan before it changes anything)");
+});
+
+const PLAN_ARGS = { objective: "Create out.txt with a short text", steps: [{ id: "s1", action: "write out.txt", why: "the user asked for this file", tool: "write", expected_result: "out.txt exists" }], completion_criteria: "out.txt reads back as written" };
+const PLANNED_SCRIPT = JSON.stringify([
+  { tool_calls: [{ id: "p1", name: "plan", arguments: PLAN_ARGS }], finish_reason: "tool_calls" },
+  { tool_calls: [{ id: "t1", name: "write", arguments: { path: "out.txt", operation: "create", content: "from cli" } }], finish_reason: "tool_calls" },
+  { text: "wrote out.txt", finish_reason: "stop" },
+]);
+
+test("run: the plan is shown before the work, every step with its reason, then the write is approved by a named rule", () => {
+  const f = setup(PLANNED_SCRIPT);
+  const r = run(f, "make out.txt", ["--with-plan", "--no-stream"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(f.ws, "out.txt"), "utf8"), "from cli");
+  const planAt = r.stderr.indexOf("Plan:");
+  const ruleAt = r.stderr.indexOf("rule default-write-workspace approved WRITE");
+  assert.ok(planAt >= 0 && ruleAt > planAt, r.stderr);
+  assert.match(r.stderr, /why: the user asked for this file/);
+  assert.match(r.stderr, /why: Editing files is the normal work/);
+});
+
+test("run: without a plan the write is refused, nothing is written, and the person is told why", () => {
+  const f = setup(WRITE_SCRIPT);
+  const r = run(f, "make out.txt", ["--with-plan", "--no-stream"]);
+  assert.ok(!existsSync(join(f.ws, "out.txt")), "an unplanned write must not happen");
+  assert.match(r.stderr, /refused write: no plan yet/);
+});
+
+test("rules: add needs a reason, persists, lists and audits, through the CLI", () => {
+  const cfgDir = mkdtempSync(join(tmpdir(), "nexdra-cfg-"));
+  const rules = (...a: string[]) => spawnSync("node", [cli, "rules", ...a, "--config", cfgDir], { encoding: "utf8" });
+  const bad = rules("add", "--action", "deny", "--category", "write", "--pattern", "*/x");
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /reason/);
+  const good = rules("add", "--id", "no-x", "--action", "deny", "--category", "write", "--pattern", "*/x", "--reason", "File x is generated and edits would be lost.");
+  assert.equal(good.status, 0, good.stderr);
+  const list = rules("list");
+  assert.match(list.stdout, /no-x/);
+  assert.match(list.stdout, /generated and edits would be lost/);
+  assert.match(rules("audit").stdout, /"rule_id": "no-x"/);
+});
+
+const ACS_SCRIPT = JSON.stringify([
+  { tool_calls: [{ id: "t1", name: "write", arguments: { path: "out.txt", operation: "create", content: "first" } }], finish_reason: "tool_calls" },
+  { tool_calls: [{ id: "t2", name: "request_capability", arguments: { capability: "filesystem.write", scope: { path: "." }, reason: "create the output file the task asks for" } }], finish_reason: "tool_calls" },
+  { tool_calls: [{ id: "t3", name: "write", arguments: { path: "out.txt", operation: "create", content: "from acs" } }], finish_reason: "tool_calls" },
+  { text: "wrote out.txt", finish_reason: "stop" },
+]);
+
+test("run: a new agent defaults to ACS: the write the model never asked for is granted automatically by the policy, and no person is asked", () => {
+  const f = setup(ACS_SCRIPT);
+  const r = run(f, "write a file", ["--permission-mode", "acs"]);
+  assert.doesNotMatch(r.stderr, /denied WRITE/, r.stderr);
+  assert.equal(readFileSync(join(f.ws, "out.txt"), "utf8"), "first", r.stderr);
+  assert.doesNotMatch(r.stderr, /Approval needed/);
+  const g = setup(ACS_SCRIPT);
+  const r2 = run(g, "write a file", ["--mode", "ask", "--default-permission"]); // no --permission-mode given: the default for a fresh configuration is ACS
+  assert.match(r2.stderr, /ACS Only/);
+  assert.equal(readFileSync(join(g.ws, "out.txt"), "utf8"), "first", r2.stderr);
+});
+
+test("run: with automatic acquisition off the model must ask: refused, request_capability, temporary grant", () => {
+  const prev = process.env.NEXDRA_ACS_AUTO_ACQUIRE;
+  process.env.NEXDRA_ACS_AUTO_ACQUIRE = "0";
+  try {
+    const f = setup(ACS_SCRIPT);
+    const r = run(f, "write a file", ["--permission-mode", "acs"]);
+    assert.match(r.stderr, /denied WRITE/);
+    assert.match(r.stderr, /tool request_capability ok/);
+    assert.equal(readFileSync(join(f.ws, "out.txt"), "utf8"), "from acs", r.stderr);
+  } finally {
+    if (prev === undefined) delete process.env.NEXDRA_ACS_AUTO_ACQUIRE;
+    else process.env.NEXDRA_ACS_AUTO_ACQUIRE = prev;
+  }
+});
+
+test("acs: the person reads and changes the mode with a reason; without one nothing changes", () => {
+  const f = setup(WRITE_SCRIPT);
+  const env = { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg") };
+  const x = (...a: string[]) => spawnSync("node", [cli, "acs", ...a], { encoding: "utf8", env });
+  assert.equal(JSON.parse(x("show").stdout).mode, "acs");
+  const noReason = x("mode", "--to", "hybrid");
+  assert.notEqual(noReason.status, 0);
+  assert.equal(JSON.parse(x("show").stdout).mode, "acs");
+  assert.equal(x("mode", "--to", "hybrid", "--reason", "need both checks for this project").status, 0);
+  assert.equal(JSON.parse(x("show").stdout).mode, "hybrid");
+  assert.equal(x("mode", "--to", "bogus", "--reason", "x y z w v").status === 0, false);
+  assert.ok(x("audit").stdout.includes("need both checks for this project"));
+});
+
+test("on a terminal the workspace opens by default (alternate screen); classic, --classic, NEXDRA_UI=0 and NEXDRA_CLASSIC=1 do not", () => {
+  const cli = resolve(here, "..", "nexdra.ts");
+  const home = mkdtempSync(join(tmpdir(), "nx-default-ui-"));
+  const run = (args: string[], env: Record<string, string>) => {
+    const r = spawnSync("python3", [join(here, "pty_drive.py"), JSON.stringify([["sleep", 2.5], ["send", "\x03"], ["sleep", 0.5], ["send", "\x03"], ["sleep", 0.5]]), "--", process.execPath, cli, ...args], {
+      encoding: "utf8", cwd: home, env: { ...process.env, HOME: home, TERM: "xterm-256color", NEXDRA_NO_HISTORY: "1", ...env }, timeout: 40_000,
+    });
+    return r.stdout ?? "";
+  };
+  const ALT = "\x1b[?1049h";
+  assert.ok(run([], {}).includes(ALT), "default: workspace");
+  assert.ok(run(["ui"], {}).includes(ALT));
+  assert.ok(!run(["classic"], {}).includes(ALT), "nexdra classic");
+  assert.ok(!run(["--classic"], {}).includes(ALT), "--classic");
+  assert.ok(!run([], { NEXDRA_UI: "0" }).includes(ALT), "NEXDRA_UI=0");
+  assert.ok(!run([], { NEXDRA_CLASSIC: "1" }).includes(ALT), "NEXDRA_CLASSIC=1");
+  assert.ok(!run([], { TERM: "dumb" }).includes(ALT), "a terminal it cannot use falls back by itself");
+});
+
+test("`nexdra acs plan --task` reaches the host (the flag is passed through)", () => {
+  const home = mkdtempSync(join(tmpdir(), "nx-acs-plan-"));
+  const r = spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "acs", "plan", "--task", "edit x.py and run tests", "--config", join(home, "cfg")], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_UI: "0" }, timeout: 30_000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /"granted": false/);
+  assert.match(r.stdout, /filesystem\.write/);
+});
+
+test("`nexdra network` shows, sets and resets the network settings", () => {
+  const home = mkdtempSync(join(tmpdir(), "nx-network-"));
+  const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "network", ...a], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });
+  const show = run();
+  assert.equal(show.status, 0, show.stdout + show.stderr);
+  assert.match(show.stdout, /"idle_timeout_s": 60/);
+  assert.match(run("set", "idle_timeout_s", "30").stdout, /"idle_timeout_s": 30/);
+  assert.match(run("show").stdout, /"idle_timeout_s": 30/);
+  assert.match(run("reset").stdout, /"idle_timeout_s": 60/);
+});
