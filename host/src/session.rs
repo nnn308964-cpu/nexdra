@@ -108,6 +108,9 @@ pub struct RunOptions {
     pub deadline_secs: Option<u64>,
     /// An optional hard ceiling the person chose for input plus output tokens of this request (unset: none).
     pub max_total_tokens: Option<u64>,
+    /// Set when the person gave `--max-steps`: then that number is a hard limit. Unset: it is a soft budget that is
+    /// extended while the run keeps making progress.
+    pub max_steps_hard: Option<usize>,
     pub extensions_dir: Option<PathBuf>,
     /// Directory of Agent Cards (`<id>/agent.json`). Default: `agents` in the configuration directory. No cards: no agents.
     pub agents_dir: Option<PathBuf>,
@@ -633,6 +636,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         max_steps: o.max_steps,
         deadline: o.deadline_secs.map(Duration::from_secs),
         max_total_tokens: o.max_total_tokens,
+        max_steps_hard: o.max_steps_hard.unwrap_or(AgentConfig::default().max_steps_hard),
         requirements,
         context_budget_tokens: o.context_tokens.unwrap_or(AgentConfig::default().context_budget_tokens),
         require_plan: o.require_plan,

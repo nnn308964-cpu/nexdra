@@ -601,6 +601,7 @@ fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {
         max_steps: args.get("max-steps").and_then(|s| s.parse().ok()).unwrap_or(50),
         deadline_secs: args.get("deadline").and_then(|s| s.parse().ok()),
         max_total_tokens: args.get("max-tokens").and_then(|s| s.parse().ok()),
+        max_steps_hard: args.get("max-steps").and_then(|s| s.parse().ok()),
         extensions_dir: args.get("extensions").map(PathBuf::from),
         agents_dir: args.get("agents").map(PathBuf::from),
         skills_dir: args.get("skills").map(PathBuf::from),
