@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .limits import clamp_max_tokens, smaller_max_tokens
 from .pricing import request_cost_usd
 from .provider import Provider
 from .toolfallback import wrap_for
@@ -311,6 +312,8 @@ def run_with_fallback(router: ModelRouter, providers: Dict[str, Provider], q: Re
         if q.needs_tools:
             provider = wrap_for(provider, rec)  # models without a native tool API still get tools (prompted, validated)
         tries = 0
+        shrink_tries = 0
+        max_override: Optional[int] = None
         stream_fallback_used = False
         while True:
             if cancel is not None and cancel.cancelled:
@@ -318,6 +321,7 @@ def run_with_fallback(router: ModelRouter, providers: Dict[str, Provider], q: Re
             t0 = time.monotonic()
             base = keep[0]
             pending = [""]  # continuation text not yet released (the first words are checked for a repeat)
+            sent_max = [0]
             released = [not base]
 
             def release(text: str) -> None:
@@ -337,6 +341,9 @@ def run_with_fallback(router: ModelRouter, providers: Dict[str, Provider], q: Re
 
             def make_request() -> Request:
                 r = build(rec.model_id)
+                # Never ask a model for more output than it can give; after a refusal the limit is read from the message.
+                r = dataclasses.replace(r, max_tokens=clamp_max_tokens(r.max_tokens, rec.context_tokens, rec.max_output_tokens, max_override))
+                sent_max[0] = r.max_tokens
                 if base:
                     r = dataclasses.replace(r, messages=r.messages + (Message("assistant", base), Message("user", CONTINUE_INSTRUCTION)))
                 return r
@@ -385,6 +392,14 @@ def run_with_fallback(router: ModelRouter, providers: Dict[str, Provider], q: Re
                     elif on_reset is not None:
                         on_reset()
                         shown[0] = keep[0] = ""
+                if e.kind in (ErrorKind.CONTEXT_LENGTH, ErrorKind.INVALID_REQUEST) and shrink_tries < 3:
+                    smaller = smaller_max_tokens(e.message, sent_max[0] or 1024)
+                    if smaller is not None:
+                        shrink_tries += 1
+                        max_override = smaller
+                        notice(f"The model refused the output size; trying again with at most {smaller} output tokens.")
+                        emit("model.max_tokens_reduced", {"model": cand.key, "max_tokens": smaller})
+                        continue
                 has_next = any(c.key != cand.key and c.key not in {a.key for a in attempts} for c in decision.ranked)
                 long_wait = e.retry_after is not None and e.retry_after > 10
                 # A dropped or silent connection is worth one more patient try than other retryable errors.

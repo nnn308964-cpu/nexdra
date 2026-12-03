@@ -7,6 +7,7 @@ import os
 from typing import Iterator, List
 
 from .. import http
+from ..jsonrepair import repair_json_object
 from ..provider import Provider
 from ..shape import args_of as _args_of, as_dict as _as_dict, as_list as _as_list, bad as _bad, text_of as _text_of
 from ..types import (Cancellation, ErrorKind, Message, ModelInfo, ProviderError, Request, Response,
@@ -20,6 +21,7 @@ class OpenAICompatProvider(Provider):
         self.name = name
         self.base_url = base_url.rstrip("/")
         self.api_key_env = api_key_env  # name of the environment variable; the key itself is never stored
+        self._dropped: set = set()  # optional request fields this endpoint refused (see _rejected_field)
         self._local = http.is_loopback(base_url) if local is None else local
 
     @property
@@ -60,19 +62,20 @@ class OpenAICompatProvider(Provider):
             else:
                 msgs.append({"role": m.role, "content": self._content(m)})
         body = {"model": req.model, "messages": msgs, "max_tokens": req.max_tokens}
-        if req.temperature is not None:
+        if req.temperature is not None and "temperature" not in self._dropped:
             body["temperature"] = req.temperature
-        if req.stop:
+        if req.stop and "stop" not in self._dropped:
             body["stop"] = list(req.stop)
         if req.tools:
             body["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description,
                                                                 "parameters": t.parameters}} for t in req.tools]
-        if req.json_schema is not None:
+        if req.json_schema is not None and "response_format" not in self._dropped:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "response", "schema": req.json_schema, "strict": True}}
         if stream:
             body["stream"] = True
-            body["stream_options"] = {"include_usage": True}
+            if "stream_options" not in self._dropped:
+                body["stream_options"] = {"include_usage": True}
         return body
 
     def _tool_call(self, raw: dict) -> ToolCall:
@@ -85,7 +88,11 @@ class OpenAICompatProvider(Provider):
             try:
                 args = json.loads(val or "{}")
             except ValueError:
-                raise ProviderError(ErrorKind.BAD_RESPONSE, "tool call arguments are not valid JSON", self.name) from None
+                # A weaker model's punctuation slip (trailing comma, quotes, cut-off brace) is repaired; the values are
+                # never changed. Text that cannot be read as an object is still reported as a bad response.
+                args = repair_json_object(val)
+                if args is None:
+                    raise ProviderError(ErrorKind.BAD_RESPONSE, "tool call arguments are not valid JSON", self.name) from None
         name = fn.get("name")
         if not isinstance(args, dict) or not isinstance(name, str) or not name:
             raise ProviderError(ErrorKind.BAD_RESPONSE, "malformed tool call", self.name)
@@ -135,7 +142,46 @@ class OpenAICompatProvider(Provider):
         raise ProviderError(kind, f"provider error in response body: {text[:300]}", self.name, code)
 
     # ---- operations
+    OPTIONAL_FIELDS = ("stream_options", "response_format", "temperature", "stop")
+
+    def _rejected_field(self, e: ProviderError) -> str:
+        """The optional field a 400/422 refusal names (many gateways and small models reject `stream_options`,
+        `response_format` and the like), or "" when the refusal is about something else."""
+        if e.kind != ErrorKind.INVALID_REQUEST:
+            return ""
+        low = e.message.lower()
+        for f in self.OPTIONAL_FIELDS:
+            if f in low and f not in self._dropped:
+                return f
+        return ""
+
     def generate(self, req: Request, cancel: Cancellation = None) -> Response:
+        for _ in range(len(self.OPTIONAL_FIELDS) + 1):
+            try:
+                return self._generate_once(req, cancel)
+            except ProviderError as e:
+                field = self._rejected_field(e)
+                if not field:
+                    raise
+                self._dropped.add(field)  # remembered: this endpoint does not take it, so later requests leave it out
+        return self._generate_once(req, cancel)
+
+    def stream(self, req: Request, cancel: Cancellation = None) -> Iterator[StreamEvent]:
+        for _ in range(len(self.OPTIONAL_FIELDS) + 1):
+            started = False
+            try:
+                for ev in self._stream_once(req, cancel):
+                    started = True
+                    yield ev
+                return
+            except ProviderError as e:
+                field = "" if started else self._rejected_field(e)
+                if not field:
+                    raise
+                self._dropped.add(field)
+        yield from self._stream_once(req, cancel)
+
+    def _generate_once(self, req: Request, cancel: Cancellation = None) -> Response:
         obj = http.request_json("POST", f"{self.base_url}/chat/completions", self._headers(),
                                 self.build_body(req, False), req.timeout, self.name, (self._key(),), cancel)
         self._embedded_error(obj)
@@ -158,7 +204,7 @@ class OpenAICompatProvider(Provider):
                         text=_text_of(msg.get("content"), self.name, "reply content"), tool_calls=calls,
                         finish_reason=finish, usage=self._usage(obj.get("usage")), provider=self.name)
 
-    def stream(self, req: Request, cancel: Cancellation = None) -> Iterator[StreamEvent]:
+    def _stream_once(self, req: Request, cancel: Cancellation = None) -> Iterator[StreamEvent]:
         partial = {}  # index -> {"id","name","args"}
         finish = ""
         complete = False  # saw [DONE] or a finish_reason: a stream that just stops (a dropped connection) is not complete

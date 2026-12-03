@@ -65,7 +65,7 @@ class Mock:
                         {"id": "vendor/plain-model", "supported_parameters": ["temperature"],
                          "architecture": {"input_modalities": ["text"]}},
                         {"id": "vendor/unknown-model"}]})
-                if self.path == "/v1/models":
+                if self.path.split("?")[0] == "/v1/models":
                     if "anthropic-version" in self.headers:
                         return self._send(200, {"data": [{"id": "claude-x", "display_name": "Claude X"}]})
                     return self._send(200, {"data": [{"id": "gpt-x"}, {"id": "qwen-x"}]})
