@@ -15,6 +15,7 @@ development and are kept as history; statements in them describe the state at th
   Tested with local archives and a mock GitHub API, plus one manual check/diff/apply/rollback against the real public repository on Windows.
 - Update system, additions: optional Ed25519 signatures (`keygen`, `sign`, `trusted_keys`, `--require-signature`) verified through OpenSSL 3, fail closed; opt-in start-up notice (`update notify on`); line-ending tolerant hashing; real run against the public repository.
 - Bundled extensions (extension manager, device apps) are off by default (`/extensions bundled on`): loading them asked for approval and produced a denial event on every start.
+- Update system, stricter: **any** edited, deleted or re-moded system file now refuses the whole update (before, only files changed upstream too did), with a message naming the files and four ways out; `--discard-changes` replaces `keep`/`overwrite`; the state record is sealed against edits; `check`, `status`, `verify` and the opt-in start-up line warn before you try; `restore` can use the newest snapshot; rollback also removes files an update re-created.
 - Version raised to 0.14.0 everywhere (`VERSION`, crates, lock file, SBOM, distribution manifest, user agent).
 - Everything listed under "runtime intelligence" below is part of this release.
 

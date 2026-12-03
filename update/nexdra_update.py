@@ -9,7 +9,9 @@ It compares THREE versions of every system file, the way git merges do:
 
   remote == base                      nothing changed upstream
   remote != base and local == base    safe: add / update / delete the file
-  remote != base and local != base    CONFLICT: you edited a system file; nothing is overwritten unless you say so
+  remote != base and local != base    CONFLICT: you edited a system file; the update is refused
+  local != base (any remote)          you edited or deleted a system file: the update is refused until you undo it, move it to local/
+                                      or your own fork, detach, or pass --discard-changes (backed up first)
 
 Only SYSTEM files are managed. User zones (see update/ownership.json: local/, .nexdra-portable/, target/, ...) and everything
 outside the install folder (configuration and data directories, your projects) are never read, changed or deleted.
@@ -248,22 +250,55 @@ class Archive:
 
 # ---- the three-way plan ------------------------------------------------------------------------------------------
 
-def make_plan(base: dict, local: dict, remote: dict) -> dict:
-    """Classifies every system file. Pure: no disk access, so the rules are easy to test."""
+CHECK_MODE = os.name != "nt"  # the executable bit is part of a file's identity where the system has one
+
+
+def same_entry(a, b, check_mode: bool = None) -> bool:
+    """Two `[sha256, executable]` entries are the same file. A missing file equals only a missing file."""
+    if a is None or b is None:
+        return a is None and b is None
+    mode = CHECK_MODE if check_mode is None else check_mode
+    return a[0] == b[0] and (not mode or bool(a[1]) == bool(b[1]))
+
+
+def make_plan(base: dict, local: dict, remote: dict, check_mode: bool = None) -> dict:
+    """Classifies every system file. Pure: no disk access, so the rules are easy to test.
+
+    add / update / delete   changed upstream, untouched here: safe to apply
+    conflict                changed upstream AND here
+    modified / missing      changed or removed HERE although upstream did not touch it: also blocks an update (see Install.apply)
+    same                    you already have the new content"""
+    eq = lambda x, y: same_entry(x, y, check_mode)  # noqa: E731
     plan = {"add": [], "update": [], "delete": [], "conflict": [], "modified": [], "missing": [], "same": []}
     for p in sorted(set(base) | set(local) | set(remote)):
-        b, l, r = (base.get(p) or [None])[0], (local.get(p) or [None])[0], (remote.get(p) or [None])[0]
-        if r == b:
-            if l != b and b is not None:
-                (plan["missing"] if l is None else plan["modified"]).append(p)  # you changed or removed it; upstream did not
+        b, l, r = base.get(p), local.get(p), remote.get(p)
+        if eq(r, b):
+            if not eq(l, b) and b is not None:
+                (plan["missing"] if l is None else plan["modified"]).append(p)
             continue
-        if l == b:  # untouched locally, changed upstream: safe
+        if eq(l, b):  # untouched locally, changed upstream: safe
             plan["add" if b is None else "delete" if r is None else "update"].append(p)
-        elif l == r:
+        elif eq(l, r):
             plan["same"].append(p)  # you already have the new content
         else:
             plan["conflict"].append(p)
     return plan
+
+
+def blocked_message(plan: dict) -> str:
+    """What the person is told when an update is refused because system files were changed here. It names every file kind and every way out."""
+    def listing(label, files):
+        return ["  %-26s %s" % (label, f) for f in files[:12]] + (["  %-26s ... and %d more" % (label, len(files) - 12)] if len(files) > 12 else [])
+    n = len(plan["modified"]) + len(plan["missing"]) + len(plan["conflict"])
+    lines = ["UPDATE REFUSED. %d Nexdra system file(s) were changed on this computer, so nothing was updated." % n,
+             "Nexdra's own files are not meant to be edited or deleted when you use the update system (see docs/UPDATES.md).", ""]
+    lines += listing("edited:", plan["modified"]) + listing("deleted:", plan["missing"]) + listing("edited here AND upstream:", plan["conflict"])
+    lines += ["", "Choose one:",
+              "  1. Undo your changes, then update:   nexdra update restore --all     (then run update apply again)",
+              "  2. Keep your changes the right way:  move them to local/ or into your own fork, then `nexdra update source set you/fork`",
+              "  3. Stop updating this install:       nexdra update detach",
+              "  4. Discard your changes and update:  nexdra update apply --discard-changes   (a backup is made first; `update rollback` brings them back)"]
+    return "\n".join(lines)
 
 
 def summarize(plan: dict) -> str:
@@ -524,11 +559,20 @@ class Install:
         st = read_json(self.state_file)
         if st is not None and st.get("hash_scheme", HASH_SCHEME) != HASH_SCHEME:
             raise UpdateError("the update record in %s was made with a different hashing scheme (%s). Delete %s to adopt the install again; nothing else is affected." % (self.dir, st.get("hash_scheme"), self.state_file))
+        if st is not None and st.get("seal") and st["seal"] != self.seal_of(st):
+            raise UpdateError("the update record %s was edited or damaged (its checksum does not match), so it cannot be trusted. "
+                              "Delete it to start again: the files on disk then become the new baseline, and any change made so far is accepted as original." % self.state_file)
         if st is not None and st.get("format") != FORMAT:
             raise UpdateError("the update record in %s was written by a different format; run `update recover` or remove the folder to adopt again" % self.dir)
         return st
 
+    @staticmethod
+    def seal_of(st: dict) -> str:
+        body = json.dumps({"files": st.get("files", {}), "installed": st.get("installed", {})}, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
     def save_state(self, st: dict) -> None:
+        st["seal"] = self.seal_of(st)  # makes an edited record visible; it is a check against accidents and casual edits, not a lock
         write_json(self.state_file, st)
 
     def adopt(self, note: str = "first use") -> dict:
@@ -591,7 +635,7 @@ class Install:
         st = self.state()
         local = self.local_tree()
         base = st["files"]
-        modified = sorted(p for p in base if p in local and local[p][0] != base[p][0])
+        modified = sorted(p for p in base if p in local and not same_entry(local[p], base[p]))
         missing = sorted(p for p in base if p not in local)
         extra = sorted(p for p in local if p not in base)
         return {"installed": st["installed"], "version": self.version(), "detached": st.get("detached", False), "protected": st.get("protected", False),
@@ -638,20 +682,14 @@ class Install:
         if old_v and new_v and new_v < old_v and not allow_downgrade:
             raise UpdateError("the source has version %s, older than the installed %s. Use --allow-downgrade if you really mean it." % (new_version, self.version()))
         result = {"plan": {k: v for k, v in plan.items()}, "summary": summarize(plan), "from": self.version(), "to": new_version, "applied": False, "dry_run": dry_run, "signature": sig}
-        if plan["conflict"] and on_conflict == "abort":
-            raise UpdateError(
-                "%d system file(s) were changed here AND upstream, so nothing was updated:\n  %s\n"
-                "These are system files; changes belong in local/ or in your own repository. Choose one:\n"
-                "  update apply --on-conflict overwrite   take upstream's version (yours is backed up and can be restored)\n"
-                "  update apply --on-conflict keep        keep yours for those files, update the rest\n"
-                "  update restore <file>                  drop your change to a file first\n"
-                "  update detach                          keep your changes and stop updating, or point `update source` at your own fork"
-                % (len(plan["conflict"]), "\n  ".join(plan["conflict"][:15]) + ("\n  ..." if len(plan["conflict"]) > 15 else "")))
+        if (plan["conflict"] or plan["modified"] or plan["missing"]) and on_conflict == "abort":
+            raise UpdateError(blocked_message(plan))
         todo = {"add": list(plan["add"]), "update": list(plan["update"]), "delete": list(plan["delete"])}
-        if on_conflict == "overwrite":
-            todo["update"] += [p for p in plan["conflict"] if p in remote]
+        if on_conflict == "overwrite":  # the person chose to discard every local change: each such file takes the new snapshot's content
+            todo["update"] += [p for p in plan["conflict"] + plan["modified"] if p in remote]
             todo["delete"] += [p for p in plan["conflict"] if p not in remote]
-        kept = list(plan["conflict"]) if on_conflict == "keep" else []
+            todo["add"] += [p for p in plan["missing"] if p in remote]
+        kept = []
         result["kept_local"] = kept
         if dry_run:
             return result
@@ -739,13 +777,18 @@ class Install:
         restored, removed = 0, 0
         for rel in todo.get("update", []) + todo.get("delete", []):
             b = os.path.join(files_dir, *rel.split("/"))
+            dst = self.path(rel)
             if os.path.isfile(b):
-                dst = self.path(rel)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 if os.path.exists(dst):
                     os.chmod(dst, os.stat(dst).st_mode | 0o200)
                 shutil.copy2(b, dst)
                 restored += 1
+            elif rel in todo.get("update", []) and os.path.isfile(dst):
+                # written by this update although it did not exist before (a file you had deleted): undo means it is gone again
+                os.chmod(dst, os.stat(dst).st_mode | 0o200)
+                os.remove(dst)
+                removed += 1
         for rel in todo.get("add", []):
             p = self.path(rel)
             if os.path.isfile(p):
@@ -837,7 +880,9 @@ def cmd_check(inst: Install, args) -> dict:
         available = installed_sha != info["sha"]
     else:
         available = None  # adopted install: the commit it came from is unknown; `diff` says exactly what differs
-    out = {"available": available, "installed_version": inst.version(), "installed_sha": installed_sha, "remote_version": remote_version, "remote_sha": info["sha"],
+    s = inst.status()
+    changes = len(s["modified"]) + len(s["missing"])
+    out = {"available": available, "local_changes": changes, "blocked": changes > 0, "installed_version": inst.version(), "installed_sha": installed_sha, "remote_version": remote_version, "remote_sha": info["sha"],
            "ref": info["ref"], "tag": info["tag"], "source": src.describe(), "newer_version": bool(rv and iv and rv > iv), "checked_at": now()}
     write_json(os.path.join(inst.dir, "last_check.json"), out)
     return out
@@ -883,7 +928,7 @@ def cmd_apply(inst: Install, args) -> dict:
     lock = inst.lock()
     try:
         def run(archive, meta):
-            res = inst.apply(archive, st, meta, args.on_conflict, args.dry_run, args.allow_downgrade)
+            res = inst.apply(archive, st, meta, "overwrite" if getattr(args, "discard_changes", False) else args.on_conflict, args.dry_run, args.allow_downgrade)
             return res
         res = _with_archive(inst, args, st, run)
         if res.get("applied"):
@@ -933,7 +978,7 @@ def cmd_restore(inst: Install, args) -> dict:
     try:
         local = inst.local_tree()
         base = st["files"]
-        wanted = sorted(p for p in base if (p not in local or local[p][0] != base[p][0])) if args.all else [p.replace("\\", "/") for p in args.paths]
+        wanted = sorted(p for p in base if not same_entry(local.get(p), base[p])) if args.all else [p.replace("\\", "/") for p in args.paths]
         for p in wanted:
             if p not in base:
                 raise UpdateError("%s is not a system file that the updater tracks" % p)
@@ -942,6 +987,7 @@ def cmd_restore(inst: Install, args) -> dict:
         got, left = [], []
         sha = st["installed"].get("sha", "")
         archive = None
+        latest = None
         try:
             for p in wanted:
                 data = None
@@ -955,6 +1001,14 @@ def cmd_restore(inst: Install, args) -> dict:
                         archive = Archive(inst.fetch(_source(inst, args), sha), inst.policy)
                     if p in archive.entries and hash_bytes(archive.read(p)) == base[p][0]:
                         data = archive.read(p)
+                if data is None and not sha:
+                    # An adopted install does not know its commit, but the file is restorable whenever upstream still has the very
+                    # same content (the common case: you edited a file upstream did not change).
+                    if latest is None:
+                        src = _source(inst, args)
+                        latest = Archive(inst.fetch(src, src.resolve()["sha"]), inst.policy)
+                    if p in latest.entries and hash_bytes(latest.read(p)) == base[p][0]:
+                        data = latest.read(p)
                 if data is None:
                     left.append(p)
                     continue
@@ -963,9 +1017,11 @@ def cmd_restore(inst: Install, args) -> dict:
         finally:
             if archive is not None:
                 archive.close()
+            if latest is not None:
+                latest.close()
         out = {"restored": got, "not_restorable": left}
         if left:
-            out["note"] = "no copy of the original was available for some files (this install was adopted without a known commit). `update apply --on-conflict overwrite` replaces them with upstream's."
+            out["note"] = "no copy of the original was available for some files (upstream has changed them since). `update apply --discard-changes` replaces them with the new version."
         return out
     finally:
         inst.unlock(lock)
@@ -1064,9 +1120,9 @@ def render(cmd: str, d: dict) -> str:
         if d["pending_recovery"]:
             L.append("An update stopped half-way: run `update recover`.")
         if d["modified"] or d["missing"]:
-            L.append("SYSTEM FILES CHANGED HERE (%d modified, %d missing); updates will stop on these:" % (len(d["modified"]), len(d["missing"])))
+            L.append("UPDATES ARE BLOCKED: system files were changed here (%d edited, %d deleted):" % (len(d["modified"]), len(d["missing"])))
             L += ["  modified  " + p for p in d["modified"][:20]] + ["  missing   " + p for p in d["missing"][:20]]
-            L.append("  Keep your changes in local/ instead, or `update restore --all`, or `update detach`.")
+            L.append("  Undo them (`update restore --all`), move them to local/ or your own fork, or stop updating (`update detach`).")
         else:
             L.append("System files match what was installed.")
         if d["extra"]:
@@ -1076,6 +1132,8 @@ def render(cmd: str, d: dict) -> str:
             L.append("last check: %s" % ("update available" if c.get("available") else "up to date" if c.get("available") is False else "run `update diff` to compare"))
     elif cmd == "check":
         L.append("installed: %s   upstream: %s (commit %s)" % (d["installed_version"], d["remote_version"] or "?", d["remote_sha"][:10]))
+        if d.get("blocked"):
+            L.append("WARNING: %d system file(s) were changed here, so `update apply` will refuse until they are restored (`update status` lists them)." % d["local_changes"])
         L.append("UPDATE AVAILABLE. `update diff` shows what changes; `update apply` installs it." if d["available"] else
                  "Up to date." if d["available"] is False else "The commit this install came from is unknown, so `update diff` is the way to see what differs.")
     elif cmd == "diff":
@@ -1151,7 +1209,8 @@ def build_parser() -> argparse.ArgumentParser:
         if name in ("diff", "apply"):
             sp.add_argument("--from-zip", help="update from a downloaded zip file instead of the network")
         if name == "apply":
-            sp.add_argument("--on-conflict", choices=["abort", "keep", "overwrite"], default="abort")
+            sp.add_argument("--on-conflict", choices=["abort", "overwrite"], default="abort")
+            sp.add_argument("--discard-changes", action="store_true", help="throw away your changes to system files (backed up first) and update")
             sp.add_argument("--dry-run", action="store_true")
             sp.add_argument("--allow-downgrade", action="store_true")
             sp.add_argument("--allow-git", action="store_true")

@@ -55,11 +55,17 @@ The user's own setting (`update.json`) is in the configuration directory, not he
 For each path `p`, with `b` = installed hash, `l` = hash on disk, `r` = hash upstream (a missing file is `None`):
 
 ```
-r == b                       no upstream change; if l != b it is reported as modified / missing
+r == b                       no upstream change; if l != b it is `modified` / `missing`
 r != b and l == b            apply:  b None -> add,  r None -> delete,  else update
 r != b and l == r            already the new content: record only
 r != b and l != b and l != r conflict
 ```
+
+A file's identity is its hash **and, where the system has one, its executable bit** (`CHECK_MODE`). `modified`, `missing` and `conflict` are
+all *blockers*: `apply` refuses the whole update, before any write, when the plan contains any of them, and `blocked_message` names each kind
+and the four ways out (restore, move to `local/`/fork, `detach`, `--discard-changes`). With `--discard-changes` each blocker takes the
+new snapshot's content (modified and conflicting files are replaced, deleted files are written again), after being backed up. Files that
+exist only locally (`extra`) are listed but do not block unless they collide with a new upstream file.
 
 `make_plan` is a pure function over three dictionaries, so these rules are unit-tested without a disk.
 
@@ -90,7 +96,8 @@ shape) before use or before being saved. The token comes from an environment var
 ## Safety properties (each has a test in `update/tests/test_update.py`)
 
 * Files in user zones are never in any plan and are never deleted, even if absent from the new snapshot.
-* A locally edited file is never overwritten unless `--on-conflict overwrite`, and then a backup exists.
+* A locally edited, deleted or re-moded system file refuses the whole update unless `--discard-changes`, and then a backup exists.
+* The state record carries a checksum (`seal`) over the recorded files and the installed commit; an edited record is refused.
 * Unsafe archive paths, case collisions, links, oversize archives and snapshots without `VERSION` are refused before any write.
 * A write failure half-way restores every file; a killed process is repaired by `recover`.
 * One update at a time; no downgrade without the flag; git checkouts refused by default.

@@ -244,8 +244,8 @@ and resolved by the handlers, and any failure falls back to deterministic routin
 
 `update/nexdra_update.py` updates the harness from a GitHub repository without git. It records a SHA-256 for every *system* file it
 installed and, on each update, compares three versions of every file: installed (base), on disk (local) and upstream (remote). A file
-changed only upstream is added, replaced or deleted; a file changed here and upstream is a **conflict** that blocks the update unless
-the user chooses `keep` or `overwrite`. Ownership is explicit (`update/ownership.json`): system files are managed, while user zones
+changed only upstream is added, replaced or deleted; a file changed or deleted here (whether or not upstream touched it) **refuses the whole update**, naming the files and the ways out, unless the user
+chooses `--discard-changes` (backed up first). Ownership is explicit (`update/ownership.json`): system files are managed, while user zones
 (`local/`, `.nexdra-portable/`, `target/`) and everything outside the install folder (configuration and data directories, workspaces)
 are never touched. Updates are staged, backed up before any change, journaled, and reversible (`rollback`, `recover`). The source
 repository is a user setting (`update.json` in the configuration directory), so a fork can be followed. Details:

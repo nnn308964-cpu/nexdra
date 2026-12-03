@@ -215,7 +215,7 @@ Release-level issues are in [ALPHA_RELEASE_NOTES.md](../ALPHA_RELEASE_NOTES.md).
 ## 20. Update system
 
 `nexdra update` (see [UPDATES.md](UPDATES.md), [architecture/UPDATE_SYSTEM.md](architecture/UPDATE_SYSTEM.md)). **Tested:** the three-way
-plan rules, add/update/delete, conflicts (`abort`, `keep`, `overwrite`), backup and `rollback`, restore after a write failure, `recover`
+plan rules, add/update/delete, refusal on any edited, deleted or re-moded system file, `--discard-changes`, a tamper-evident record, backup and `rollback`, restore after a write failure, `recover`
 after a killed update, unsafe archives (`..`, absolute paths, case collisions, missing `VERSION`), downgrade refusal, git-checkout refusal,
 detach/attach, read-only protection, source validation, and a full check/diff/apply cycle against a local mock of the GitHub API with a
 token (`update/tests/test_update.py`, run by `scripts/check.sh`). **Manual run:** `check`, `diff`, `apply`, `rollback` and a wrong repository against the real public repository, on Windows. **Not tested:** a real

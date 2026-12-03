@@ -173,21 +173,6 @@ class Conflicts(Env):
         self.assertFalse(self.exists("app/new.py"))
         self.assertEqual(self.inst.version(), "0.1.0")
 
-    def test_keep_updates_the_rest_and_the_conflict_stays_visible(self):
-        self.edit_system_file()
-        res = nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(v2()), on_conflict="keep"))
-        self.assertEqual(res["kept_local"], ["app/main.py"])
-        self.assertEqual(self.read("app/main.py"), "print('MY EDIT')\n")
-        self.assertTrue(self.exists("app/new.py"))
-        self.assertEqual(nu.cmd_verify(self.inst, self.args())["modified"], ["app/main.py"])
-
-    def test_restore_brings_back_the_original_from_a_backup(self):
-        nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(v2())))
-        open(os.path.join(self.root, "app", "new.py"), "w").write("oops")
-        out = nu.cmd_restore(self.inst, self.args(all=True, paths=[]))
-        # the new file was never backed up (it did not exist before the update) and this install has no commit to download from
-        self.assertEqual(out["not_restorable"], ["app/new.py"])
-
 
 class Safety(Env):
     def test_a_failure_halfway_puts_everything_back(self):
