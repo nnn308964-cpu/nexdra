@@ -384,5 +384,22 @@ class Policy(unittest.TestCase):
             self.assertTrue(pol.is_managed(rel), rel)
 
 
+
+class LineEndings(Env):
+    def test_converted_line_endings_are_not_an_edit(self):
+        self.inst.state()
+        p = os.path.join(self.root, "app", "main.py")
+        data = open(p, "rb").read().replace(b"\n", b"\r\n")  # what a Windows checkout does
+        open(p, "wb").write(data)
+        self.assertTrue(nu.cmd_verify(self.inst, self.args())["clean"])
+        res = nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(v2())))
+        self.assertEqual(res["plan"]["conflict"], [])
+        self.assertEqual(self.read("app/main.py").strip(), "print('v2')")
+
+    def test_binary_files_are_compared_byte_for_byte(self):
+        self.assertNotEqual(nu.hash_bytes(b"\x00a\r\nb"), nu.hash_bytes(b"\x00a\nb"))
+        self.assertEqual(nu.hash_bytes(b"a\r\nb"), nu.hash_bytes(b"a\nb"))
+
+
 if __name__ == "__main__":
     unittest.main()

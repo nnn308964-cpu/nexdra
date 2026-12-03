@@ -37,6 +37,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FORMAT = 1
+HASH_SCHEME = "sha256-text-lf-v1"  # how file hashes are computed; a record made with another scheme cannot be compared
 STATE_NAME = ".nexdra-install"
 MAX_DOWNLOAD = 300 * 1024 * 1024
 MAX_FILES = 30000
@@ -58,12 +59,27 @@ def now() -> int:
     return int(time.time())
 
 
+def _is_text(head: bytes) -> bool:
+    return b"\x00" not in head
+
+
+def hash_bytes(data: bytes) -> str:
+    """SHA-256 of a file's content. Text files are hashed with Windows line endings read as Unix ones, so a copy whose line endings
+    were converted (a git checkout on Windows, an editor) is not mistaken for an edited file. Binary files are hashed as they are."""
+    if _is_text(data[:8192]):
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def sha256_file(path: str) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        head = f.read(8192)
+        if _is_text(head):
+            return hash_bytes(head + f.read())
+        h = hashlib.sha256(head)
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def write_json(path: str, obj) -> None:
@@ -219,11 +235,7 @@ class Archive:
         for rel, info in self.entries.items():
             if not self.policy.is_managed(rel):
                 continue
-            h = hashlib.sha256()
-            with self.z.open(info) as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    h.update(chunk)
-            out[rel] = [h.hexdigest(), bool((info.external_attr >> 16) & 0o111)]
+            out[rel] = [hash_bytes(self.read(rel)), bool((info.external_attr >> 16) & 0o111)]
         return out
 
     def read(self, rel: str) -> bytes:
@@ -403,6 +415,8 @@ class Install:
 
     def load_state(self):
         st = read_json(self.state_file)
+        if st is not None and st.get("hash_scheme", HASH_SCHEME) != HASH_SCHEME:
+            raise UpdateError("the update record in %s was made with a different hashing scheme (%s). Delete %s to adopt the install again; nothing else is affected." % (self.dir, st.get("hash_scheme"), self.state_file))
         if st is not None and st.get("format") != FORMAT:
             raise UpdateError("the update record in %s was written by a different format; run `update recover` or remove the folder to adopt again" % self.dir)
         return st
@@ -415,7 +429,7 @@ class Install:
         be unmodified at that moment. Anything changed before then is not known to be yours and could be overwritten by an
         update (it is always backed up first)."""
         tree = walk_tree(self.root, self.policy)
-        st = {"format": FORMAT, "adopted": True, "adopted_note": note, "detached": False, "protected": False,
+        st = {"format": FORMAT, "hash_scheme": HASH_SCHEME, "adopted": True, "adopted_note": note, "detached": False, "protected": False,
               "installed": {"version": self.version(), "sha": "", "ref": "", "repo": "", "at": now()},
               "files": tree, "history": []}
         self.save_state(st)
@@ -819,7 +833,7 @@ def cmd_restore(inst: Install, args) -> dict:
                 if data is None and sha:
                     if archive is None:
                         archive = Archive(inst.fetch(_source(inst, args), sha), inst.policy)
-                    if p in archive.entries and hashlib.sha256(archive.read(p)).hexdigest() == base[p][0]:
+                    if p in archive.entries and hash_bytes(archive.read(p)) == base[p][0]:
                         data = archive.read(p)
                 if data is None:
                     left.append(p)
