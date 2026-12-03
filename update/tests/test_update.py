@@ -29,12 +29,14 @@ def make_zip(files: dict, wrap: str = "owner-repo-abc123", exec_names=()) -> byt
 
 def v1():
     return {"VERSION": "0.1.0\n", "app/main.py": "print('v1')\n", "app/old.py": "old\n", "run.sh": "#!/bin/sh\necho 1\n",
-            "update/ownership.json": OWNERSHIP, "CHANGELOG.md": "# Changelog\n\n## 0.1.0\n- first\n"}
+            "update/ownership.json": OWNERSHIP, "CHANGELOG.md": "# Changelog\n\n## 0.1.0\n- first\n",
+            "updates/0.1.0/OVERVIEW.md": "# Version 0.1.0\n\nThe first test release. It exists so that the update tests have an explanation to show.\n"}
 
 
 def v2():
     f = v1()
     f["VERSION"] = "0.2.0\n"
+    f["updates/0.2.0/OVERVIEW.md"] = "# Version 0.2.0\n\nWhat is new: a new module, a changed main script and one removed file. Nothing you own is touched.\n"
     f["app/main.py"] = "print('v2')\n"
     del f["app/old.py"]
     f["app/new.py"] = "new\n"

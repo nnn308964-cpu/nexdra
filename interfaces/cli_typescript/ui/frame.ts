@@ -6,6 +6,7 @@ import { CellBuffer, type Style } from "./cell_buffer.ts";
 import { computeLayout, type Layout } from "./geometry.ts";
 import { RowCache, ASCII_GLYPHS, UNICODE_GLYPHS, type ChatMessage, type Row } from "./messages.ts";
 import { fit, graphemes, graphemeWidth, padEnd, takeCells, textWidth, wrap } from "./text_layout.ts";
+import { TABS, detailsLines, type PlanStep, type StyledLine, type ViewerLine } from "./views.ts";
 
 /** A real Host event, reduced to what is displayed. `ms` only when the Host measured it. */
 export type ExecEvent = { kind: "tool_started" | "tool_completed" | "tool_failed" | "info"; label: string; ms?: number };
@@ -24,11 +25,18 @@ export type ViewState = {
   events: ExecEvent[];
   unicode: boolean;
   sidebar?: boolean;
-  /** A modal box drawn at the bottom of the viewport (a permission request, command suggestions). */
-  overlay?: { title: string; lines: string[]; style: Style };
+  /** The active tab of the header (0 Home, 1 Agents, 2 Settings, 3 Help). */
+  tab?: number;
+  /** What the footer shows besides the header facts; only what is known. */
+  footer?: { permissions?: string; session?: string };
+  /** The current plan with each step's state, for the execution-details panel. */
+  plan?: PlanStep[];
+  /** A box drawn over the viewport. Short ones sit at the bottom (a permission request, command suggestions). A `scrollable` one fills the
+   * viewport and shows `scroll` rows down (a diff, help, the update notes), with a position marker and a key hint. */
+  overlay?: { title: string; lines: ViewerLine[]; style: Style; scroll?: number; hint?: string; scrollable?: boolean };
 };
 
-export type Frame = { buffer: CellBuffer; layout: Layout; cursor: { x: number; y: number } | null; maxScroll: number; shownScroll: number };
+export type Frame = { buffer: CellBuffer; layout: Layout; cursor: { x: number; y: number } | null; maxScroll: number; shownScroll: number; overlayMax: number };
 
 const ICON = { tool_started: "◉", tool_completed: "✓", tool_failed: "✗", info: "·" } as const;
 const ICON_ASCII = { tool_started: "*", tool_completed: "+", tool_failed: "x", info: "-" } as const;
@@ -38,7 +46,7 @@ function drawRow(buf: CellBuffer, x: number, y: number, maxW: number, r: Row): v
   for (const p of r.parts) cx += buf.put(cx, y, p.text, p.style, x + maxW - cx);
 }
 
-function header(buf: CellBuffer, L: Layout, h: HeaderInfo, unicode: boolean): void {
+function header(buf: CellBuffer, L: Layout, h: HeaderInfo, unicode: boolean, tab?: number): void {
   if (L.header.h === 0) return;
   const g = unicode ? UNICODE_GLYPHS : ASCII_GLYPHS;
   const left = "NEXDRA" + (h.version ? ` v${h.version}` : "");
@@ -56,7 +64,20 @@ function header(buf: CellBuffer, L: Layout, h: HeaderInfo, unicode: boolean): vo
     buf.put(0, y0 + 1, g.v + " ", "accent");
     buf.put(2, y0 + 1, line, "bold", inner);
     buf.put(L.cols - 2, y0 + 1, " " + g.v, "accent");
-    buf.put(0, y0 + 2, g.bl + g.h.repeat(L.cols - 2) + g.br, "accent");
+    if (L.header.h >= 4) {
+      buf.put(0, y0 + 2, g.v + " ", "accent");
+      let tx = 2;
+      for (const [i, t] of TABS.entries()) {
+        const label = `[${i + 1}] ${t}`;
+        if (tx + textWidth(label) > L.cols - 2) break;
+        buf.put(tx, y0 + 2, label, i === (tab ?? 0) ? "accent" : "dim", L.cols - 2 - tx);
+        tx += textWidth(label) + 2;
+      }
+      buf.put(L.cols - 2, y0 + 2, " " + g.v, "accent");
+      buf.put(0, y0 + 3, g.bl + g.h.repeat(L.cols - 2) + g.br, "accent");
+    } else {
+      buf.put(0, y0 + 2, g.bl + g.h.repeat(L.cols - 2) + g.br, "accent");
+    }
   } else {
     buf.put(0, y0, line, "bold", L.cols);
   }
@@ -64,15 +85,27 @@ function header(buf: CellBuffer, L: Layout, h: HeaderInfo, unicode: boolean): vo
 
 function status(buf: CellBuffer, L: Layout, s: ViewState, maxScroll: number, shown: number): void {
   if (L.status.h === 0) return;
-  const left = shown > 0 ? `↑ ${shown} rows up · End: latest` : "";
-  const bits: string[] = [];
-  if (s.generating) bits.push("working");
-  const tools = s.events.filter((e) => e.kind !== "info").length;
-  if (tools) bits.push(`${tools} tool event${tools === 1 ? "" : "s"}`);
   void maxScroll;
-  const right = bits.join(" · ");
-  const gap = Math.max(1, L.cols - textWidth(left) - textWidth(right));
-  buf.put(0, L.status.y, fit(left + " ".repeat(gap) + right, L.cols), "dim", L.cols);
+  const h = s.header;
+  const left = shown > 0 ? `\u2191 ${shown} rows up \u00b7 End: latest` : "";
+  // Left to right by importance; the least important are dropped first when the line is too narrow.
+  const facts: { text: string; keep: number }[] = [];
+  if (h.version) facts.push({ text: `Nexdra v${h.version}`, keep: 4 });
+  if (h.connected !== undefined) facts.push({ text: h.connected ? (s.unicode ? "\u25cf Connected" : "Connected") : (s.unicode ? "\u25cb Offline" : "Offline"), keep: 6 });
+  if (h.model) facts.push({ text: `Model: ${h.model}`, keep: 5 });
+  if (s.footer?.permissions) facts.push({ text: `Permissions: ${s.footer.permissions}`, keep: 3 });
+  if (s.footer?.session) facts.push({ text: `Session: ${s.footer.session}`, keep: 2 });
+  const tools = s.events.filter((e) => e.kind !== "info").length;
+  const work = [s.generating ? "working" : "", tools ? `${tools} tool event${tools === 1 ? "" : "s"}` : ""].filter(Boolean).join(" \u00b7 ");
+  const keys = [{ text: "? Help  / Commands  Esc Exit", keep: 7 }];
+  let all = [...facts, ...(work ? [{ text: work, keep: 8 }] : []), ...keys];
+  const width = (xs: { text: string }[]) => xs.reduce((a, x) => a + textWidth(x.text) + 3, 0) - 3 + (left ? textWidth(left) + 3 : 0);
+  while (all.length > 1 && width(all) > L.cols) {
+    const drop = all.reduce((m, x) => (x.keep < m.keep ? x : m));
+    all = all.filter((x) => x !== drop);
+  }
+  const line = [left, ...all.map((x) => x.text)].filter(Boolean).join(" | ");
+  buf.put(0, L.status.y, fit(line, L.cols), "dim", L.cols);
 }
 
 function sidebar(buf: CellBuffer, L: Layout, s: ViewState): void {
@@ -80,18 +113,8 @@ function sidebar(buf: CellBuffer, L: Layout, s: ViewState): void {
   if (!r) return;
   const g = s.unicode ? UNICODE_GLYPHS : ASCII_GLYPHS;
   for (let y = r.y; y < r.y + r.h; y++) buf.put(r.x, y, g.v, "dim");
-  buf.put(r.x + 2, r.y, "Execution", "bold", r.w - 3);
-  if (s.events.length === 0) {
-    buf.put(r.x + 2, r.y + 2, "No tool activity yet", "dim", r.w - 3);
-    return;
-  }
-  const icons = s.unicode ? ICON : ICON_ASCII;
-  const room = r.h - 2;
-  for (const [i, e] of s.events.slice(-room).entries()) {
-    const t = e.ms !== undefined ? ` ${e.ms < 1000 ? e.ms + "ms" : (e.ms / 1000).toFixed(1) + "s"}` : "";
-    const style = e.kind === "tool_failed" ? "err" : e.kind === "tool_completed" ? "ok" : e.kind === "tool_started" ? "accent" : "dim";
-    buf.put(r.x + 2, r.y + 2 + i, fit(`${icons[e.kind]} ${e.label}${t}`, r.w - 3), style, r.w - 3);
-  }
+  const lines = detailsLines({ steps: s.plan ?? [], events: s.events, model: s.header.model, unicode: s.unicode });
+  for (const [i, l] of lines.slice(0, r.h).entries()) buf.put(r.x + 2, r.y + i, fit(l.text, r.w - 3), l.style, r.w - 3);
 }
 
 /** The visible part of the composer's single text line plus the cursor column inside it. Newlines show as ⏎ so a
@@ -148,32 +171,54 @@ function composer(buf: CellBuffer, L: Layout, s: ViewState): { x: number; y: num
   return { x: x0 + pw + col, y };
 }
 
-function overlay(buf: CellBuffer, L: Layout, s: ViewState): void {
+function overlay(buf: CellBuffer, L: Layout, s: ViewState): number {
   const o = s.overlay;
-  if (!o || L.viewport.h < 3) return;
+  if (!o || L.viewport.h < 3) return 0;
   const g = s.unicode ? UNICODE_GLYPHS : ASCII_GLYPHS;
   const W = Math.max(8, L.viewport.w);
   const inner = W - 4;
-  const body = o.lines.flatMap((l) => wrap(l, inner));
-  const h = Math.min(L.viewport.h, body.length + 2);
-  const shown = body.slice(Math.max(0, body.length - (h - 2)));
+  const body: StyledLine[] = o.lines.flatMap((l) => {
+    const sl: StyledLine = typeof l === "string" ? { text: l, style: "" } : l;
+    return wrap(sl.text, inner).map((t) => ({ text: t, style: sl.style }));
+  });
+  const scrollable = o.scrollable === true;
+  const hintRow = scrollable || o.hint ? 1 : 0;
+  const h = scrollable ? L.viewport.h : Math.min(L.viewport.h, body.length + 2 + hintRow);
+  const room = Math.max(0, h - 2 - hintRow);
+  const maxScroll = Math.max(0, body.length - room);
+  const start = scrollable ? Math.max(0, Math.min(o.scroll ?? 0, maxScroll)) : Math.max(0, body.length - room);
+  const shown = body.slice(start, start + room);
   const x = L.viewport.x;
   const y = L.viewport.y + L.viewport.h - h;
   buf.fill(x, y, W, h);
-  const head = g.tl + g.h + " " + takeCells(o.title, Math.max(0, W - 6)) + " ";
+  const pos = scrollable && body.length > room ? `  ${start + 1}-${Math.min(start + room, body.length)}/${body.length}` : "";
+  const head = g.tl + g.h + " " + takeCells(o.title + pos, Math.max(0, W - 6)) + " ";
   buf.put(x, y, head + g.h.repeat(Math.max(0, W - textWidth(head) - 1)) + g.tr, o.style, W);
   for (const [i, l] of shown.entries()) {
     buf.put(x, y + 1 + i, g.v + " ", o.style, W);
-    buf.put(x + 2, y + 1 + i, padEnd(l, inner), "", inner);
+    buf.put(x + 2, y + 1 + i, padEnd(l.text, inner), l.style, inner);
     buf.put(x + W - 2, y + 1 + i, " " + g.v, o.style, 2);
   }
+  for (let i = shown.length; i < room; i++) {
+    buf.put(x, y + 1 + i, g.v + " ", o.style, W);
+    buf.put(x + W - 2, y + 1 + i, " " + g.v, o.style, 2);
+  }
+  if (hintRow) {
+    const up = scrollable && start > 0 ? "\u2191" : " ";
+    const dn = scrollable && start < maxScroll ? "\u2193" : " ";
+    const hint = (o.hint ?? "Up/Down scroll \u00b7 PageUp/PageDown \u00b7 Esc close");
+    buf.put(x, y + h - 2, g.v + " ", o.style, W);
+    buf.put(x + 2, y + h - 2, padEnd(fit(`${scrollable ? up + dn + " " : ""}${hint}`, inner), inner), "dim", inner);
+    buf.put(x + W - 2, y + h - 2, " " + g.v, o.style, 2);
+  }
   buf.put(x, y + h - 1, g.bl + g.h.repeat(W - 2) + g.br, o.style, W);
+  return scrollable ? maxScroll : 0;
 }
 
 export function renderFrame(s: ViewState, cols: number, rows: number, cache: RowCache = new RowCache()): Frame {
   const L = computeLayout(cols, rows, { sidebar: s.sidebar });
   const buf = new CellBuffer(L.cols, L.rows);
-  header(buf, L, s.header, s.unicode);
+  header(buf, L, s.header, s.unicode, s.tab);
 
   // viewport rows, newest at the bottom; one blank row between messages when there is room
   const gap = L.mode === "minimal" || L.viewport.h < 8 ? 0 : 1;
@@ -194,11 +239,11 @@ export function renderFrame(s: ViewState, cols: number, rows: number, cache: Row
       pos++;
     }
   }
-  overlay(buf, L, s);
+  const overlayMax = overlay(buf, L, s);
   sidebar(buf, L, s);
   status(buf, L, s, maxScroll, shown);
   const cursor = composer(buf, L, s);
-  return { buffer: buf, layout: L, cursor, maxScroll, shownScroll: shown };
+  return { buffer: buf, layout: L, cursor, maxScroll, shownScroll: shown, overlayMax };
 }
 
 export { takeCells };

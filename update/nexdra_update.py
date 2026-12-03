@@ -562,6 +562,7 @@ class UpdateMode:
         self.line_open = False
         self.failed = False
         self.done_n, self.total_n, self.last_write, self.last_note = 0, 0, 0.0, 0.0
+        self.screen = None  # the full-screen explanation, when it is showing (the screen then replaces the printed lines)
 
     def __enter__(self):
         os.makedirs(self.inst.dir, exist_ok=True)
@@ -590,12 +591,14 @@ class UpdateMode:
     # the interface the updater uses
     def phase(self, name: str) -> None:
         self._close_line()
-        if self.current and self.enabled:
+        if self.current and self.enabled and not self.screen:
             print("  [ok] %s" % self.current)
         self.current = name
         self.done_n = self.total_n = 0
         self._write_marker(name)  # also refreshes the marker's age
-        if self.enabled:
+        if self.screen:
+            self.screen.phase, self.screen.done, self.screen.total = name, 0, 0
+        elif self.enabled:
             print("  [..] %s" % name)
 
     def _write_marker(self, phase: str = None) -> None:
@@ -610,6 +613,9 @@ class UpdateMode:
 
     def note_line(self, text: str) -> None:
         """A status line that is redrawn in place on a terminal and printed rarely otherwise (for a build's output)."""
+        if self.screen:
+            self.screen.phase = "%s: %s" % (self.current, text)
+            return
         if not self.enabled:
             return
         if self.tty:
@@ -622,9 +628,11 @@ class UpdateMode:
 
     def progress(self, done: int, total: int) -> None:
         self.done_n, self.total_n = done, total
+        if self.screen:
+            self.screen.done, self.screen.total = done, total
         if time.time() - self.last_write > 0.4 or done >= total:
             self._write_marker()
-        if not self.enabled or not self.tty:
+        if self.screen or not self.enabled or not self.tty:
             return
         n = max(self.width - 22, 10)
         filled = int(n * done / max(total, 1))
@@ -701,6 +709,7 @@ def selftest() -> dict:
                 z.writestr("p/VERSION", "0.2.0\n")
                 z.writestr("p/a.txt", "two\n")
                 z.writestr("p/b.txt", "new\n")
+                z.writestr("p/updates/0.2.0/OVERVIEW.md", "# 0.2.0\n\nSelf-test release notes: they only need to explain something, which this text does well enough.\n")
             a = Archive(zp, inst.policy)
             try:
                 res = inst.apply(a, st, {"sha": "", "ref": "selftest", "repo": ""})
@@ -754,6 +763,274 @@ def migrate_state(st: dict) -> dict:
         st.setdefault("hash_scheme", HASH_SCHEME)
         st["format"] = 1
     return st
+
+
+# ---- the explanation every update must carry ---------------------------------------------------------------------
+
+NOTES_DIR = "updates"
+MIN_NOTES_CHARS = 80
+MAX_NOTES_BYTES = 300 * 1024
+
+
+def notes_prefix(version: str) -> str:
+    return "%s/%s/" % (NOTES_DIR, version)
+
+
+def _order_notes(names: list, prefix: str) -> list:
+    first = prefix + "OVERVIEW.md"
+    return [first] + sorted(n for n in names if n != first)
+
+
+def read_notes(archive: "Archive", version: str) -> list:
+    """The explanation that comes with an update: every `updates/<version>/*.md` of the snapshot, OVERVIEW.md first, as [(file name, text)].
+    An update WITHOUT this folder, or with an empty OVERVIEW.md, is refused: nobody should install changes nobody explained."""
+    prefix = notes_prefix(version)
+    names = [n for n in archive.entries if n.startswith(prefix) and n.endswith(".md") and "/" not in n[len(prefix):]]
+    first = prefix + "OVERVIEW.md"
+    problem = ""
+    if first not in names:
+        problem = "the file %sOVERVIEW.md is missing" % prefix
+    else:
+        text = archive.read(first).decode("utf-8", "replace")
+        if len("".join(text.split())) < MIN_NOTES_CHARS:
+            problem = "%sOVERVIEW.md is empty or too short to explain anything" % prefix
+    if problem:
+        raise UpdateError("UPDATE REFUSED. This update (version %s) comes with no explanation: %s.\n"
+                          "Every Nexdra update must explain itself, in front of you, while it installs. Nothing was changed.\n"
+                          "If this is your own fork, add updates/%s/OVERVIEW.md to it (see docs/UPDATES.md, 'What every update must contain')." % (version, problem, version))
+    out, total = [], 0
+    for n in _order_notes(names, prefix):
+        data = archive.read(n)
+        total += len(data)
+        if total > MAX_NOTES_BYTES:
+            raise UpdateError("the explanation folder updates/%s/ is larger than %d KB; it must stay readable" % (version, MAX_NOTES_BYTES // 1024))
+        out.append((n[len(prefix):], data.decode("utf-8", "replace")))
+    return out
+
+
+def installed_notes(root: str, version: str) -> list:
+    """The explanation of the installed version, read from disk (for `nexdra update notes`)."""
+    d = os.path.join(root, NOTES_DIR, version)
+    if not os.path.isdir(d):
+        return []
+    names = sorted(f for f in os.listdir(d) if f.endswith(".md"))
+    if "OVERVIEW.md" in names:
+        names.remove("OVERVIEW.md")
+        names.insert(0, "OVERVIEW.md")
+    out = []
+    for f in names:
+        with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
+            out.append((f, fh.read()))
+    return out
+
+
+def notes_plain_text(notes: list) -> str:
+    return "\n\n".join(("---- %s ----\n%s" % (n, t.strip())) if i else t.strip() for i, (n, t) in enumerate(notes))
+
+
+# ---- the update screen: the explanation, scrollable, while the update installs --------------------------------------
+
+def wrap_notes(notes: list, width: int) -> list:
+    """The notes as screen lines of at most `width` columns: Markdown headings kept as lines starting with '#', blank lines kept,
+    long lines wrapped, a rule between files. Pure, so it is tested without a terminal."""
+    import textwrap
+    out = []
+    width = max(20, width)
+    for i, (name, text) in enumerate(notes):
+        if i:
+            out += ["", "-" * min(width, 40) + " " + name, ""]
+        for raw in text.replace("\r\n", "\n").split("\n"):
+            if not raw.strip():
+                out.append("")
+                continue
+            indent = len(raw) - len(raw.lstrip(" "))
+            bullet = raw.lstrip().startswith(("- ", "* ", "+ ")) or (raw.lstrip()[:2].rstrip(".").isdigit() and ". " in raw.lstrip()[:5])
+            sub = " " * (indent + (2 if bullet else 0))
+            out += textwrap.wrap(raw.rstrip(), width=width, subsequent_indent=sub, initial_indent="", break_long_words=True, replace_whitespace=False) or [""]
+    return out
+
+
+class ScreenState:
+    """Everything the update screen shows; the worker thread changes it, the screen thread draws it."""
+
+    def __init__(self, title: str, notes_lines: list):
+        self.title, self.lines = title, notes_lines
+        self.scroll = 0
+        self.phase, self.done, self.total = "starting", 0, 0
+        self.status = "running"  # running | done | failed
+        self.message = ""
+
+
+def render_screen(st: ScreenState, cols: int, rows: int) -> list:
+    """The whole screen as a list of exactly `rows` strings of at most `cols` columns (plain text; the caller adds colours).
+    Top: title. Middle: the explanation, scrollable. Bottom: phase, progress bar and the keys."""
+    cols, rows = max(30, cols), max(8, rows)
+    body_h = rows - 6
+    top = [st.title[:cols], "=" * cols]
+    max_scroll = max(0, len(st.lines) - body_h)
+    st.scroll = max(0, min(st.scroll, max_scroll))
+    window = st.lines[st.scroll: st.scroll + body_h]
+    window += [""] * (body_h - len(window))
+    if len(st.lines) > body_h:
+        pos = "%d-%d of %d" % (st.scroll + 1, min(st.scroll + body_h, len(st.lines)), len(st.lines))
+        up = "^" if st.scroll > 0 else " "
+        dn = "v" if st.scroll < max_scroll else " "
+    else:
+        pos, up, dn = "", " ", " "
+    window = [(" " + l)[: cols - 2] for l in window]
+    if window:
+        window[0] = window[0].ljust(cols - 2)[: cols - 2] + up + " "
+        window[-1] = window[-1].ljust(cols - 2)[: cols - 2] + dn + " "
+    n = max(cols - 38, 10)  # room left for "  1-18 of 60"
+    if st.total > 0:
+        filled = int(n * min(st.done, st.total) / st.total)
+        bar = "[%s%s] %3d%%" % ("#" * filled, "-" * (n - filled), int(100 * min(st.done, st.total) / st.total))
+    else:
+        bar = "[%s] working" % ("." * n)
+    state = {"running": st.phase, "done": "FINISHED. " + (st.message or "The update is installed."), "failed": "STOPPED. " + (st.message or "The update did not complete.")}[st.status]
+    if st.status == "running":
+        hint = "Scroll: Up/Down PgUp/PgDn Home/End.  Do not close this window."
+    else:
+        hint = "Enter: continue.   Keep reading: Up/Down PgUp/PgDn Home/End."
+    foot = ["-" * cols, (" " + state)[:cols], (" " + bar + ("   " + pos if pos else ""))[:cols], (" " + hint)[:cols]]
+    return top + window + foot + [""] * max(0, rows - len(top) - len(window) - len(foot))
+
+
+def apply_key(st: ScreenState, key: str, body_h: int) -> bool:
+    """Changes the scroll position for one key. Returns True when the person pressed Enter on a finished screen."""
+    page = max(1, body_h - 1)
+    if key == "up":
+        st.scroll -= 1
+    elif key == "down":
+        st.scroll += 1
+    elif key == "pgup":
+        st.scroll -= page
+    elif key == "pgdn":
+        st.scroll += page
+    elif key == "home":
+        st.scroll = 0
+    elif key == "end":
+        st.scroll = len(st.lines)
+    elif key == "enter":
+        return st.status != "running"
+    st.scroll = max(0, min(st.scroll, max(0, len(st.lines) - body_h)))
+    return False
+
+
+class KeyReader:
+    """Non-blocking keys for the update screen: arrows, PageUp/PageDown, Home/End, Enter. Works on Windows (msvcrt) and POSIX (termios)."""
+
+    def __init__(self):
+        self.old = None
+
+    def __enter__(self):
+        if os.name != "nt":
+            import termios
+            import tty
+            self.fd = sys.stdin.fileno()
+            self.old = termios.tcgetattr(self.fd)
+            tty.setcbreak(self.fd)
+        return self
+
+    def __exit__(self, *a):
+        if os.name != "nt" and self.old is not None:
+            import termios
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+
+    def read(self, timeout: float = 0.12):
+        if os.name == "nt":
+            import msvcrt
+            end = time.time() + timeout
+            while time.time() < end:
+                if msvcrt.kbhit():
+                    c = msvcrt.getwch()
+                    if c in ("\x00", "\xe0"):
+                        return {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}.get(msvcrt.getwch())
+                    return "enter" if c in ("\r", "\n") else None
+                time.sleep(0.01)
+            return None
+        import select
+        r, _, _ = select.select([sys.stdin], [], [], timeout)
+        if not r:
+            return None
+        c = os.read(self.fd, 1).decode("utf-8", "ignore")
+        if c in ("\r", "\n"):
+            return "enter"
+        if c != "\x1b":
+            return None
+        seq = ""
+        while select.select([sys.stdin], [], [], 0.03)[0] and len(seq) < 4:
+            seq += os.read(self.fd, 1).decode("utf-8", "ignore")
+            if seq[-1:].isalpha() or seq[-1:] == "~":
+                break
+        return {"[A": "up", "[B": "down", "[5~": "pgup", "[6~": "pgdn", "[H": "home", "[F": "end", "OA": "up", "OB": "down", "OH": "home", "OF": "end", "[1~": "home", "[4~": "end"}.get(seq)
+
+
+class NotesScreen:
+    """Shows the explanation full-screen, scrollable, while `work` (the update) runs in a worker thread; the screen stays after it
+    finishes until the person presses Enter. `keys` and `out` are injectable so the whole flow is tested without a terminal."""
+
+    def __init__(self, title: str, notes: list, keys=None, out=None, size=None):
+        self.title, self.notes = title, notes
+        self.keys, self.out = keys, out or sys.stdout
+        self.size = size or (lambda: shutil.get_terminal_size((80, 24)))
+        self.state = None
+
+    def _draw(self, last: list) -> list:
+        sz = self.size()
+        cols, rows = max(30, sz.columns), max(8, sz.lines)
+        if self.state.lines is None or getattr(self, "_w", None) != cols:
+            self._w = cols
+            self.state.lines = wrap_notes(self.notes, cols - 5)
+        lines = render_screen(self.state, cols, rows)
+        for i, l in enumerate(lines):
+            if i >= len(last) or last[i] != l:
+                self.out.write("\x1b[%d;1H%s\x1b[K" % (i + 1, l))
+        self.out.flush()
+        return lines
+
+    def run(self, work, mode: "UpdateMode"):
+        """Runs `work()` and returns its result (or raises its exception) after the person has pressed Enter."""
+        import threading
+        st = self.state = ScreenState(self.title, None)
+        box = {}
+
+        def target():
+            try:
+                box["result"] = work()
+            except BaseException as e:  # noqa: BLE001 - handed to the main thread below
+                box["error"] = e
+
+        mode.screen = st
+        reader = self.keys if self.keys is not None else KeyReader()
+        self.out.write("\x1b[?1049h\x1b[?25l")  # the alternate screen: the terminal's own scrollback is untouched
+        t = threading.Thread(target=target, daemon=True)
+        t.start()
+        last, finished_at = [], None
+        try:
+            with reader:
+                while True:
+                    body_h = max(8, self.size().lines) - 6
+                    if not t.is_alive() and st.status == "running":
+                        st.status = "failed" if "error" in box else "done"
+                        st.message = ("%s" % box["error"]).splitlines()[0][:200] if "error" in box else ""
+                        finished_at = time.time()
+                        if "error" in box:
+                            st.scroll = 0
+                    last = self._draw(last)
+                    key = reader.read(0.12)
+                    if key and apply_key(st, key, body_h):
+                        break
+                    if key is None and finished_at is not None and getattr(reader, "auto_continue", False):
+                        break
+        finally:
+            self.out.write("\x1b[?25h\x1b[?1049l")
+            self.out.flush()
+            mode.screen = None
+        t.join()
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
 
 
 # ---- an install --------------------------------------------------------------------------------------------------
@@ -906,6 +1183,7 @@ class Install:
         plan, remote, local = self.plan_for(st, archive)
         sig = verify_signature(archive, remote, trusted_keys(self.root, self.cfg), self.require_signature())
         new_version = archive.read("VERSION").decode("utf-8", "replace").strip()
+        notes = read_notes(archive, new_version)  # an update that does not explain itself is refused
         old_v, new_v = parse_version(self.version()), parse_version(new_version)
         if old_v and new_v and new_v < old_v and not allow_downgrade:
             raise UpdateError("the source has version %s, older than the installed %s. Use --allow-downgrade if you really mean it." % (new_version, self.version()))
@@ -918,7 +1196,7 @@ class Install:
             todo["add"] += [p for p in plan["missing"] if p in remote]
         if only_prefix:
             todo = {k: [p for p in v if p.startswith(only_prefix)] for k, v in todo.items()}
-        return {"plan": plan, "remote": remote, "sig": sig, "new_version": new_version, "todo": todo}
+        return {"plan": plan, "remote": remote, "sig": sig, "new_version": new_version, "todo": todo, "notes": notes}
 
     def apply(self, archive: Archive, st: dict, meta: dict, on_conflict: str = "abort", dry_run: bool = False, allow_downgrade: bool = False,
               ui=None, only_prefix: str = None) -> dict:
@@ -1213,7 +1491,12 @@ def cmd_diff(inst: Install, args) -> dict:
             sig = verify_signature(archive, remote, trusted_keys(inst.root, inst.cfg), inst.require_signature())
         except UpdateError as e:
             sig = {"status": "invalid", "error": str(e)}
-        return {"plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"], "signature": sig}
+        try:
+            explained = [n for n, _ in read_notes(archive, v)]
+            notes_error = ""
+        except UpdateError as e:
+            explained, notes_error = [], str(e).splitlines()[0]
+        return {"notes": explained, "notes_error": notes_error, "plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"], "signature": sig}
     return _with_archive(inst, args, st, run)
 
 
@@ -1366,18 +1649,30 @@ def cmd_apply(inst: Install, args) -> dict:
         def run(archive, meta):
             if handoff:
                 meta = {"sha": getattr(args, "meta_sha", "") or "", "ref": getattr(args, "meta_ref", "") or "", "repo": getattr(args, "meta_repo", "") or ""}
-            if not args.dry_run and not handoff:
-                prep = inst.prepare(archive, st, on_conflict, args.allow_downgrade)  # every refusal happens here, before anything is written
+            if args.dry_run or handoff:
+                return inst.apply(archive, st, meta, on_conflict, args.dry_run, args.allow_downgrade, ui)
+            prep = inst.prepare(archive, st, on_conflict, args.allow_downgrade)  # every refusal happens here, before anything is written
+
+            def work():
                 if any(p == UPDATER_CODE for k in ("add", "update", "delete") for p in prep["todo"][k]):
-                    return _two_stage(inst, archive, st, meta, args, on_conflict, ui)
-            return inst.apply(archive, st, meta, on_conflict, args.dry_run, args.allow_downgrade, ui)
+                    res = _two_stage(inst, archive, st, meta, args, on_conflict, ui)
+                else:
+                    res = inst.apply(archive, st, meta, on_conflict, args.dry_run, args.allow_downgrade, ui)
+                if res.get("applied"):
+                    finish_after_update(inst, res, args, ui)  # may rebuild (Windows); decides whether Nexdra is opened afterwards
+                return res
+            if mode and mode.enabled and _interactive() and not getattr(args, "no_pager", False):
+                # The explanation fills the screen, scrollable, while the update installs. It stays until you press Enter.
+                title = "NEXDRA UPDATE MODE   %s -> %s   (do not close this window)" % (inst.version(), prep["new_version"])
+                return NotesScreen(title, prep["notes"]).run(work, mode)
+            if mode and mode.enabled:
+                print("ABOUT THIS UPDATE (version %s)\n%s\n%s\n" % (prep["new_version"], "=" * 40, notes_plain_text(prep["notes"])))
+            return work()
         res = _with_archive(inst, args, st, run)
         if res.get("applied") and not handoff:
             cache = os.path.join(inst.dir, "cache")
             if os.path.isdir(cache):
                 shutil.rmtree(cache, ignore_errors=True)  # the snapshot is not needed any more
-        if res.get("applied") and not handoff and not args.dry_run:
-            finish_after_update(inst, res, args, ui)  # may rebuild (Windows); decides whether Nexdra is opened afterwards
         if mode:
             mode.finish([])
         return res
@@ -1548,6 +1843,13 @@ def cmd_notify(inst: Install, args) -> dict:
     return {"check_on_start": bool(cur.get("check_on_start")), "note": "When on, starting Nexdra makes one request to GitHub (at most every 12 hours) and prints a line if a newer version exists. Nothing is downloaded or installed."}
 
 
+def cmd_notes(inst: Install, args) -> dict:
+    """The explanation that came with the installed version (or `--version X`), read from disk."""
+    v = getattr(args, "version", None) or inst.version()
+    n = installed_notes(inst.root, v)
+    return {"version": v, "notes": n, "note": "" if n else "this install has no updates/%s/ folder" % v}
+
+
 def cmd_detach(inst: Install, args) -> dict:
     st = inst.state()
     st["detached"] = True
@@ -1590,7 +1892,7 @@ def cmd_history(inst: Install, args) -> dict:
 
 
 COMMANDS = {"status": cmd_status, "check": cmd_check, "diff": cmd_diff, "apply": cmd_apply, "rollback": cmd_rollback, "recover": cmd_recover, "verify": cmd_verify,
-            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done}
+            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done, "notes": cmd_notes}
 
 
 def render(cmd: str, d: dict) -> str:
@@ -1638,6 +1940,7 @@ def render(cmd: str, d: dict) -> str:
         if not any(p[k] for k in ("add", "update", "delete", "conflict")):
             L.append("Nothing to update.")
         L.append("signature: %s" % (("valid (%s)" % sg.get("key")) if sg.get("status") == "valid" else sg.get("error") or sg.get("note") or sg.get("status", "?")))
+        L.append("explanation: %s" % (", ".join(d["notes"]) if d.get("notes") else "MISSING: `update apply` will refuse (%s)" % d.get("notes_error", "")))
     elif cmd == "apply":
         if d.get("dry_run"):
             L.append("Dry run: %s -> %s, %s. Nothing was changed." % (d["from"], d["to"], d["summary"]))
@@ -1690,6 +1993,8 @@ def render(cmd: str, d: dict) -> str:
                 L.append("(your override in %s)" % d["file"])
             if d.get("next"):
                 L.append(d["next"])
+    elif cmd == "notes":
+        L.append(notes_plain_text(d["notes"]) if d["notes"] else d.get("note", ""))
     elif cmd == "selftest":
         L.append("self-test of the update system (version %d): %s" % (d["updater_version"], "all %d checks passed" % len(d["checks"]) if d["ok"] else "FAILED"))
         L += ["  FAILED: %s %s" % (c["name"], c.get("error", "")) for c in d["checks"] if not c["ok"]]
@@ -1721,6 +2026,10 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--channel", choices=["branch", "release"])
         if name == "check":
             sp.add_argument("--max-age", type=int, help="reuse the last answer if it is younger than this many seconds (no network)")
+        if name == "notes":
+            sp.add_argument("--version", help="show the explanation of this version instead of the installed one")
+        if name == "apply":
+            sp.add_argument("--no-pager", action="store_true", help="print the explanation instead of the full-screen scrollable view")
         if name == "pending":
             sp.add_argument("--ack", action="store_true", help="used at start-up: a pure restart reminder is cleared")
         if name == "notify":

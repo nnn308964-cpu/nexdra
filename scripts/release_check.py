@@ -33,6 +33,12 @@ def version_mismatches(version):
                 out.append("%s states no version" % rel)
             elif m.group(1).strip() != version:
                 out.append("%s has version %s but VERSION says %s" % (rel, m.group(1).strip(), version))
+    # Every release explains itself: updates/<VERSION>/OVERVIEW.md with real text (the updater refuses an update without it).
+    notes = os.path.join(root, "updates", version, "OVERVIEW.md")
+    if not os.path.isfile(notes):
+        out.append("updates/%s/OVERVIEW.md is missing: every release must explain itself (see updates/README.md)" % version)
+    elif len("".join(open(notes, encoding="utf-8").read().split())) < 80:
+        out.append("updates/%s/OVERVIEW.md is too short to explain anything" % version)
     return out
 
 

@@ -108,6 +108,7 @@ class AfterTheUpdate(tu.Env):
         self.inst.state()
         files = tu.v1()
         files["VERSION"] = "0.1.1\n"
+        files["updates/0.1.1/OVERVIEW.md"] = "# Version 0.1.1\n\nA small patch release used by the tests: one script changed, nothing else, and no source file that would need a rebuild.\n"
         files["app/main.py"] = "print('patch')\n"
         res = nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(files)))
         self.assertFalse(res["needs_rebuild"])

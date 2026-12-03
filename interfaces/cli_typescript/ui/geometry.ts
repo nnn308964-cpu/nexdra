@@ -53,7 +53,7 @@ export function computeLayout(colsIn: number, rowsIn: number, opts: { sidebar?: 
   const rows = clampInt(rowsIn, 1, 10000);
   const mode = modeFor(cols, rows);
   const boxed = (mode === "standard" || mode === "wide") && rows >= 20;
-  const headerH = mode === "minimal" ? 0 : boxed ? 3 : 1;
+  const headerH = mode === "minimal" ? 0 : boxed ? 4 : 1; // boxed: border, title and status, the tab row, border
   const composerH = rows < MIN_ROWS ? rows : boxed ? 3 : 1;
   const statusH = mode === "minimal" || rows < 18 ? 0 : 1;
   let used = headerH + composerH + statusH;

@@ -17,6 +17,14 @@ development and are kept as history; statements in them describe the state at th
 - After an update: the runtime is rebuilt (Bootloader on Linux/macOS/Termux when Nexdra is opened; `cargo` inside update mode on Windows) and Nexdra is opened automatically in the same terminal; `--no-rebuild`, `--no-start` and `update.json` turn that off. Another open full-screen workspace shows the update's phase and progress bar. Verified once against the real GitHub repository (a real two-stage hand-over between two updater versions).
 - README: the three ways to clone the repository (HTTPS, SSH, `gh repo clone`) and how they differ.
 - The Python SDK's oversize guard can be switched off for the one test fixture that must send an oversized line; update tests no longer assume the executable bit.
+- **Every update explains itself (mandatory).** Each release carries `updates/<VERSION>/OVERVIEW.md` (plus optional other `*.md`). The updater
+  refuses, before changing anything, a snapshot without it, and shows it full-screen and scrollable (Up/Down, PageUp/PageDown, Home/End) with
+  the live phase and progress bar while the update installs; Enter continues when it is over. Without a terminal it is printed before the
+  install. `nexdra update notes [--version X]` reads any installed one; `release_check.py` and the tests fail if the folder is missing.
+- **Workspace interface** follows the new structure: a tab row (`[1] Home [2] Agents [3] Settings [4] Help`, digits switch when the input is empty), an
+  Execution Details panel (progress %, checklist, tools used) on wide screens, a footer bar (version, connection, model, permissions, session,
+  `? Help / Commands Esc Exit`) that drops its least important items on narrow screens, and scrollable pages: `/diff` (file header with +N -M,
+  numbered coloured lines, `[R]` revert preview, `[Esc]` close) and `/help`. The update screen scrolls too.
 - Version raised to 0.15.0 everywhere.
 
 ## 0.14.0 Alpha

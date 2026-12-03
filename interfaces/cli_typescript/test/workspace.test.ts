@@ -316,11 +316,11 @@ test("slash commands: /new and /help are native; /model runs the existing REPL c
   await t.type("/help");
   await t.type("\r");
   await wait(60);
-  assert.ok(t.grid.flat().includes("PageUp/PageDown scroll"), "the end of the help text (newest rows) is visible");
-  for (let i = 0; i < 6; i++) await t.type("\x1b[5~");
+  assert.ok(t.grid.flat().includes("HELP"), "the help page opens as a scrollable viewer");
+  for (let i = 0; i < 12; i++) await t.type("\x1b[6~"); // PageDown to the end
   await wait(40);
-  assert.ok(t.grid.text().includes("/provider"), "PageUp reaches the start of the help");
-  await t.type("\x1b"); // Esc: back to the newest
+  assert.ok(t.grid.flat().includes("Esc close"), "the key hint stays visible while scrolling");
+  await t.type("\x1b"); // Esc closes the viewer
   await wait(100); // a lone Escape is recognised after a short wait, as on a real terminal
   const before = t.grid.raw.length;
   await t.type("/model");
@@ -560,7 +560,10 @@ test("/diff in the workspace shows the host's real per-file diff, or why there i
   await t.type("\r");
   await wait(60);
   const f = t.grid.flat();
-  assert.ok(f.includes("-old") && f.includes("+new") && f.includes("/w/a.txt") && f.includes("no diff: the file was changed after"), f);
+  assert.ok(f.includes("1 - old") && f.includes("1 + new") && f.includes("/w/a.txt") && f.includes("no diff: the file was changed after"), f);
+  assert.ok(f.includes("+1 -1") && f.includes("[R] Revert"), "the diff viewer shows the counts and the keys");
+  await t.type("\x1b");
+  await wait(100);
   assert.equal(await stop(t), 0);
 });
 

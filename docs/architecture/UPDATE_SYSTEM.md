@@ -106,6 +106,17 @@ shape) before use or before being saved. The token comes from an environment var
 * The token is never stored; a wrong repository, a missing repository, a private repository without a token, rate limiting and an
   unreachable network each produce a specific message and change nothing.
 
+## The explanation folder
+
+`read_notes(archive, version)` runs inside `Install.prepare`, so every path that applies a snapshot (full update, the first stage of a
+self-update, a hand-over) refuses a snapshot without `updates/<version>/OVERVIEW.md` (at least 80 non-space characters) before anything is
+written. The folder is a system file like any other, so it is added, changed and (for old versions) kept by the normal plan. The screen is
+`NotesScreen`: the notes are wrapped by `wrap_notes`, `render_screen` produces exactly `rows` lines (title, scrollable body with ^/v markers
+and a "from-to of total" position, phase, progress bar, keys), `apply_key` moves the scroll, and the update itself (`work`) runs in a worker
+thread while the main thread reads keys (`KeyReader`: `msvcrt` on Windows, `termios` elsewhere) and redraws only the changed lines in the
+terminal's alternate screen, so the scrollback is untouched. The result (or the error) of the worker is delivered after the person presses
+Enter. All of it is injectable (keys, output, size), so the whole flow is unit-tested without a terminal; the real key readers are not.
+
 ## Update mode
 
 `UpdateMode` (in `nexdra_update.py`) wraps `apply`: it writes `.nexdra-install/update-mode.json` (pid, time, phase), refreshes it at every

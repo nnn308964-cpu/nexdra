@@ -131,6 +131,24 @@ Two honest options:
    it refuses while system files differ unless you restore them, point at your fork, or accept your files as the new starting point
    with `attach --adopt-local`.
 
+## What every update must contain
+
+Every release carries a folder **`updates/<version>/`** with at least **`OVERVIEW.md`**, written for the person who is updating: what the
+update does, what changes for them, what stays theirs, what they must do afterwards, how to undo it, and the known limits. Other `*.md`
+files in the folder (for example `UPGRADE.md`) are shown after it.
+
+* **It is mandatory.** The updater checks the downloaded snapshot before it changes anything. A snapshot without
+  `updates/<its VERSION>/OVERVIEW.md`, or whose overview is empty or a few words, is **refused**: *UPDATE REFUSED. This update comes with no
+  explanation.* There is no flag to skip it. If you maintain your own fork, add the folder to it.
+* **It is shown during the update.** On a terminal the explanation fills the screen while the update installs, in a scrollable view
+  (Up/Down, PageUp/PageDown, Home/End), with the phase and the progress bar underneath. When the update finishes the screen stays, so you can
+  keep reading, until you press **Enter**. Without a terminal (a script, a pipe) the text is printed before the update starts. Use
+  `--no-pager` to print it instead of the full-screen view.
+* `update diff` lists the explanation files (or says `MISSING`), so you know before you apply.
+* `update notes` shows the explanation of the installed version again; `update notes --version X` shows another version's.
+* Maintainers: create the folder before a release; `scripts/release_check.py` and the update tests fail without it
+  (see `updates/README.md` and `RELEASE.md`).
+
 ## Update mode
 
 While an update replaces files, Nexdra is in **update mode**. It exists because an update that is half done is half old code and half new

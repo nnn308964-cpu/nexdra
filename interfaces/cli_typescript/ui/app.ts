@@ -9,13 +9,14 @@ import { filterCommands, rowText, windowOf } from "../menu.ts";
 import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
-import { missingFinal, renderCommandError, renderDiff, renderEvent, renderPlan, type HostLine } from "../render.ts";
+import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
 import { graphemes } from "./text_layout.ts";
+import { TABS, diffViewerLines, helpViewerLines, planSteps, type ViewerLine, type PlanStep } from "./views.ts";
 import type { TermIn } from "../tui.ts";
 
 export type WorkspaceIO = { input: TermIn; output: ScreenOut; env: Env; version?: string };
@@ -61,6 +62,10 @@ export class Workspace {
   /** The single in-place activity line of the compact view, and whether the monitor feeds it yet. */
   private activityMsg: ChatMessage | null = null;
   private narrationHooked = false;
+  /** A full-height scrollable page (diff, help, agents, settings); keys scroll it and Esc closes it. */
+  private viewer: { title: string; lines: ViewerLine[]; scroll: number; hint?: string; kind: string } | null = null;
+  private planLine: HostLine | null = null;
+  private unverified: number | null = null;
 
   constructor(s: ReplState, d: Deps, io: WorkspaceIO) {
     this.s = s;
@@ -134,7 +139,15 @@ export class Workspace {
   draw(): void {
     if (!this.screen.isActive) return;
     const { cols, rows } = this.screen.size();
+    const v = this.viewer;
+    if (v && !this.approval && !this.qstate && !this.inbox && !this.updating) {
+      this.view.overlay = { title: v.title, lines: v.lines, style: "accent", scroll: v.scroll, hint: v.hint, scrollable: true };
+    }
+    this.view.plan = planSteps(this.planLine, this.unverified);
+    this.view.tab = v ? Math.max(0, TABS.findIndex((t) => t.toLowerCase() === v.kind)) : 0;
+    this.view.footer = { permissions: this.approval ? "asking" : "ask first", session: this.s.resume ? String(this.s.resume).slice(0, 8) : undefined };
     let f = renderFrame(this.view, cols, rows, this.cache);
+    if (v && this.view.overlay?.scrollable) v.scroll = Math.max(0, Math.min(v.scroll, f.overlayMax));
     // Keep the reader's place: when they scrolled up and new rows arrive at the bottom, the view must not slide.
     if (this.view.scroll > 0 && f.maxScroll > this.lastMax) {
       this.view.scroll += f.maxScroll - this.lastMax;
@@ -233,6 +246,60 @@ export class Workspace {
     this.done = null;
   }
 
+  // ---- viewers -------------------------------------------------------------------------------------------------
+  private openViewer(kind: string, title: string, lines: ViewerLine[], hint?: string): void {
+    this.viewer = { title, lines, scroll: 0, hint, kind };
+    this.requestDraw();
+  }
+
+  private closeViewer(): void {
+    this.viewer = null;
+    this.view.overlay = undefined;
+    this.requestDraw();
+  }
+
+  /** Home/Agents/Settings/Help: the tab row of the header. Home is the conversation. */
+  private openTab(n: number): void {
+    if (n === 1) return this.closeViewer();
+    const hint = "Up/Down PgUp/PgDn Home/End scroll | Esc close";
+    if (n === 4) return this.openViewer("help", "HELP", helpViewerLines(COMMANDS), hint);
+    const lines: ViewerLine[] =
+      n === 2
+        ? ["Agents: sub-agents the main agent starts appear in the Execution Details panel while they work.", "", "/mcp, /skills and /extensions manage what the agent can use."]
+        : ["Settings: /provider (providers and keys), /models (choose a model), /permissions, /update, /extensions.", "", "Everything is stored in your configuration folder; nothing is changed from this page."];
+    this.openViewer(TABS[n - 1].toLowerCase(), TABS[n - 1].toUpperCase(), lines, "Esc close");
+  }
+
+  private viewerKey(k: Key): void {
+    const v = this.viewer!;
+    const page = Math.max(1, (this.screen.size().rows - 8) || 1);
+    switch (k.name) {
+      case "up": v.scroll = Math.max(0, v.scroll - 1); break;
+      case "down": v.scroll += 1; break;
+      case "wheelup": v.scroll = Math.max(0, v.scroll - 3); break;
+      case "wheeldown": v.scroll += 3; break;
+      case "pageup": v.scroll = Math.max(0, v.scroll - page); break;
+      case "pagedown": v.scroll += page; break;
+      case "home": v.scroll = 0; break;
+      case "end": v.scroll = 1e9; break;
+      case "escape": return this.closeViewer();
+      case "char": {
+        const c = (k.text ?? "").toLowerCase();
+        if (c === "q") return this.closeViewer();
+        if (c === "r" && v.kind === "diff") {
+          this.closeViewer();
+          this.buf = graphemes("/rollback preview");
+          this.syncInput(this.buf.length);
+          return;
+        }
+        if (/^[1-4]$/.test(c)) return this.openTab(Number(c));
+        break;
+      }
+      default: break;
+    }
+    this.requestDraw();
+  }
+
   // ---- input ---------------------------------------------------------------------------------------------------
   /** Handles decoded keys. Exposed for tests. */
   async keys(keys: Key[]): Promise<void> {
@@ -249,7 +316,15 @@ export class Workspace {
         this.inboxKey(k);
         continue;
       }
+      if (this.viewer) {
+        this.viewerKey(k);
+        continue;
+      }
       const v = this.view;
+      if (k.name === "char" && this.buf.length === 0 && !this.busy && /^[1-4]$/.test(k.text ?? "")) {
+        this.openTab(Number(k.text));
+        continue;
+      }
       const page = Math.max(1, (this.screen.size().rows >> 1) || 1);
       switch (k.name) {
         case "char":
@@ -439,12 +514,11 @@ export class Workspace {
           if (!this.s.resume) return this.system("Nothing to show yet: no request has run in this conversation.");
           const r = this.d.hostCall(["diff", "--session", this.s.resume, ...(this.s.state ? ["--state", this.s.state] : [])]);
           if (!(r.ok && r.line)) return this.system(renderCommandError(String(r.error)), "error");
-          this.add("system", renderDiff(r.line), "completed", "info").format = "diff";
+          this.openViewer("diff", "DIFF", diffViewerLines(r.line as HostLine), "Up/Down PgUp/PgDn scroll | [R] Revert preview | [Esc] Close");
           return;
         }
         case "/help":
-          this.system(COMMANDS.map((c) => `${c.name}  ${c.description}`).join("\n") + "\n\nKeys: PageUp/PageDown scroll, End latest, Tab completes, Ctrl-C cancels, Ctrl-D exits.");
-          return;
+          return this.openTab(4);
       }
     }
     // Every other command is the existing REPL command, run unchanged. Many are interactive (pickers, prompts), so the
@@ -604,6 +678,8 @@ export class Workspace {
         this.system(`${str(line.title)}${line.body ? " - " + str(line.body) : ""}`);
         break;
       case "plan":
+        this.planLine = line;
+        this.unverified = null;
         this.system(renderPlan(line));
         break;
       case "result": {
@@ -646,6 +722,7 @@ export class Workspace {
       if (this.view.events.length > 200) this.view.events.splice(0, this.view.events.length - 200);
     };
     const ms = typeof p.duration_ms === "number" ? p.duration_ms : undefined;
+    if (t === "agent.plan.state" && typeof p.unverified === "number") this.unverified = p.unverified;
     if (t === "tool.execution.started") push({ kind: "tool_started", label: str(p.tool_id) });
     else if (t === "tool.execution.completed") push({ kind: "tool_completed", label: str(p.tool_id), ms });
     else if (t === "tool.execution.failed") push({ kind: "tool_failed", label: str(p.tool_id) });
