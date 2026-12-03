@@ -4,6 +4,7 @@
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { hostCall, type HostReply } from "./host.ts";
+import { autoCommand, compactNow, type CompactTarget } from "./compact.ts";
 import { renderCommandError, renderDiff } from "./render.ts";
 import { MAX_RERUNS, nextArgs, offerFor, type Choice } from "./offers.ts";
 import { runSession, statusAfterSeconds, type SessionParams, type SessionOutcome } from "./session.ts";
@@ -44,7 +45,7 @@ export const COMMANDS: Command[] = [
   { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
   { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
   { name: "/update-mode", description: "Enter update mode: shows what would change, asks, then installs on the update screen (explanation, progress)" },
-  { name: "/update", description: "Update Nexdra in one step: /update checks, shows what is new and asks; also check, status, diff, apply, rollback, verify, source, detach", takesArgs: true },
+  { name: "/update", description: "Update Nexdra in one step: /update checks, shows what is new and asks; also check, status (with the GitHub wait time, if any), retry, diff, apply, rollback, verify, source, detach", takesArgs: true },
   { name: "/mcp", description: "MCP servers: /mcp, /mcp catalog, /mcp suggest <task>, /mcp add <id>, /mcp remove <id>, /mcp new <id> <purpose>", takesArgs: true },
   { name: "/extensions", description: "Installed extensions, MCP servers and skills; /extensions apps lists the applications on this device", takesArgs: true },
   { name: "/skills", description: "Skills (guidance text): /skills, /skills new <name> <description> -- <text>", takesArgs: true },
@@ -52,6 +53,7 @@ export const COMMANDS: Command[] = [
   { name: "/budget", description: "Optional hard token limit per request: /budget, /budget configure <tokens>|off", takesArgs: true },
   { name: "/execution", description: "The last request's outcome: /execution status|resume|stop", takesArgs: true },
   { name: "/tools", description: "Session tool reference memory (ten slots): /tools memory, /tools memory clear", takesArgs: true },
+  { name: "/compact", description: "Shrink this conversation: older messages become a short summary, the latest stay as they are (local, no model call). Nexdra also does it by itself at 95% of the model's context window; /compact auto <1-100>|off changes that", takesArgs: true },
   { name: "/context", description: "Where the context goes: /context, then all|usage|breakdown|driver|limits|cloud|history|optimize (local, read-only, no model call)", takesArgs: true },
   { name: "/memory", description: "What Nexdra remembers: /memory, then stats|search <q>|recent|retrieved|inspect <id>|sources|health (local, read-only, no model call)", takesArgs: true },
   { name: "/thinking", description: "What the agent did: /thinking, then summary|plan|steps|tools|context|tokens|history (observed events only; local, no model call)", takesArgs: true },
@@ -576,7 +578,7 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
     } catch {
       /* not JSON: show what the updater said */
     }
-    if (c.code !== 0 || !j) return show(c.text || "The update check failed.");
+    if (c.code !== 0 || !j) return show(j && typeof j.error === "string" ? j.error : c.text || "The update check failed.");
     show(`Installed: ${String(j.installed_version)}   Available: ${String(j.remote_version ?? "?")}`);
     if (j.blocked) return show(`${String(j.local_changes)} of Nexdra's own files were changed here, so an update would refuse to overwrite them. /update status lists them; /update apply --discard-changes replaces them (backed up first).`);
     if (j.available === false) return show("Nexdra is up to date.");
@@ -585,6 +587,27 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
   if (sub === "apply" && !words.includes("--dry-run") && !words.includes("--yes")) return applyFlow(rest);
   const r = runUpdate([sub, ...rest]);
   show(r.text || "(no output)");
+}
+
+/** The conversation to compact and the settings that decide when (shared by the classic prompt and the full-screen UI). */
+export function compactTarget(s: ReplState): CompactTarget {
+  return { resume: s.resume, state: s.state, config: s.config, prefs: prefsOf(s) };
+}
+
+/** /compact: shrink the conversation now. /compact auto [<1-100>|on|off]: when it happens by itself (saved). */
+export function compactCommand(s: ReplState, d: Deps, arg: string): void {
+  const words = arg.trim().split(/\s+/);
+  if (words[0]?.toLowerCase() === "auto") {
+    const p = prefsOf(s);
+    const r = autoCommand(words.slice(1).join(" "), process.env, p.compact);
+    if (r.set !== undefined) {
+      p.compact = r.set;
+      return say(s, r.text + savePref(s));
+    }
+    return say(s, r.text);
+  }
+  if (arg.trim()) return say(s, "Usage: /compact | /compact auto [<1-100>|on|off]");
+  say(s, compactNow(compactTarget(s), d.hostCall, true) ?? "");
 }
 
 export function activityCommand(s: ReplState, arg: string): void {
@@ -639,6 +662,9 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
   const updating = updateModeNotice();
   if (updating) return say(s, updating);
   if (!(await hasModel(s, d))) return say(s, "No model is selected yet. Add a provider with /provider, then choose a model with /models (or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL).");
+  // A conversation that has grown large is compacted first (announced once, in one line), so the context does not fill up by surprise.
+  const compacted = compactNow(compactTarget(s), d.hostCall, false);
+  if (compacted) say(s, compacted);
   // Without an explicit /allow or /mode the host applies the agent's own permission mode (ACS for a new agent).
   const hostArgs = chatHostArgs(s, prompt);
   if (planPreviewEnabled()) say(s, capabilityPlanText(s, d, prompt).text);
@@ -1150,6 +1176,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/narration": narrationCommand(s, arg); break;
     case "/view": viewCommand(s, arg); break;
     case "/deps": await depsCommand(s, d, arg); break;
+    case "/compact": compactCommand(s, d, arg); break;
     case "/context": contextCommand(s, d, arg); break;
     case "/memory": memoryCommand(s, d, arg); break;
     case "/tokens": tokensCommand(s, arg); break;

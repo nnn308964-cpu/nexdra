@@ -799,6 +799,27 @@ fn real_main() -> Result<(), String> {
             out(&nexdra_host::persist::latest_task(&state).unwrap_or_else(|| Value::obj().with("type", Value::str("none"))));
             Ok(())
         }
+        "compact" => {
+            // Local and deterministic: no model, no network. Shrinks the saved conversation that the next request continues (see host/src/compact.rs).
+            let id = args.get("resume").ok_or("--resume SESSION is required")?;
+            let keep = args.get("keep").and_then(|k| k.parse::<usize>().ok()).unwrap_or(2);
+            // The limit: --if-over TOKENS, or --percent P of the selected model's context window (--fallback TOKENS when the window is not known). Neither: always.
+            let mut window = None;
+            let over = match (args.get("if-over").and_then(|k| k.parse::<usize>().ok()), args.get("percent").and_then(|k| k.parse::<usize>().ok())) {
+                (Some(n), _) => Some(n),
+                (None, Some(p)) => {
+                    window = nexdra_host::compact::selected_window(args.get("config"), &state);
+                    match window {
+                        Some(w) => Some(w / 100 * p.clamp(1, 100) + w % 100 * p.clamp(1, 100) / 100),
+                        None => Some(args.get("fallback").and_then(|k| k.parse::<usize>().ok()).unwrap_or(16000)),
+                    }
+                }
+                (None, None) => None,
+            };
+            let result = nexdra_host::compact::run(&state, id, keep, over)?;
+            out(&result.with("limit_tokens", over.map(|n| Value::Num(n as f64)).unwrap_or(Value::Null)).with("window_tokens", window.map(|n| Value::Num(n as f64)).unwrap_or(Value::Null)));
+            Ok(())
+        }
         "toolmem" => {
             let conv = args.get("conversation").ok_or("--conversation is required")?;
             match sub {

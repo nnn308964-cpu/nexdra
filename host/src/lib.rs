@@ -3,6 +3,7 @@
 
 pub mod acs_admin;
 pub mod builtin_hooks;
+pub mod compact;
 pub mod ctxcmd;
 pub mod deps_admin;
 pub mod features_admin;

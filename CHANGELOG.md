@@ -5,6 +5,12 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.6 Alpha
+- **`/compact` and automatic compaction.** `nexdra-host compact --resume SESSION [--keep N] [--if-over TOKENS]` (`host/src/compact.rs`): everything older than the last N exchanges becomes one summary (local, deterministic, no model call; a second compaction carries the first summary forward). The interface compacts by itself before a request when the saved conversation reaches 95% of the selected model's context window (`--percent`, window from the registry; 16000 tokens when unknown) and says so once. Control: `/compact auto <1-100>|on|off` (saved in the preferences), `NEXDRA_COMPACT_PERCENT`, `NEXDRA_COMPACT_AT_TOKENS` (exact; 0 = off) (`interfaces/cli_typescript/compact.ts`, both the classic REPL and the full-screen UI).
+- **GitHub rate limit countdown.** The updater reads `X-RateLimit-*` and `Retry-After`, tells primary and secondary limits apart from bad tokens (401), refusals (403), server errors (5xx) and network errors, stores the reset time in `<install>/.nexdra-install/rate_limit.json` (survives restarts, expired state is deleted, damaged state is ignored), sends no request during the wait, adds a 5 s margin and labels an estimate as an estimate. `update retry` is new; `update status` shows the wait. Tests: `update/tests/test_ratelimit.py` (including a real HTTP server proving the second call is not sent).
+- The `/` command menu shows six commands at a time instead of four (classic prompt and full-screen UI).
+- Not verified: the new Rust code (`compact.rs`) was not compiled locally; CI is the compiler. No automatic background timer: the retry happens on the next check after the reset time.
+
 ## 0.15.5 Alpha
 - **Fix: leaked "Nothing to store" line and duplicated greeting.** The memory curator shared the answer's stream and event bus; it now runs silently. Greetings use a compact prompt, no tools, no memory retrieval and no curator (`host/src/smalltalk.rs`, with unit tests).
 - **Fix: "memory store is already open".** `Engine::open_shared`: one engine per directory per process (tests in `memory/tests/shared_open.rs`).

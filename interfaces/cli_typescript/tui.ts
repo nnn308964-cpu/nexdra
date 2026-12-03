@@ -18,7 +18,7 @@ const REVERSE = `${ESC}[7m`;
 const DIM = `${ESC}[2m`;
 const BOLD = `${ESC}[1m`;
 const RESET = `${ESC}[0m`;
-const MAX_MENU_ROWS = 4;
+const MAX_MENU_ROWS = 6;
 
 export class Terminal {
   readonly input: TermIn;

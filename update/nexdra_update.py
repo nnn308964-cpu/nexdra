@@ -327,6 +327,133 @@ class _NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+# ---- GitHub rate limits: say WHEN it works again, remember it, and send nothing until then ---------------------------------
+
+RATE_FILE = "rate_limit.json"
+RATE_MARGIN = 5            # seconds added after the reset, so a clock that runs a little fast does not retry too early
+RATE_FALLBACK = {"primary": 3600, "secondary": 90}   # used (and labelled as an estimate) when GitHub gave no usable time
+RATE_MAX_WAIT = 2 * 3600   # a reset further away than this is not believed: GitHub's windows are an hour
+
+
+class RateLimited(UpdateError):
+    """GitHub told us to wait. `state` is what is stored on disk: kind, limit, remaining, reset_at, estimated."""
+
+    def __init__(self, state: dict, message: str):
+        super().__init__(message)
+        self.state = state
+
+
+def _int_header(headers, name: str):
+    try:
+        v = headers.get(name) if headers is not None else None
+        return int(str(v).strip()) if v is not None and str(v).strip() != "" else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _retry_after(headers, at: int):
+    """Seconds from the Retry-After header (a number of seconds or an HTTP date); None when absent or unusable."""
+    raw = headers.get("Retry-After") if headers is not None else None
+    if raw is None:
+        return None
+    raw = str(raw).strip()
+    if raw.isdigit():
+        return int(raw)
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0, int(parsedate_to_datetime(raw).timestamp()) - at)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def classify_http_error(code: int, headers, body: str, at: int = None) -> dict:
+    """What a failed GitHub answer means. Returns {"kind": primary|secondary|auth|forbidden|server|other, ...}; for the two rate limits also
+    limit, remaining, reset_at (when it may be tried again, margin included) and estimated (True when GitHub gave no usable time).
+    Not every 403 or 429 is a rate limit: a 403 without a rate-limit sign is a refusal, a 401 is a bad token."""
+    at = now() if at is None else at
+    low = (body or "").lower()
+    remaining = _int_header(headers, "X-RateLimit-Remaining")
+    secondary = "secondary rate limit" in low or "abuse detection" in low or (code == 429 and "rate limit" not in low and remaining != 0)
+    primary = remaining == 0 or ("rate limit" in low and not secondary)
+    if code in (403, 429) and (secondary or primary or code == 429):
+        kind = "secondary" if secondary else "primary"
+        out = {"kind": kind, "limit": _int_header(headers, "X-RateLimit-Limit"), "remaining": remaining if remaining is not None else 0}
+        wait = _retry_after(headers, at)
+        reset = _int_header(headers, "X-RateLimit-Reset")
+        estimated = False
+        if wait is not None and 0 <= wait <= RATE_MAX_WAIT:
+            when = at + wait
+        elif kind == "primary" and reset is not None and at - 60 <= reset <= at + RATE_MAX_WAIT:
+            when = max(reset, at)
+        else:
+            when, estimated = at + RATE_FALLBACK[kind], True
+        out.update({"reset_at": when + RATE_MARGIN, "estimated": estimated, "recorded_at": at})
+        return out
+    if code == 401:
+        return {"kind": "auth"}
+    if code == 403:
+        return {"kind": "forbidden"}
+    if code >= 500:
+        return {"kind": "server"}
+    return {"kind": "other"}
+
+
+def load_rate_state(path: str, at: int = None):
+    """The stored rate-limit state while it still applies; an expired, damaged or implausible one is deleted and gives None."""
+    at = now() if at is None else at
+    st = read_json(path)
+    if not isinstance(st, dict):
+        if os.path.exists(path):
+            _drop(path)
+        return None
+    try:
+        reset = int(st["reset_at"])
+    except (KeyError, ValueError, TypeError):
+        _drop(path)
+        return None
+    if reset <= at or reset > at + RATE_MAX_WAIT + 600:
+        _drop(path)
+        return None
+    return st
+
+
+def _drop(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _span(seconds: int) -> str:
+    s = max(0, int(seconds))
+    if s < 60:
+        return "%d second%s" % (s, "" if s == 1 else "s")
+    m = (s + 59) // 60
+    if m < 60:
+        return "%d minute%s" % (m, "" if m == 1 else "s")
+    h, m = divmod(m, 60)
+    return "%d hour%s%s" % (h, "" if h == 1 else "s", (" %d minute%s" % (m, "" if m == 1 else "s")) if m else "")
+
+
+def rate_limit_text(st: dict, at: int = None) -> str:
+    """The message for a person: what happened, when it works again (counted from the stored time), and what Nexdra will do."""
+    at = now() if at is None else at
+    reset = int(st["reset_at"])
+    when = time.localtime(reset)
+    stamp = time.strftime("%H:%M", when) + ("" if time.strftime("%Y-%m-%d", when) == time.strftime("%Y-%m-%d", time.localtime(at)) else time.strftime(" on %Y-%m-%d", when))
+    lim = st.get("limit")
+    est = " (an estimate: GitHub gave no reset time)" if st.get("estimated") else ""
+    L = ["GitHub API Rate Limit", "",
+         "Status: Rate limited (%s limit)" % st.get("kind", "primary"),
+         "Limit: %s" % ("%d requests/hour" % lim if isinstance(lim, int) and lim > 0 else "unknown"),
+         "Remaining: %s" % (st.get("remaining") if st.get("remaining") is not None else "unknown"), "",
+         "Retry available in: %s%s" % (_span(reset - at), est),
+         "Reset time: %s (local time)" % stamp, "",
+         "Automatic retry: scheduled. No request goes to GitHub before that time; the first check after it goes through by itself (`update retry`).",
+         "More requests per hour: put a token in %s." % (st.get("token_env") or "NEXDRA_UPDATE_TOKEN")]
+    return "\n".join(L)
+
+
 class Source:
     """A GitHub repository (or compatible API) to take updates from. Settings: repo `owner/name`, `ref` (branch, tag or commit),
     `channel` (`branch` follows the ref; `release` follows the newest GitHub release), `api_base`, and the NAME of an
@@ -345,26 +472,54 @@ class Source:
         if token_env and not re.match(r"^[A-Z_][A-Z0-9_]*$", token_env):
             raise UpdateError("token_env is the NAME of an environment variable, such as NEXDRA_UPDATE_TOKEN")
         self.repo, self.ref, self.channel, self.api_base, self.token_env = repo, ref, channel, api_base.rstrip("/"), token_env
+        self.rate_file = None  # where a rate limit is remembered (set by the commands; unset: nothing is stored or gated)
+
+    def _token(self) -> str:
+        return os.environ.get(self.token_env or "NEXDRA_UPDATE_TOKEN", "")
+
+    def rate_state(self, at: int = None):
+        """The stored rate limit when it applies to this source and this kind of access (with or without a token), else None."""
+        if not self.rate_file:
+            return None
+        st = load_rate_state(self.rate_file, at)
+        if st and st.get("api_base") == self.api_base and bool(st.get("authenticated")) == bool(self._token()):
+            return st
+        return None
 
     def describe(self) -> dict:
         return {"repo": self.repo, "ref": self.ref, "channel": self.channel, "api_base": self.api_base, "token_env": self.token_env}
 
     def _request(self, url: str, accept: str, timeout: float = 30.0):
         headers = {"Accept": accept, "User-Agent": "Nexdra-Updater/1", "X-GitHub-Api-Version": "2022-11-28"}
-        token = os.environ.get(self.token_env or "NEXDRA_UPDATE_TOKEN", "")
+        token = self._token()
         if token:
             headers["Authorization"] = "Bearer " + token
+        waiting = self.rate_state()
+        if waiting:  # still inside a known wait: no request is made at all
+            raise RateLimited(waiting, rate_limit_text(waiting))
         opener = urllib.request.build_opener(_NoAuthOnRedirect())
         try:
             return opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
         except urllib.error.HTTPError as e:
             body = e.read(300).decode("utf-8", "replace")
+            tok = self.token_env or "NEXDRA_UPDATE_TOKEN"
             if e.code == 404:
-                raise UpdateError("GitHub does not know %s (ref %s). Check the repository name and branch; a private repository needs a token in the variable %s. %s" % (self.repo, self.ref, self.token_env or "NEXDRA_UPDATE_TOKEN", body[:120]))
-            if e.code in (401, 403) and "rate limit" in body.lower():
-                raise UpdateError("GitHub's rate limit for anonymous requests is used up. Wait, or put a token in %s." % (self.token_env or "NEXDRA_UPDATE_TOKEN"))
-            if e.code in (401, 403):
-                raise UpdateError("GitHub refused the request (%d). A private repository needs a token in %s." % (e.code, self.token_env or "NEXDRA_UPDATE_TOKEN"))
+                raise UpdateError("GitHub does not know %s (ref %s). Check the repository name and branch; a private repository needs a token in the variable %s. %s" % (self.repo, self.ref, tok, body[:120]))
+            c = classify_http_error(e.code, e.headers, body)
+            if c["kind"] in ("primary", "secondary"):
+                c.update({"api_base": self.api_base, "authenticated": bool(token), "token_env": tok})
+                if self.rate_file:
+                    try:
+                        write_json(self.rate_file, c)
+                    except OSError:
+                        pass  # not remembered across restarts, but this run still reports it
+                raise RateLimited(c, rate_limit_text(c))
+            if c["kind"] == "auth":
+                raise UpdateError("GitHub did not accept the token in %s (401). Check that it is valid and has not expired." % tok)
+            if c["kind"] == "forbidden":
+                raise UpdateError("GitHub refused the request (403), and it is not a rate limit. A private repository needs a token in %s." % tok)
+            if c["kind"] == "server":
+                raise UpdateError("GitHub had a problem on its side (%d). Nothing was changed; try again in a few minutes." % e.code)
             raise UpdateError("GitHub answered %d: %s" % (e.code, body[:150]))
         except (urllib.error.URLError, OSError) as e:
             raise UpdateError("cannot reach %s (%s). Check the network; nothing was changed." % (self.api_base, getattr(e, "reason", e)))
@@ -396,6 +551,8 @@ class Source:
         try:
             with self._request("%s/repos/%s/contents/VERSION?ref=%s" % (self.api_base, self.repo, sha), "application/vnd.github.raw") as r:
                 return r.read(200).decode("utf-8", "replace").strip()
+        except RateLimited:
+            raise
         except UpdateError:
             return ""
 
@@ -1471,7 +1628,9 @@ def _overrides(args) -> dict:
 
 
 def _source(inst: Install, args) -> Source:
-    return load_source(inst.root, inst.cfg, _overrides(args))
+    src = load_source(inst.root, inst.cfg, _overrides(args))
+    src.rate_file = os.path.join(inst.dir, RATE_FILE)
+    return src
 
 
 def _refuse_if_blocked(inst: Install, st: dict, allow_git: bool = False) -> None:
@@ -1491,6 +1650,17 @@ def cmd_status(inst: Install, args) -> dict:
     out["pending"] = inst.pending()
     out["update_mode"] = update_mode_active(inst.root)
     out["updater_version"] = UPDATER_VERSION
+    out["rate_limit"] = _source(inst, args).rate_state()  # None when GitHub is not making us wait; read from disk, no request
+    return out
+
+
+def cmd_retry(inst: Install, args) -> dict:
+    """Checks again, but only when the stored wait is over; before that nothing is sent to GitHub and the time left is shown."""
+    waiting = _source(inst, args).rate_state()
+    if waiting:
+        return {"waiting": True, "rate_limit": waiting}
+    out = cmd_check(inst, argparse.Namespace(**{**vars(args), "max_age": None}))
+    out["waiting"] = False
     return out
 
 
@@ -1949,7 +2119,7 @@ def cmd_history(inst: Install, args) -> dict:
 
 
 COMMANDS = {"status": cmd_status, "check": cmd_check, "diff": cmd_diff, "apply": cmd_apply, "rollback": cmd_rollback, "recover": cmd_recover, "verify": cmd_verify,
-            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done, "notes": cmd_notes}
+            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "retry": cmd_retry, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done, "notes": cmd_notes}
 
 
 def render(cmd: str, d: dict) -> str:
@@ -1979,6 +2149,13 @@ def render(cmd: str, d: dict) -> str:
         c = d.get("last_check")
         if c:
             L.append("last check: %s" % ("update available" if c.get("available") else "up to date" if c.get("available") is False else "run `update diff` to compare"))
+        if d.get("rate_limit"):
+            L += ["", rate_limit_text(d["rate_limit"])]
+    elif cmd == "retry":
+        if d.get("waiting"):
+            L.append(rate_limit_text(d["rate_limit"]))
+        else:
+            return render("check", d)
     elif cmd == "check":
         L.append("installed: %s   upstream: %s (commit %s)" % (d["installed_version"], d["remote_version"] or "?", d["remote_sha"][:10]))
         if d.get("blocked"):
@@ -2077,7 +2254,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd")
     for name in COMMANDS:
         sp = sub.add_parser(name)
-        if name in ("status", "check", "diff", "apply", "restore"):
+        if name in ("status", "check", "diff", "apply", "restore", "retry"):
             sp.add_argument("--repo")
             sp.add_argument("--ref")
             sp.add_argument("--channel", choices=["branch", "release"])
@@ -2140,7 +2317,8 @@ def main(argv=None) -> int:
         res = COMMANDS[args.cmd](inst, args)
         code = 1 if (args.cmd == "verify" and not res.get("clean")) or (args.cmd == "selftest" and not res.get("ok")) else 0
     except UpdateError as e:
-        print(json.dumps({"error": str(e)}) if args.json else "error: " + str(e))
+        extra = {"rate_limit": e.state} if isinstance(e, RateLimited) else {}
+        print(json.dumps(dict(error=str(e), **extra)) if args.json else ("" if isinstance(e, RateLimited) else "error: ") + str(e))
         return 2
     except zipfile.BadZipFile as e:
         print("error: the download is not a valid archive (%s)" % e)

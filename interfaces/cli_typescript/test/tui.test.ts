@@ -56,8 +56,8 @@ test("typing / opens the menu, filters live, Down highlights, Enter inserts it, 
   let l = t.screen.lines();
   assert.equal(l[0], "nexdra> /");
   assert.ok(l[1].startsWith("> /help"), l.join("|"));
-  assert.equal(l.filter((x) => /^[> ] \//.test(x)).length, 4, "at most four rows are visible");
-  assert.ok(l.some((x) => x.includes("COMMANDS 1-4 / 5") && x.includes("Enter select")), l.join("|"));
+  assert.equal(l.filter((x) => /^[> ] \//.test(x)).length, 5, "all five test commands fit in the six visible rows");
+  assert.ok(l.some((x) => x.includes("COMMANDS 1-5 / 5") && x.includes("Enter select")), l.join("|"));
   await t.type("m");
   await t.type("o");
   l = t.screen.lines();
@@ -85,7 +85,7 @@ test("Up wraps to the last match; Backspace widens the filter; typing a space cl
   assert.ok(t.screen.lines().find((x) => x.startsWith("> /"))!.includes("/models") || t.screen.lines().some((x) => x.startsWith("> /models")));
   await t.type("\x7f\x7f\x7f");
   assert.equal(t.screen.lines()[0], "> /");
-  assert.equal(t.screen.lines().slice(1).filter((x) => /^[> ] \//.test(x)).length, 4);
+  assert.equal(t.screen.lines().slice(1).filter((x) => /^[> ] \//.test(x)).length, 5);
   await t.type("model ");
   assert.deepEqual(t.screen.lines(), ["> /model"], "no menu while arguments are typed");
   await t.type("x\r");
@@ -469,18 +469,18 @@ test("Arabic, English and mixed input edit one line in place, including Backspac
   assert.deepEqual(await p, { kind: "line", text: "" });
 });
 
-test("the menu shows a window of four that scrolls with Down/Up, keeps the highlight and shows the position", async () => {
+test("the menu shows a window of six that scrolls with Down/Up, keeps the highlight and shows the position", async () => {
   const many = Array.from({ length: 10 }, (_, i) => ({ name: `/c${i}`, description: `d${i}` }));
   const t = setup();
   const p = readLine(t.term, { prompt: "> ", commands: many });
   await t.type("/");
   const rows = () => t.screen.lines().filter((x) => /^[> ] \/c/.test(x));
-  assert.equal(rows().length, 4);
+  assert.equal(rows().length, 6);
   for (let i = 0; i < 4; i++) await t.type(DOWN);
-  assert.deepEqual(rows().map((x) => x.slice(2).split(/\s+/)[0]), ["/c2", "/c3", "/c4", "/c5"]);
+  assert.deepEqual(rows().map((x) => x.slice(2).split(/\s+/)[0]), ["/c1", "/c2", "/c3", "/c4", "/c5", "/c6"]);
   assert.ok(rows().find((x) => x.startsWith("> "))!.includes("/c4"));
-  assert.ok(t.screen.lines().some((x) => x.includes("COMMANDS 3-6 / 10")));
-  assert.equal(new Set(rows().map((x) => x.slice(2).split(/\s+/)[0])).size, 4, "no duplicate rows");
+  assert.ok(t.screen.lines().some((x) => x.includes("COMMANDS 2-7 / 10")));
+  assert.equal(new Set(rows().map((x) => x.slice(2).split(/\s+/)[0])).size, 6, "no duplicate rows");
   await t.type(UP);
   assert.ok(rows().find((x) => x.startsWith("> "))!.includes("/c3"));
   await t.type("\r"); // insert

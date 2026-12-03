@@ -11,7 +11,7 @@ import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
-import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { compactNow } from "../compact.ts";import { COMMANDS, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -28,7 +28,7 @@ const sinkStream = () => new Writable({ write: (_c, _e, cb) => cb() });
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 
 /** Visible rows of the slash-command menu. */
-const MENU_ROWS = 4;
+const MENU_ROWS = 6;
 
 export class Workspace {
   readonly view: ViewState;
@@ -616,6 +616,8 @@ export class Workspace {
           onLine: (l) => this.onLine(l),
         });
       if (planPreviewEnabled(this.io.env)) this.system(capabilityPlanText(this.s, this.d, prompt).text);
+      const compacted = compactNow(compactTarget(this.s), this.d.hostCall, false);
+      if (compacted) this.system(compacted);
       let args = chatHostArgs(this.s, prompt);
       let out = await run(args);
       // A failure may come with a workaround (no plan, no streaming, continue). The person chooses; nothing is applied on
