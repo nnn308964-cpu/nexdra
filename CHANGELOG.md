@@ -12,7 +12,7 @@ development and are kept as history; statements in them describe the state at th
   until resolved. Staging, backup before change, journal, `rollback`, `recover`, downgrade and git-checkout refusal, safe archive checks,
   read-only protection, offline update from a zip, and a user-selectable source repository (`update source set owner/name`, stored in the
   configuration directory) so a fork can be followed. Documentation: `docs/UPDATES.md`, `docs/architecture/UPDATE_SYSTEM.md`.
-  Tested with local archives and a mock GitHub API only.
+  Tested with local archives and a mock GitHub API, plus one manual check/diff/apply/rollback against the real public repository on Windows.
 - Version raised to 0.14.0 everywhere (`VERSION`, crates, lock file, SBOM, distribution manifest, user agent).
 - Everything listed under "runtime intelligence" below is part of this release.
 

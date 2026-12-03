@@ -55,8 +55,10 @@ No step of the gate was skipped. One Rust test is marked `#[ignore]` by its auth
 
 ## 4a. Update system (0.14.0; Windows development machine, Python 3.12, not part of the Linux run above)
 
-`python update/tests/test_update.py`: 25 tests, all passing (1 skipped: the executable bit does not exist on Windows). They use local
-zip archives and a local mock of the GitHub API; **the real GitHub API, a real private repository and Termux were not exercised**. The
+`python update/tests/test_update.py`: 27 tests, all passing (1 skipped: the executable bit does not exist on Windows). They use local
+zip archives and a local mock of the GitHub API. In addition the author ran, by hand on Windows, `status`, `check`, `diff`, `apply` and
+`rollback` against the real public repository and the error for a repository that does not exist (this found that CRLF checkouts looked
+edited; fixed by line-ending tolerant hashing). **A real private repository, Linux and Termux were not exercised**. The
 Rust additions of 0.14.0 (output continuation, loop guard, session tool memory, persistent memory, MCP environment names) and the
 remaining Python and TypeScript changes were compiled and run by CI on Linux and by the author's Python and Node runs; their results
 are not summarised here. Read the CI results for the exact commit.

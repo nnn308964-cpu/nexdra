@@ -11,7 +11,7 @@ independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.
 
 - **Update system** (`nexdra update`, `/update`): updates the harness from a GitHub repository without git, changing only system files, never
   yours; backup, rollback and crash recovery; follow your own fork with `update source set`. Guide: [docs/UPDATES.md](docs/UPDATES.md).
-  *Tested with local archives and a mock GitHub API; not yet run against the real repository.*
+  *Tested with local archives and a mock GitHub API, and by hand once against the real public repository on Windows; not run on Termux or Linux.*
 - **MCP and extensions you can manage**: `/mcp`, `/extensions`, `/skills`, a catalog that includes GitHub, model tools to suggest or scaffold an
   MCP server, read-only listing of the applications on the device. Guide: [docs/CREATING_EXTENSIONS.md](docs/CREATING_EXTENSIONS.md).
   *Catalog entries and real third-party servers are unverified.*

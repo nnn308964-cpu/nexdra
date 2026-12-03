@@ -42,7 +42,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | Unified intent routing (UIRE) | Tested; interpreter opt-in (Experimental) | §17 |
 | Rollback and diff | Tested | §18 |
 | Crash recovery | Tested | §19 |
-| Update system (`nexdra update`) | Tested with local archives and a mock GitHub API; never run against the real repository | §20 |
+| Update system (`nexdra update`) | Tested with local archives and a mock GitHub API; one manual run against the real public repository (Windows); not run on Termux or Linux | §20 |
 
 ## 1. Multi-model support, discovery and routing
 
@@ -218,6 +218,6 @@ Release-level issues are in [ALPHA_RELEASE_NOTES.md](../ALPHA_RELEASE_NOTES.md).
 plan rules, add/update/delete, conflicts (`abort`, `keep`, `overwrite`), backup and `rollback`, restore after a write failure, `recover`
 after a killed update, unsafe archives (`..`, absolute paths, case collisions, missing `VERSION`), downgrade refusal, git-checkout refusal,
 detach/attach, read-only protection, source validation, and a full check/diff/apply cycle against a local mock of the GitHub API with a
-token (`update/tests/test_update.py`, run by `scripts/check.sh`). **Not tested:** the real GitHub API and a real private repository,
-Termux, macOS, very large snapshots, concurrent use by two processes beyond the lock. **Not implemented:** content signatures, scheduled
+token (`update/tests/test_update.py`, run by `scripts/check.sh`). **Manual run:** `check`, `diff`, `apply`, `rollback` and a wrong repository against the real public repository, on Windows. **Not tested:** a real
+private repository, Termux, Linux, macOS, very large snapshots, concurrent use by two processes beyond the lock. **Not implemented:** content signatures, scheduled
 checks, delta downloads, automatic rebuild and restart.
