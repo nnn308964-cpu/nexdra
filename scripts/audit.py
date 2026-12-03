@@ -14,7 +14,7 @@ SKIP_DIRS = {".git", "target", "node_modules", "__pycache__"}
 REQUIRED_DOCS = ["README.md", "ARCHITECTURE.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md", "ALPHA_RELEASE_NOTES.md", "DECISIONS.md",
                  "DEPENDENCIES.md", "TEST_REPORT.md", "ROADMAP.md", "docs/INSTALLATION.md", "docs/USER_GUIDE.md", "docs/COMMANDS.md",
                  "docs/MODES.md", "docs/CONFIGURATION.md", "docs/EXTENDING_NEXDRA.md", "docs/TROUBLESHOOTING.md", "docs/LEARNING_GUIDE.md",
-                 "docs/FEATURES.md"]
+                 "docs/FEATURES.md", "AGENTS.md"]
 SECRET_PATTERNS = [
     (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "API-key-like token (sk-...)"),
     (re.compile(r"ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"), "GitHub token"),

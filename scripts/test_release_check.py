@@ -14,6 +14,33 @@ import release_check as r  # noqa: E402
 ROOT = r.root
 
 
+class StaleVersionClaims(unittest.TestCase):
+    """Documents must not claim a version as current or carry one in a title: both are wrong at the next release (a test report titled with an old
+    version, an architecture note saying 'this repository is X')."""
+
+    def test_the_documents_of_the_tree_are_clean(self):
+        self.assertEqual(r.stale_version_claims(), [])
+
+    def test_the_patterns_catch_what_went_stale_before(self):
+        for bad in ("# Request runtime: repository integration map (v0.13.0)", "This repository is 0.13.0; the baseline", "The current release is 1.2.3.", "## Part (0.9.1)"):
+            self.assertTrue(r.CURRENT_CLAIM_RE.search(bad) or r.TITLE_VERSION_RE.match(bad), bad)
+
+    def test_history_wording_is_allowed(self):
+        for ok in ("# ACS: the Autonomous Capability System (introduced in 0.11.0)", "The update system is new in 0.14.0.", "Written against 0.9.0; checked at 0.13.0.", "since 0.15.5"):
+            self.assertFalse(r.CURRENT_CLAIM_RE.search(ok) or r.TITLE_VERSION_RE.match(ok), ok)
+
+    def test_the_audit_runs_without_changing_anything(self):
+        out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "release_check.py"), "--audit"], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(out.returncode, 0, out.stdout[-1500:])
+        self.assertIn("version audit: clean", out.stdout)
+
+    def test_the_instructions_for_assistants_state_the_version_rules(self):
+        text = open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read()
+        for needle in ("release.conf", "set_version.sh", "release_check.py --audit", "OVERVIEW.md", "Documents never state the current version"):
+            self.assertIn(needle, text)
+        self.assertIn("AGENTS.md", open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8").read())
+
+
 class VersionConsistency(unittest.TestCase):
     def test_the_tree_is_consistent(self):
         self.assertEqual(r.version_mismatches(r.conf()["version"]), [])

@@ -61,5 +61,6 @@ step "sbom (no third-party dependencies)" python3 scripts/sbom.py --check
 step "install script (installs and runs a copy)" python3 -W ignore scripts/test_install.py
 step "project audit"         python3 scripts/audit.py
 step "release check tests"  python3 scripts/test_release_check.py
+step "version audit (documents)" python3 scripts/release_check.py --audit
 step "version consistency"  python3 -c "import sys; sys.path.insert(0,\"scripts\"); import release_check as r; m=r.version_mismatches(open(\"VERSION\").read().strip()); print(\"\\n\".join(m)); sys.exit(1 if m else 0)"
 exit $fail

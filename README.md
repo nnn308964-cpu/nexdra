@@ -135,7 +135,7 @@ nexdra run "add a unit test for parse()" --workspace . --permission-mode acs
 
 | For users | For developers |
 |---|---|
-| [Installation](docs/INSTALLATION.md) · [User guide](docs/USER_GUIDE.md) · [Learning guide](docs/LEARNING_GUIDE.md) | [Architecture](ARCHITECTURE.md) · [Extending Nexdra](docs/EXTENDING_NEXDRA.md) · [MCP, skills, tools, hooks](docs/CREATING_EXTENSIONS.md) · [Updating](docs/UPDATES.md) · [Contributing](CONTRIBUTING.md) |
+| [Installation](docs/INSTALLATION.md) · [User guide](docs/USER_GUIDE.md) · [Learning guide](docs/LEARNING_GUIDE.md) | [Architecture](ARCHITECTURE.md) · [Extending Nexdra](docs/EXTENDING_NEXDRA.md) · [MCP, skills, tools, hooks](docs/CREATING_EXTENSIONS.md) · [Updating](docs/UPDATES.md) · [Contributing](CONTRIBUTING.md) · [Rules for AI assistants](AGENTS.md) |
 | [Commands](docs/COMMANDS.md) · [Modes](docs/MODES.md) · [Configuration](docs/CONFIGURATION.md) | [Decisions](DECISIONS.md) · [Contracts](docs/contracts/README.md) · [Coding standards](docs/development/CODING_STANDARDS.md) |
 | [Features and status](docs/FEATURES.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) | [Security model](SECURITY.md) · [Test report](TEST_REPORT.md) · [Roadmap](ROADMAP.md) |
 

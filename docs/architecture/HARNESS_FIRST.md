@@ -1,4 +1,4 @@
-# Harness-first architecture (v0.7.0)
+# Harness-first architecture (introduced in 0.7.0)
 
 ## Stage A audit: what the code did before 0.7.0 (read from the code, 2026-11-21)
 - Tool exposure: `Agent::tool_defs()` sent the schema of EVERY allowed tool on every model request. The environment prompt also listed all tool names.
@@ -18,7 +18,7 @@
 ## Authority rules kept
 Skills and cards are text. The decision order (DECISION_ORDER.md) is unchanged; nothing in this layer reads permissions from a skill or card.
 
-# Completion (v0.8.0)
+# Completion (introduced in 0.8.0)
 
 ## Delegation
 `task` accepts `agent: "<card id>"`. Resolution uses the discovery validator (`cards::load_card_in`). The child gets the card's instructions, runs as that specialist, and reports to its parent; only a card with `may_speak_to_user` emits `agent.message` (shown as `[agent] text`). `needs_tools` are requirements the delegating task must itself list; the child's permissions are `derive_child(parent)` as before, so no card widens anything. Depth, concurrency, timeouts and cancellation are the task manager's.

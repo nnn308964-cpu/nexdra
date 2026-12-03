@@ -1,7 +1,9 @@
-# Request runtime: repository integration map (v0.13.0)
+# Request runtime: repository integration map
 
-Source: the "Technical Implementation Appendix" (Order Management), written against v0.9.0. This repository is 0.13.0; the
-baseline claims of its section A were re-checked against the source on 2026-11-24:
+Source: the "Technical Implementation Appendix" (Order Management), written against 0.9.0. This map was written at 0.13.0, when the baseline
+claims of its section A were re-checked against the source (2026-11-24); the table below is that historical check. What changed later is in
+"Wired into the host" below and in `CHANGELOG.md`.
+
 
 | Appendix claim | Verified in source |
 |---|---|
@@ -20,7 +22,7 @@ baseline claims of its section A were re-checked against the source on 2026-11-2
 | F, G (admission, ranking) | `admission.rs` | One-lock atomic admission over global/provider/quota-group/account scopes, rolling window, concurrency, one-use permits, per-attempt records, conservative restart restore, wake notifier |
 | L1 (injectable clock) | `clock.rs` | `Clock`, `SystemClock` (monotonic), `FakeClock` |
 
-## Wired into the host (0.15.5)
+## Wired into the host (since 0.15.5)
 The lifecycle (`StateStore`) and a durable `Journal` are used by `host/src/request_track.rs` for every request: states are recorded as the request
 moves, an interrupted request is reported at the next start and is never re-run by itself (its tools may already have had effects). Admission
 control is still **not** used by the host (the scheduler and the V2 protocol are used by `nexdra-host serve`; the list below says what is not built). This was compiled by CI (Linux, and ARM as a compile check);

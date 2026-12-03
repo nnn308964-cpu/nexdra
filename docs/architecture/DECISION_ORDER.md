@@ -43,7 +43,7 @@ repeat limits, so the same refused call cannot be retried forever. Causality onl
    decline. Reason: a stale or unrelated "yes" must never approve a different action.
 6. **Default deny.** Anything that reaches the end without a grant or an approval is denied with the reason.
 
-## Stage 1 under the permission modes (v0.11.0)
+## Stage 1 under the permission modes (as introduced in 0.11.0)
 The stages above describe the **Traditional** mode. The mode is read per agent (`docs/architecture/ACS.md`):
 - **ACS Only**: invariants, then explicit DENY and PROMPT rules (ALLOW-relax is off), then the **coverage gate**: every needed
   capability must be covered by an active, in-scope, unexpired delegation or the call is denied as `Missing` (the model may ask with

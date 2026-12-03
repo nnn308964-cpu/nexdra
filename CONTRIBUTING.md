@@ -70,3 +70,7 @@ When copying or deriving from Nexdra, retain the name **nexdra** and link to
 <https://github.com/nnn308964-cpu/nexdra>.
 
 See [RELEASE.md](RELEASE.md) for versioning, tags, pre-releases, and maintenance branches.
+
+## Using an AI assistant
+
+If you use an AI coding assistant, point it at [AGENTS.md](AGENTS.md) first. Its version rules (one source of truth, no "current version" in documents, every test result naming its release and environment) are checked by `python3 scripts/release_check.py --audit` and by `scripts/check.sh`.

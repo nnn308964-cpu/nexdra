@@ -1,4 +1,4 @@
-# ACS: the Autonomous Capability System (v0.11.0)
+# ACS: the Autonomous Capability System (introduced in 0.11.0)
 
 ACS is a **permission mode of the existing Permission Engine**, not a second engine. Every tool call, module launch and
 sub-agent action still reaches the single choke point `PermissionEngine::authorize_tool` (`kernel/src/permissions.rs`),

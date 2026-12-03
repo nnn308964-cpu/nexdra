@@ -71,7 +71,62 @@ def version_mismatches(version):
     return out
 
 
+SKIP_DIRS = {".git", "target", "node_modules", "__pycache__", "updates"}
+HISTORY_FILES = {"CHANGELOG.md"}  # a changelog is history by definition
+VERSION_RE = re.compile(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?!\w)")
+# Statements that go stale at the next release: "this repository is 0.13.0", "the current release is 0.15.6".
+CURRENT_CLAIM_RE = re.compile(r"(?i)(?<!\w)(this (repository|release|build|version) is|the (current|latest) (release|version) is|currently at)\s+v?\d+\.\d+\.\d+")
+# A version in a document title ("# Something (v0.13.0)") goes stale as well; "(introduced in 0.11.0)" is fine.
+TITLE_VERSION_RE = re.compile(r"^#{1,6} .*\(\s*v?\d+\.\d+\.\d+\s*\)\s*$")
+
+
+def markdown_files():
+    for d, dirs, names in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+        for n in sorted(names):
+            if n.endswith(".md") and n not in HISTORY_FILES:
+                yield os.path.join(d, n)
+
+
+def stale_version_claims():
+    """Statements in the documents that claim a version as 'current' or put one in a title. They are wrong at the next release; say 'introduced in X'
+    or 'written against X' instead. Returns a list of 'file:line: text'."""
+    out = []
+    for path in markdown_files():
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        try:
+            lines = open(path, encoding="utf-8").read().splitlines()
+        except OSError:
+            continue
+        for i, line in enumerate(lines, 1):
+            if CURRENT_CLAIM_RE.search(line) or TITLE_VERSION_RE.match(line):
+                out.append("%s:%d: %s" % (rel, i, line.strip()[:140]))
+    return out
+
+
+def audit():
+    """`--audit`: every version string in the documents (file:line), then the findings. Nothing is changed and nothing is sent anywhere."""
+    version = conf()["version"]
+    seen = 0
+    for path in markdown_files():
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        for i, line in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
+            for m in VERSION_RE.finditer(line):
+                seen += 1
+                kind = "CURRENT" if m.group(1) == version else "history"
+                print("%-8s %s:%d: %s" % (kind, rel, i, line.strip()[:110]))
+    problems = version_mismatches(version) + ["a document claims a version as current or puts it in a title -> " + s for s in stale_version_claims()]
+    print("")
+    print("version in release.conf: %s; %d version string(s) in the documents (CHANGELOG.md and updates/ are history and are not listed)" % (version, seen))
+    for p in problems:
+        print("FINDING: " + p)
+    print("version audit: %s" % ("clean" if not problems else "%d finding(s)" % len(problems)))
+    return 1 if problems else 0
+
+
 def main():
+    if "--audit" in sys.argv:
+        return audit()
     problems = []
     status = run(["git", "status", "--porcelain"])
     if status.returncode != 0:
@@ -80,6 +135,7 @@ def main():
         problems.append("working tree has uncommitted changes")
     version = conf()["version"]
     problems += version_mismatches(version)
+    problems += ["a document claims a version as current or puts it in a title -> " + s for s in stale_version_claims()]
     with open(os.path.join(root, "CHANGELOG.md")) as f:
         changelog = f.read()
     if version not in changelog and "Unreleased" not in changelog:

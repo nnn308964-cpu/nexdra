@@ -5,6 +5,12 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.8 Alpha
+- **Version discipline.** Stale version statements in the documents were corrected (titles with a version, "this repository is 0.13.0", an architecture note describing a release it was not written for); `TEST_REPORT.md` now opens with a table of which release and environment each section covers.
+- **`AGENTS.md` / `CLAUDE.md`**: rules for AI assistants, led by version discipline (one source of truth `release.conf`, documents never state the current version, history is labelled, every test result names its release/commit and environment, `release_check.py --audit` before finishing). `PROJECT_RULES.md`, `CONTRIBUTING.md` and `README.md` point to them.
+- **`scripts/release_check.py`**: `--audit` lists every version string in the documents with file and line; the release gate and `scripts/check.sh` now also fail on a document that claims a version as current or puts one in a title (`scripts/test_release_check.py`).
+- No Rust, Python-runtime or interface code changed.
+
 ## 0.15.7 Alpha
 - **`/compact` and the automatic compaction now use the model.** `nexdra-host compact --summarize` asks the model for the summary in one separate request resumed on the conversation (no tools, no plan, no memory lookup/archive/curator, no task record; context budget follows the model's window); the older messages are replaced by the model's text, the latest exchanges are kept, and the conversation continues from the new session. If the request fails or returns nothing usable, the mechanical summary is used and the message says why. The wait no longer blocks the interface (`hostCallAsync`). Tests: `host/tests/compact_e2e.rs` (real host, scripted model), Rust unit tests, `interfaces/cli_typescript/test/compact.test.ts`.
 - CI fixes found on the way: the compaction summary cap (a carried summary was trimmed first), the Bootloader pseudo-terminal test hiding the Rust toolchain, and a curator end-to-end test that expected a run after a very short exchange. The Linux full check was green on commit `bb71f20` for the first time since 0.15.1.

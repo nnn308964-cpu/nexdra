@@ -1,6 +1,14 @@
 # Test report — Nexdra (Alpha, current release)
 
-> Section 4b describes the 0.15.x releases and is the current state; sections 2 and 3 are the last complete Linux gate, run on an earlier build.
+> Every result below belongs to one release or commit. Where the table says "not run", it was not run. This table says which part covers what:
+>
+> | Section | Covers | Environment |
+> |---|---|---|
+> | 1-3 | The last **complete** Linux gate (`scripts/check.sh`), run on an earlier build of the 0.13-0.14 line (the exact version was not recorded in this report) | Linux x86_64, the tool versions listed in section 1 |
+> | 4a | The update system as of **0.14.0** | Windows 10, Python 3.12 |
+> | 4b | The **0.15.x** releases, each row naming its release or commit; this is the current state | Windows 10 and GitHub Actions, as listed per row |
+> | 5 | What has **never** been tested, for any release | - |
+> | 6 | Package verification of an earlier release archive | - |
 
 Results are kept in four separate groups: **Passed**, **Failed**, **Skipped**, **Not Tested**. Nothing is counted as passed
 that was not run. Earlier per-version test notes were condensed into this report; the development history is in
@@ -78,7 +86,7 @@ For 0.15.x this is what was run, by whom, and what it shows:
 | Rust: formatting, type-check of the whole workspace (libraries and binaries), clippy on the host crate | Windows 10, temporary Rust 1.100.1 toolchain (since removed) | Formatting passed; the whole workspace type-checked; clippy found nothing in the new code (one Windows-only unused-variable warning in older code, and `chunks_exact` lints in `memory/` from a newer clippy than the pinned one). **No Rust test was run on this machine** (no linker available) |
 | Compile check for Android ARM (`armv7-linux-androideabi`, `aarch64-linux-android`) | GitHub Actions | Passed for 0.15.6. This proves the code compiles for those targets; it says nothing about running on a device |
 | CLI tests on Ubuntu with the real host | GitHub Actions | Passed for 0.15.6 |
-| Full check (Linux, `scripts/check.sh`) | GitHub Actions | Failed on the first 0.15.6 pushes (a unit test of the new compaction code, the Bootloader pseudo-terminal test, and an older curator test that expected a run after a very short exchange); each was fixed. **Passed on commit `bb71f20`** (all steps of `scripts/check.sh`). Re-check the Actions page for the commit you use; 0.15.7 adds an end-to-end test (`host/tests/compact_e2e.rs`) that was compiled but not yet run when this was written |
+| Full check (Linux, `scripts/check.sh`) | GitHub Actions | Failed on the first 0.15.6 pushes (a unit test of the new compaction code, the Bootloader pseudo-terminal test, and an older curator test that expected a run after a very short exchange); each was fixed. **Passed on commit `bb71f20`** (all steps of `scripts/check.sh`). Re-check the Actions page for the commit you use; the release after 0.15.6 adds an end-to-end test (`host/tests/compact_e2e.rs`); check the Actions page for its result on the commit you use |
 | CLI tests on Windows | GitHub Actions | Failing by design: that job has no Rust host, so every test that needs it fails. It is informational (`continue-on-error`) and is **not** a verification of Windows |
 
 Not run for 0.15.x by the maintainers: an Android/Termux device, Linux ARM64, macOS, live model providers, the real GitHub rate limit (it was
