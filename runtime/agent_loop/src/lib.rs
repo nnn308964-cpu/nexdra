@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod controller;
+pub mod loop_guard;
 pub mod model;
 pub mod ranker;
 

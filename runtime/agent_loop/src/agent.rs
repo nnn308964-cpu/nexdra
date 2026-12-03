@@ -16,7 +16,13 @@ pub struct AgentConfig {
     pub max_steps: usize,
     pub max_tool_calls_per_step: usize,
     pub context_budget_tokens: usize,
+    /// The starting output allocation per model call. It grows (up to `output_ceiling`) after a reply is cut off.
     pub max_output_tokens: i64,
+    /// The most output tokens a single call may ask for: the provider's or model's own limit when known, otherwise a
+    /// generous default. It is a ceiling, never a target; the provider stays authoritative.
+    pub output_ceiling: i64,
+    /// How many times a reply cut off by the output limit is continued in a new request before the run reports it.
+    pub max_continuations: u32,
     pub max_model_retries: u32,
     pub retry_backoff: Duration,
     pub deadline: Option<Duration>,
@@ -113,10 +119,12 @@ impl Default for AgentConfig {
     fn default() -> Self {
         AgentConfig {
             system_prompt: String::new(),
-            max_steps: 20,
+            max_steps: 50,
             max_tool_calls_per_step: 8,
             context_budget_tokens: 24_000,
-            max_output_tokens: 2048,
+            max_output_tokens: 8192,
+            output_ceiling: 32_768,
+            max_continuations: 4,
             max_model_retries: 2,
             retry_backoff: Duration::from_millis(200),
             deadline: None,
@@ -626,6 +634,20 @@ impl Agent {
 
     /// True when a call would be refused until a plan exists: the tool can change something and is not just the
     /// agent's own note-taking. Unknown tools are left to the executor, which reports them.
+    /// When the model asks to load a tool the catalog already has loaded, say so instead of loading it again.
+    fn already_loaded_note(&self, c: &ToolCall) -> Option<String> {
+        if c.tool_id != META_TOOL_ID || c.input.get("action").and_then(|a| a.as_str()) != Some("load") {
+            return None;
+        }
+        let id = c.input.get("id").and_then(|i| i.as_str())?;
+        let cat = self.config.catalog.as_ref()?;
+        if cat.is_loaded(id) {
+            Some(format!("Status already_loaded: '{}' is available. Call it directly now; do not call discover_capabilities for it again.", id))
+        } else {
+            None
+        }
+    }
+
     fn needs_plan(&self, tool: &str) -> bool {
         !PLAN_EXEMPT.contains(&tool) && self.exec.spec_of(tool).is_some_and(|s| s.classification.effect == Effect::Mutating)
     }
@@ -680,7 +702,7 @@ impl Agent {
         (truncate_bytes(&text, self.config.tool_result_max_bytes), status)
     }
 
-    fn build_request(&self, units: &[Unit], run_id: &str, step: usize, plan: Option<&Value>, scale: f64) -> Result<Value, Outcome> {
+    fn build_request(&self, units: &[Unit], run_id: &str, step: usize, plan: Option<&Value>, scale: f64, max_out: i64) -> Result<Value, Outcome> {
         let system = match (self.config.require_plan, plan) {
             (true, Some(p)) => format!("{}\n\n# Your current plan (you submitted it; follow it, and revise it with the plan tool when it stops fitting)\n{}", self.config.system_prompt, render_plan(p)),
             (true, None) => format!("{}\n\n# No plan yet\nYou have not submitted a plan. Tools that change anything are refused until you call the plan tool, because acting without a plan makes mistakes expensive. You may read and search first.", self.config.system_prompt),
@@ -721,7 +743,7 @@ impl Agent {
             .with("system", Value::str(&system))
             .with("messages", Value::Arr(messages))
             .with("tools", self.tool_defs())
-            .with("max_tokens", Value::Num(self.config.max_output_tokens as f64))
+            .with("max_tokens", Value::Num(max_out as f64))
             .with("timeout", Value::Num(self.config.model_timeout_secs as f64)))
     }
 
@@ -770,6 +792,7 @@ impl Agent {
         // Paths the agent has read or written in this run (the causal rule's evidence).
         let mut known_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
         let (mut empty_replies, mut plan_refusals) = (0u32, 0u32);
+        let mut guard = crate::loop_guard::LoopGuard::new();
         for (kind, msgs) in complete_exchanges(history) {
             run.transcript.extend(msgs.iter().cloned());
             units.push(Unit::new(format!("u{}", units.len()), msgs, kind));
@@ -778,6 +801,11 @@ impl Agent {
         units.push(Unit::new(format!("u{}", units.len()), vec![first], if units.is_empty() { Kind::Task } else { Kind::History }));
         run.outcome = Outcome::MaxStepsReached;
         let mut scale = 1.0f64;
+        // Adaptive output: the allocation starts at the configured value and doubles (up to the ceiling) each time a
+        // reply is cut off. `partial` holds the text already received from cut-off replies of this answer.
+        let ceiling = self.config.output_ceiling.max(self.config.max_output_tokens);
+        let mut out_alloc = self.config.max_output_tokens.min(ceiling);
+        let (mut continuations, mut partial) = (0u32, String::new());
 
         'steps: for step in 1..=self.config.max_steps {
             if cancel.load(Ordering::SeqCst) {
@@ -796,7 +824,7 @@ impl Agent {
                 break;
             }
             self.emit(&run_id, "agent.step.started", Value::obj().with("step", Value::Num(step as f64)));
-            let request = match self.build_request(&units, &run_id, step, run.plan.as_ref(), scale) {
+            let request = match self.build_request(&units, &run_id, step, run.plan.as_ref(), scale, out_alloc) {
                 Ok(r) => r,
                 Err(o) => {
                     run.outcome = o;
@@ -820,7 +848,7 @@ impl Agent {
                         input_tokens: reply.input_tokens,
                         output_tokens: reply.output_tokens,
                         cached_tokens: reply.cached_tokens,
-                        reserved_output: self.config.max_output_tokens as u64,
+                        reserved_output: out_alloc as u64,
                         budget_tokens: self.config.context_budget_tokens,
                         scale,
                     },
@@ -860,6 +888,43 @@ impl Agent {
             );
             let mut rec = StepRecord { step, model: reply.model.clone(), model_changed: reply.model_changed, input_tokens: tin, output_tokens: tout, tool_calls: Vec::new() };
 
+            // Output cut-off (finish_reason = length). Valid partial text is kept and the answer is continued in a new
+            // request with a larger allocation. A tool call cut off mid-arguments is never run (its JSON cannot be
+            // trusted, and nothing completed is repeated): the model is asked to redo it smaller. When the allowed number
+            // of continuations is used up the run ends and reports the truncation instead of claiming success.
+            if reply.finish_reason == "length" && continuations < self.config.max_continuations {
+                let cut_call = !reply.tool_calls.is_empty();
+                if cut_call || !reply.text.trim().is_empty() || reply.text.is_empty() {
+                    continuations += 1;
+                    let bigger = (out_alloc.saturating_mul(2)).min(ceiling);
+                    self.emit(
+                        &run_id,
+                        "agent.output.continued",
+                        Value::obj()
+                            .with("step", Value::Num(step as f64))
+                            .with("attempt", Value::Num(continuations as f64))
+                            .with("tool_call_cut", Value::Bool(cut_call))
+                            .with("allocation_before", Value::Num(out_alloc as f64))
+                            .with("allocation_after", Value::Num(bigger as f64)),
+                    );
+                    out_alloc = bigger;
+                    let nudge_text = if cut_call {
+                        "Your last reply was cut off by the output limit in the middle of a tool call, so that call was NOT run. Make the call again with less content in it (for a large file, write it in several smaller parts)."
+                    } else {
+                        "Your last reply was cut off by the output limit. Continue exactly where you stopped; do not repeat what you already wrote."
+                    };
+                    if !cut_call {
+                        partial.push_str(&reply.text);
+                    }
+                    let draft = message("assistant", if reply.text.trim().is_empty() { "(cut off)" } else { &reply.text });
+                    let nudge = message("user", nudge_text);
+                    run.transcript.push(draft.clone());
+                    run.transcript.push(nudge.clone());
+                    units.push(Unit::new(format!("u{}", units.len()), vec![draft, nudge], Kind::History));
+                    run.steps.push(rec);
+                    continue 'steps;
+                }
+            }
             if reply.tool_calls.is_empty() && reply.text.trim().is_empty() && reply.finish_reason != "length" {
                 empty_replies += 1;
                 self.emit(&run_id, "agent.model.empty_reply", Value::obj().with("step", Value::Num(step as f64)).with("count", Value::Num(empty_replies as f64)));
@@ -881,7 +946,7 @@ impl Agent {
                 // Final-answer gate: a plan is a contract, so the model may not close the run claiming it is done while steps
                 // the harness can verify are still unverified. It is sent back to finish, amend the plan, or say plainly what
                 // was not done; if it still ends, the harness appends the facts itself so the answer cannot overstate.
-                let mut text = reply.text.clone();
+                let mut text = format!("{}{}", partial, reply.text);
                 if let Some(c) = ctl.as_ref().filter(|c| c.mode != crate::controller::Enforcement::Off) {
                     let open = c.unfinished_changing(&|t| self.needs_plan(t));
                     if !open.is_empty() && reply.finish_reason != "length" {
@@ -904,6 +969,12 @@ impl Agent {
                         self.emit(&run_id, "agent.final.unverified", Value::obj().with("unverified", Value::Num(open.len() as f64)));
                         run.unverified_steps = open;
                     }
+                }
+                if reply.finish_reason == "length" {
+                    text = format!("{}
+
+[Harness notice: this answer was cut off by the model's output limit after {} continuation(s) and is incomplete.]", text.trim_end(), continuations);
+                    self.emit(&run_id, "agent.output.truncated_final", Value::obj().with("continuations", Value::Num(continuations as f64)));
                 }
                 run.transcript.push(message("assistant", &text));
                 run.final_text = text;
@@ -1012,6 +1083,13 @@ impl Agent {
                 } else if !self.tool_visible(&c.tool_id) {
                     self.emit(&run_id, "agent.tool.not_loaded", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
                     Fate::Refused(CallOutcome::Skipped(format!("'{}' is not loaded, so it cannot be called yet. next: call discover_capabilities with action=load and id=\"{}\" (action=search first if you are unsure it exists); loading gives you its schema and usage skill together.", c.tool_id, c.tool_id)))
+                } else if let Some(note) = self.already_loaded_note(c) {
+                    // A tool that is already loaded is available: it is used, not discovered again.
+                    self.emit(&run_id, "agent.discovery.avoided", Value::obj().with("step", Value::Num(step as f64)));
+                    Fate::Refused(CallOutcome::Skipped(note))
+                } else if let Some(why) = guard.check(&c.tool_id, &call_key(c)) {
+                    self.emit(&run_id, "agent.loop.no_progress", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
+                    Fate::Refused(CallOutcome::Skipped(why))
                 } else if failures.get(&call_key(c)).copied().unwrap_or(0) >= MAX_SAME_FAILURES {
                     self.emit(&run_id, "agent.tool.repeat_blocked", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
                     Fate::Refused(CallOutcome::Skipped(format!("this exact call has already failed {} times; repeating it cannot succeed. Change the approach (different arguments or a different tool), or tell the person what is blocking you.", MAX_SAME_FAILURES)))
@@ -1126,6 +1204,11 @@ impl Agent {
                     self.checkpoint(ctl);
                 }
                 let (text, status) = self.render_result(outcome);
+                if let Some(c) = calls.iter().find(|c| &c.id == id) {
+                    if matches!(outcome, CallOutcome::Finished(_)) {
+                        guard.record(&call_key(c), &text, self.needs_plan(&c.tool_id));
+                    }
+                }
                 self.emit(
                     &run_id,
                     "agent.tool.result",
