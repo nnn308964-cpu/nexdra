@@ -109,12 +109,7 @@ impl SessionToolMemory {
 
     /// The slot to give up: lowest use count first (LFU), the oldest last use among those (LRU).
     fn victim(&self) -> Option<usize> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| s.as_ref().map(|r| (i, r.uses, r.last_used)))
-            .min_by_key(|&(_, uses, last)| (uses, last))
-            .map(|(i, _, _)| i)
+        self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|r| (i, r.uses, r.last_used))).min_by_key(|&(_, uses, last)| (uses, last)).map(|(i, _, _)| i)
     }
 
     /// Looks a reference up by canonical tool id or by session reference id (`T01`). Counts a hit or a miss.
