@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_update as tu  # noqa: E402  (its path set-up makes nexdra_update importable)
 import nexdra_update as nu  # noqa: E402
 
-REAL_UPDATER = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nexdra_update.py"), encoding="utf-8", newline="").read()
+REAL_UPDATER = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nexdra_update.py"), encoding="utf-8").read()
 
 
 def with_updater(files: dict, updater: str) -> dict:
@@ -82,7 +82,7 @@ class UpdateModeBasics(tu.Env):
             res = nu.cmd_apply(self.inst, a)
             print(nu.render("apply", res))
         out = buf.getvalue()
-        for text in ("NEXDRA UPDATE MODE", "Do not close this window", "Backing up the files", "Installing the new files", "UPDATE MODE ENDED", "WHAT HAPPENS NEXT", "Restart every Nexdra window", "nexdra update rollback"):
+        for text in ("NEXDRA UPDATE MODE", "Do not close this window", "Backing up the files", "Installing the new files", "UPDATE MODE ENDED", "WHAT HAPPENS NEXT", "Restart every OTHER Nexdra window", "nexdra update rollback"):
             self.assertIn(text, out)
         self.assertIn("REBUILD the runtime", out, "src/lib.rs is a Rust file in v2")
 

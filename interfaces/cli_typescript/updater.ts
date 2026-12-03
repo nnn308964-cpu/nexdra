@@ -52,6 +52,57 @@ export function runUpdateInteractive(args: string[], env: NodeJS.ProcessEnv = pr
   return spawnSync(py, [UPDATER, "--root", INSTALL_ROOT, ...args], { stdio: "inherit", env }).status ?? 2;
 }
 
+export type ModeStatus = { phase: string; done: number; total: number };
+
+/** The running update's phase and progress, read from its marker: any other Nexdra window can show the same bar. Null when no update is running. */
+export function updateModeStatus(root: string = INSTALL_ROOT): ModeStatus | null {
+  try {
+    if (updateModeNotice(root) === null) return null;
+    const m = JSON.parse(readFileSync(join(root, ".nexdra-install", "update-mode.json"), "utf8"));
+    return { phase: String(m.phase ?? "updating"), done: Number(m.done ?? 0), total: Number(m.total ?? 0) };
+  } catch {
+    return null;
+  }
+}
+
+/** The overlay lines of the update screen: the phase, a bar when the step has a size, and what the person must not do. */
+export function updateScreenLines(st: ModeStatus, width: number): string[] {
+  const n = Math.max(10, Math.min(width - 14, 50));
+  const pct = st.total > 0 ? Math.min(100, Math.floor((100 * st.done) / st.total)) : -1;
+  const bar = pct >= 0 ? `[${"#".repeat(Math.floor((n * pct) / 100))}${"-".repeat(n - Math.floor((n * pct) / 100))}] ${String(pct).padStart(3)}%` : "working...";
+  return [st.phase, bar, "", "Do not close this window or turn the device off.", "Requests are paused until the update ends."];
+}
+
+/** Whether the person wants Nexdra opened by itself after an update (default yes; `after_update.start: false` in update.json turns it off). */
+export function autoStartEnabled(cfgDir: string | null): boolean {
+  try {
+    if (!cfgDir) return true;
+    const f = join(cfgDir, "update.json");
+    if (!existsSync(f)) return true;
+    return JSON.parse(readFileSync(f, "utf8")).after_update?.start !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** True when an update was installed at or after `sinceSec` (seconds since the epoch), judged from the updater's own history. */
+export function updateAppliedSince(sinceSec: number, env: NodeJS.ProcessEnv = process.env): boolean {
+  try {
+    const r = runUpdate(["--json", "history"], env);
+    const last = (JSON.parse(r.text.split("\n").filter(Boolean).pop() ?? "{}").history ?? []).at(-1);
+    return !!last && Number(last.at) >= sinceSec && last.stage !== "updater";
+  } catch {
+    return false;
+  }
+}
+
+/** Opens the (updated) Nexdra in this terminal and returns its exit code: on Linux, macOS and Termux the package launcher, which lets the
+ * Bootloader rebuild a stale runtime first; on Windows the terminal interface directly. */
+export function relaunchNexdra(): number {
+  const cmd = process.platform === "win32" ? [process.execPath, join(INSTALL_ROOT, "interfaces", "cli_typescript", "nexdra.ts")] : ["sh", join(INSTALL_ROOT, "nexdra")];
+  return spawnSync(cmd[0], cmd.slice(1), { stdio: "inherit", cwd: process.cwd() }).status ?? 1;
+}
+
 /** The one-line notice shown at start when the person opted in (`update notify on`): null when off, offline, fresh or up to date.
  * Reuses a check made in the last 12 hours, so it makes at most one small request per half day; it never installs anything. */
 export function startupNotice(cfgDir: string, env: NodeJS.ProcessEnv = process.env): string | null {

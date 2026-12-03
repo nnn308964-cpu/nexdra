@@ -76,8 +76,9 @@ def encode(msg):
 class Module:
     """Minimal request loop: register handlers with @module.method("name") and call serve()."""
 
-    def __init__(self, module_id):
+    def __init__(self, module_id, enforce_size=True):
         self.module_id = module_id
+        self.enforce_size = enforce_size  # False only for a test fixture that must misbehave on purpose
         self._handlers = {}
         self._stdout = None
 
@@ -127,7 +128,7 @@ class Module:
                 try:
                     result = self._handlers[method](params)
                     size = len(encode({"kind": "response", "id": mid, "result": result}).encode("utf-8"))
-                    if size > MAX_MESSAGE_BYTES:
+                    if size > MAX_MESSAGE_BYTES and self.enforce_size:
                         # The host refuses a line above the limit and drops the connection; say so in a way it can show.
                         self._error(mid, "response_too_large", "the result is %d bytes and one message may not exceed %d; ask for less (a filter, a provider, a limit)" % (size, MAX_MESSAGE_BYTES))
                         continue

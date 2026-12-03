@@ -10,7 +10,7 @@ import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderDiff, renderEvent, renderPlan, type HostLine } from "../render.ts";
-import { updateModeNotice } from "../updater.ts";
+import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
@@ -55,6 +55,9 @@ export class Workspace {
   private suggestIdx = 0;
   /** True after Esc or after Enter inserted a command: the menu stays closed until the line is edited again. */
   private menuClosed = false;
+  /** An update is running in another process: its phase and progress bar are shown as an overlay until it ends. */
+  private updating = false;
+  private modeTimer: ReturnType<typeof setInterval> | undefined;
   /** The single in-place activity line of the compact view, and whether the monitor feeds it yet. */
   private activityMsg: ChatMessage | null = null;
   private narrationHooked = false;
@@ -189,7 +192,10 @@ export class Workspace {
     inp.on("data", onData);
     inp.on("end", onEnd);
     inp.resume();
+    this.modeTimer = setInterval(() => this.pollUpdateMode(), 700);
+    this.modeTimer.unref?.();
     this.detach = () => {
+      if (this.modeTimer) clearInterval(this.modeTimer);
       if (hold) clearTimeout(hold);
       inp.off("data", onData);
       inp.off("end", onEnd);
@@ -199,6 +205,24 @@ export class Workspace {
         /* terminal gone */
       }
     };
+  }
+
+  /** Shows the update screen (phase and progress bar) while another process is updating this install, and says when it ended. It never
+   * replaces an approval or a question that is waiting for the person. */
+  private pollUpdateMode(): void {
+    const st = updateModeStatus();
+    if (st) {
+      if (this.approval || this.qstate || this.inbox) return;
+      const { cols } = this.screen.size();
+      this.updating = true;
+      this.view.overlay = { title: "UPDATE MODE", lines: updateScreenLines(st, cols - 8), style: "warn" };
+      this.requestDraw();
+    } else if (this.updating) {
+      this.updating = false;
+      this.view.overlay = undefined;
+      this.system("The update has ended. Restart Nexdra to use the new version (a rebuild may be needed: see `nexdra update status`).", "info");
+      this.requestDraw();
+    }
   }
 
   private finish(code: number): void {

@@ -6,7 +6,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "protocols", "sdk", "python"))
 from nexdra_protocol import Module  # noqa: E402
 
-m = Module("fixture-python")
+m = Module("fixture-python", enforce_size=False)  # the fixture must send an oversized line on purpose (kernel protocol test)
 
 
 @m.method("echo")

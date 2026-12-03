@@ -17,12 +17,12 @@ import nexdra_update as nu  # noqa: E402
 OWNERSHIP = json.dumps({"user_zones": ["local/**", ".nexdra-portable/**", ".nexdra-install/**", "target/**"], "not_installed": [".github/**"], "rebuild_triggers": ["*.rs", "Cargo.toml"]})
 
 
-def make_zip(files: dict, wrap: str = "owner-repo-abc123") -> bytes:
+def make_zip(files: dict, wrap: str = "owner-repo-abc123", exec_names=()) -> bytes:
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w") as z:
         for name, data in files.items():
             info = zipfile.ZipInfo((wrap + "/" if wrap else "") + name)
-            info.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
+            info.external_attr = (0o755 if name in exec_names else 0o644) << 16  # nothing is executable unless a test says so
             z.writestr(info, data)
     return b.getvalue()
 
@@ -62,10 +62,10 @@ class Env(unittest.TestCase):
             with open(p, "w", newline="") as f:
                 f.write(data)
 
-    def zip_of(self, files, name="up.zip") -> str:
+    def zip_of(self, files, name="up.zip", exec_names=()) -> str:
         p = os.path.join(self.tmp, name)
         with open(p, "wb") as f:
-            f.write(make_zip(files))
+            f.write(make_zip(files, exec_names=exec_names))
         return p
 
     def args(self, **kw):
@@ -130,7 +130,7 @@ class Apply(Env):
             self.skipTest("no executable bit on Windows")
         f = v2()
         f["run.sh"] = "#!/bin/sh\necho 2\n"
-        nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(f)))
+        nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(f, exec_names=("run.sh",))))
         self.assertTrue(os.stat(os.path.join(self.root, "run.sh")).st_mode & 0o100)
 
     def test_dry_run_changes_nothing(self):

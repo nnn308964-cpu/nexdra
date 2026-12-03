@@ -520,15 +520,14 @@ def cmd_sign(inst, args) -> dict:
     import base64
     tree = walk_tree(inst.root, inst.policy)
     digest = tree_digest(tree)
-    sig = _run_openssl(["pkeyutl", "-sign", "-rawin", "-inkey", args.key, "-in", "/dev/stdin"], digest.encode("ascii")) if os.name != "nt" else None
-    if sig is None:
-        tmp = tempfile.mkdtemp(prefix="nx-sign-")
-        try:
-            df = os.path.join(tmp, "d")
-            open(df, "wb").write(digest.encode("ascii"))
-            sig = _run_openssl(["pkeyutl", "-sign", "-rawin", "-inkey", args.key, "-in", df])
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+    tmp = tempfile.mkdtemp(prefix="nx-sign-")  # a real file: OpenSSL cannot sign Ed25519 from a pipe (it must read the input twice)
+    try:
+        df = os.path.join(tmp, "d")
+        with open(df, "wb") as f:
+            f.write(digest.encode("ascii"))
+        sig = _run_openssl(["pkeyutl", "-sign", "-rawin", "-inkey", args.key, "-in", df])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     out = os.path.join(inst.root, *SIGNATURE_FILE.split("/"))
     write_json(out, {"format": 1, "algorithm": "ed25519", "tree_sha256": digest, "signature": base64.b64encode(sig).decode("ascii"), "files": len(tree)})
     return {"signed": SIGNATURE_FILE, "tree_sha256": digest, "files": len(tree), "note": "Commit update/signature.json together with the files it covers; any later change to a system file invalidates it."}
@@ -562,10 +561,11 @@ class UpdateMode:
         self.width = max(30, min(shutil.get_terminal_size((70, 20)).columns - 2, 70))
         self.line_open = False
         self.failed = False
+        self.done_n, self.total_n, self.last_write, self.last_note = 0, 0, 0.0, 0.0
 
     def __enter__(self):
         os.makedirs(self.inst.dir, exist_ok=True)
-        write_json(self.file, {"pid": os.getpid(), "started": now(), "phase": "starting", "version": self.inst.version()})
+        self._write_marker("starting")
         if self.enabled:
             bar = "=" * self.width
             print("%s\n %s\n %s\n %s\n%s" % (bar, self.title, "Do not close this window or turn the device off.", "Nexdra accepts no new requests until this ends.", bar))
@@ -593,11 +593,37 @@ class UpdateMode:
         if self.current and self.enabled:
             print("  [ok] %s" % self.current)
         self.current = name
-        write_json(self.file, {"pid": os.getpid(), "started": now(), "phase": name, "version": self.inst.version()})  # also refreshes the marker's age
+        self.done_n = self.total_n = 0
+        self._write_marker(name)  # also refreshes the marker's age
         if self.enabled:
             print("  [..] %s" % name)
 
+    def _write_marker(self, phase: str = None) -> None:
+        """The marker carries the phase and the progress, so another Nexdra window can show the same bar."""
+        write_json(self.file, {"pid": os.getpid(), "started": now(), "phase": phase or self.current, "done": self.done_n, "total": self.total_n, "version": self.inst.version()})
+        self.last_write = time.time()
+
+    def touch(self) -> None:
+        """Keeps the marker fresh during a long step (a build) without printing anything."""
+        if time.time() - self.last_write > 5:
+            self._write_marker()
+
+    def note_line(self, text: str) -> None:
+        """A status line that is redrawn in place on a terminal and printed rarely otherwise (for a build's output)."""
+        if not self.enabled:
+            return
+        if self.tty:
+            sys.stdout.write("\r" + "       " + text[: self.width - 8].ljust(self.width - 8))
+            sys.stdout.flush()
+            self.line_open = True
+        elif time.time() - self.last_note > 20:
+            print("       " + text)
+            self.last_note = time.time()
+
     def progress(self, done: int, total: int) -> None:
+        self.done_n, self.total_n = done, total
+        if time.time() - self.last_write > 0.4 or done >= total:
+            self._write_marker()
         if not self.enabled or not self.tty:
             return
         n = max(self.width - 22, 10)
@@ -1191,6 +1217,101 @@ def cmd_diff(inst: Install, args) -> dict:
     return _with_archive(inst, args, st, run)
 
 
+# ---- after the update: rebuild what changed, then open Nexdra ----------------------------------------------------
+
+RUN_PROCESS = None  # tests replace this; None means subprocess
+IS_WINDOWS = os.name == "nt"
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def after_update_settings(inst: "Install", args) -> dict:
+    """Whether to rebuild and whether to open Nexdra when an update ends. Both default to ON; the person's own `<config>/update.json`
+    (`"after_update": {"rebuild": false, "start": false}`) and the flags `--no-rebuild` / `--no-start` turn them off."""
+    mine = ((read_json(os.path.join(inst.cfg, "update.json"), {}) or {}).get("after_update") or {})
+    return {"rebuild": bool(mine.get("rebuild", True)) and not getattr(args, "no_rebuild", False),
+            "start": bool(mine.get("start", True)) and not getattr(args, "no_start", False)}
+
+
+def launch_command(root: str, osname: str = None) -> list:
+    """The command that opens Nexdra from this install. On Linux, macOS and Termux that is the package launcher, which hands over to the
+    Bootloader: the Bootloader notices that the source changed, rebuilds with its own progress board and then starts Nexdra. On Windows
+    (which has no Bootloader) the terminal interface is started directly with Node."""
+    osname = osname or ("nt" if IS_WINDOWS else "posix")
+    if osname == "nt":
+        return ["node", os.path.join(root, "interfaces", "cli_typescript", "nexdra.ts")]
+    return ["sh", os.path.join(root, "nexdra")]
+
+
+def build_runtime(inst: "Install", ui) -> dict:
+    """Windows only (the Bootloader does this on the other systems): `cargo build --release -p nexdra-host`, with a live count of what is
+    being compiled. The update mode marker is refreshed while it runs. Returns {"ok": bool, ...}; a failed build never undoes the update."""
+    import subprocess
+    cargo = os.environ.get("NEXDRA_CARGO") or shutil.which("cargo")
+    if not cargo:
+        return {"ok": False, "why": "cargo (Rust) is not installed or not on PATH, so the runtime could not be rebuilt. Install Rust, then run: cargo build --release -p nexdra-host"}
+    ui.phase("Rebuilding the runtime (this can take several minutes)")
+    env = dict(os.environ, CARGO_TERM_COLOR="never")
+    tail, compiled = [], 0
+    try:
+        p = subprocess.Popen([cargo, "build", "--release", "-p", "nexdra-host"], cwd=inst.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", env=env)
+        for line in p.stdout:
+            tail = (tail + [line.rstrip()])[-25:]
+            if line.lstrip().startswith("Compiling"):
+                compiled += 1
+                ui.note_line("compiling %s  (%d done)" % (line.split()[1] if len(line.split()) > 1 else "", compiled))
+            ui.touch()
+        code = p.wait()
+    except KeyboardInterrupt:
+        p.kill()
+        raise
+    except OSError as e:
+        return {"ok": False, "why": "could not start cargo: %s" % e}
+    if code != 0:
+        return {"ok": False, "why": "the build failed (cargo exit %d). The update itself is installed; fix the problem and run: cargo build --release -p nexdra-host" % code, "tail": tail[-12:]}
+    return {"ok": True, "crates": compiled}
+
+
+def finish_after_update(inst: "Install", res: dict, args, ui) -> dict:
+    """Runs inside update mode, after the files and the health check. Rebuilds on Windows when source changed. On the other systems the
+    Bootloader rebuilds when Nexdra is opened, so this only records that it will. Adds `rebuild` and `will_start` to the result."""
+    res["rebuild"] = {"needed": bool(res.get("needs_rebuild")), "by": "none"}
+    if not getattr(args, "auto_after", False):  # only the command line does this; library callers and tests never build or launch anything
+        res["will_start"] = False
+        return res
+    s = after_update_settings(inst, args)
+    if res.get("needs_rebuild") and s["rebuild"]:
+        if IS_WINDOWS:
+            r = build_runtime(inst, ui)
+            res["rebuild"].update({"by": "cargo", **r})
+            if r["ok"]:
+                try:
+                    os.remove(os.path.join(inst.dir, "pending.json"))
+                except OSError:
+                    pass
+        else:
+            res["rebuild"]["by"] = "bootloader"  # `sh nexdra` rebuilds a stale runtime before it starts
+    interactive = _interactive() and not getattr(args, "json_output", False)
+    failed = res["rebuild"].get("by") == "cargo" and not res["rebuild"].get("ok")
+    res["will_start"] = bool(s["start"] and interactive and not failed and not getattr(args, "handoff", False))
+    return res
+
+
+def open_nexdra(inst: "Install") -> int:
+    """Opens the updated Nexdra in this terminal (the update has already ended). Returns its exit code."""
+    import subprocess
+    cmd = launch_command(inst.root)
+    runner = RUN_PROCESS or subprocess.call
+    try:
+        return int(runner(cmd, cwd=inst.root))
+    except OSError as e:
+        print("Could not open Nexdra automatically (%s). Start it yourself." % e)
+        return 1
+
+
 UPDATER_CODE = "update/nexdra_update.py"
 
 
@@ -1255,6 +1376,8 @@ def cmd_apply(inst: Install, args) -> dict:
             cache = os.path.join(inst.dir, "cache")
             if os.path.isdir(cache):
                 shutil.rmtree(cache, ignore_errors=True)  # the snapshot is not needed any more
+        if res.get("applied") and not handoff and not args.dry_run:
+            finish_after_update(inst, res, args, ui)  # may rebuild (Windows); decides whether Nexdra is opened afterwards
         if mode:
             mode.finish([])
         return res
@@ -1528,12 +1651,23 @@ def render(cmd: str, d: dict) -> str:
             L.append("Backup: %s" % d["backup"])
             L.append("")
             L.append("WHAT HAPPENS NEXT")
+            rb = d.get("rebuild") or {}
             L.append("  1. Update mode has ended: Nexdra accepts requests again.")
-            L.append("  2. Restart every Nexdra window that is open: they still run the old code.")
+            L.append("  2. Restart every OTHER Nexdra window that is open: it still runs the old code.")
+            n = 3
             if d.get("needs_rebuild"):
-                L.append("  3. REBUILD the runtime first (source files changed): Bootloader `rebuild`, or: cargo build --release -p nexdra-host")
-                L.append("     Nexdra reminds you at start-up until it is rebuilt.")
-            L.append("  %d. To undo this update: nexdra update rollback" % (4 if d.get("needs_rebuild") else 3))
+                if rb.get("by") == "cargo" and rb.get("ok"):
+                    L.append("  %d. The runtime was REBUILT for you (%d crate(s))." % (n, rb.get("crates", 0)))
+                elif rb.get("by") == "cargo":
+                    L.append("  %d. The runtime could NOT be rebuilt: %s" % (n, rb.get("why", "")))
+                    L += ["       " + t for t in rb.get("tail", [])[-6:]]
+                elif rb.get("by") == "bootloader":
+                    L.append("  %d. The runtime must be rebuilt (source files changed). Opening Nexdra does it: the Bootloader rebuilds first, then starts." % n)
+                else:
+                    L.append("  %d. REBUILD the runtime before using it (source files changed): Bootloader `rebuild`, or: cargo build --release -p nexdra-host" % n)
+                L.append("     Nexdra reminds you at every start until it is rebuilt.")
+                n += 1
+            L.append("  %d. To undo this update: nexdra update rollback" % n)
             if d.get("changelog"):
                 L.append("")
                 L.append("What's new:")
@@ -1599,6 +1733,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--dry-run", action="store_true")
             sp.add_argument("--allow-downgrade", action="store_true")
             sp.add_argument("--allow-git", action="store_true")
+            sp.add_argument("--no-rebuild", action="store_true", help="do not rebuild the runtime after the update")
+            sp.add_argument("--no-start", action="store_true", help="do not open Nexdra after the update")
             sp.add_argument("--handoff", action="store_true", help=argparse.SUPPRESS)
             sp.add_argument("--meta-sha", default="", help=argparse.SUPPRESS)
             sp.add_argument("--meta-ref", default="", help=argparse.SUPPRESS)
@@ -1632,6 +1768,8 @@ def main(argv=None) -> int:
         return 0
     inst = Install(args.root)
     args.ui = not args.json  # the update-mode screen is for people; --json callers get one JSON line
+    args.json_output = args.json
+    args.auto_after = True  # the command line rebuilds and opens Nexdra after an update (unless told not to)
     try:
         res = COMMANDS[args.cmd](inst, args)
         code = 1 if (args.cmd == "verify" and not res.get("clean")) or (args.cmd == "selftest" and not res.get("ok")) else 0
@@ -1642,11 +1780,15 @@ def main(argv=None) -> int:
         print("error: the download is not a valid archive (%s)" % e)
         return 2
     print(json.dumps(res) if args.json else render(args.cmd, res))
-    if args.cmd == "apply" and res.get("applied") and not args.json and not getattr(args, "handoff", False) and sys.stdin.isatty() and sys.stdout.isatty():
-        try:
-            input("Press Enter to return. ")
-        except (EOFError, KeyboardInterrupt):
-            pass
+    if args.cmd == "apply" and res.get("applied") and not args.json and not getattr(args, "handoff", False):
+        if res.get("will_start"):
+            print("Opening the updated Nexdra...")
+            return open_nexdra(inst)
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            try:
+                input("Press Enter to return. ")
+            except (EOFError, KeyboardInterrupt):
+                pass
     return code
 
 

@@ -80,6 +80,31 @@ unzip nexdra-0.15.0-alpha.zip && cd nexdra-0.15.0
 sh START-NEXDRA-UNIX.sh        # or: sh nexdra   (builds on first use, then starts)
 ```
 
+### Getting the source
+
+There are three ways to clone the repository. They download exactly the same files; they differ in how you **authenticate**, which
+matters only when you push, use a private fork, or sit behind a restrictive network.
+
+```sh
+git clone https://github.com/nnn308964-cpu/nexdra.git        # 1. HTTPS
+git clone git@github.com:nnn308964-cpu/nexdra.git           # 2. SSH
+gh repo clone nnn308964-cpu/nexdra                           # 3. GitHub CLI
+```
+
+| | HTTPS | SSH | `gh repo clone` |
+|---|---|---|---|
+| What you need | Only `git` | `git` and an SSH key added to your GitHub account | The GitHub CLI (`gh`), signed in with `gh auth login` |
+| Reading this public repository | Works with no account or setup | Needs the SSH key set up first, even to read | Needs `gh auth login` first (it asks GitHub about the repository before cloning) |
+| Pushing | Asks for your username and a **personal access token** (not your password); a credential manager can remember it | Uses the key; no password or token prompts afterwards | Uses the protocol `gh` is configured for (HTTPS by default) and its stored login |
+| Network | Port 443, passes almost every firewall and proxy | Port 22, blocked on some networks and hotspots | Same as the protocol it uses |
+| Forks | You add `upstream` yourself | You add `upstream` yourself | If you clone **your fork**, it sets `upstream` for you |
+| Best for | Trying Nexdra, CI, read-only use, Termux without keys | Contributors who push often | Contributors who already use `gh` (pull requests, issues) |
+
+On Termux, `pkg install git` (and `pkg install gh` for the third way). **A clone is a git checkout, so you update it with `git pull`**; the
+built-in updater (`nexdra update`) is for installs from the zip and refuses to touch a git checkout (see [docs/UPDATES.md](docs/UPDATES.md)).
+Do not edit system files in a copy you want to keep updated; make changes in your own fork and follow it with
+`nexdra update source set yourname/nexdra`.
+
 From a source checkout you can also build and install by hand:
 
 ```sh

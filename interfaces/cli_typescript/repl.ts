@@ -13,9 +13,9 @@ import { pick, readLine, readSecret, type Terminal } from "./tui.ts";
 import type { HostLine } from "./render.ts";
 import { ActivityMonitor } from "./activity.ts";
 import { VIEWS, loadPrefs, savePrefs, type Prefs, type View } from "./prefs.ts";
-import { appendHistory } from "./history.ts";
+import { appendHistory, configDir } from "./history.ts";
 import { extensionsCommand, mcpCommand, skillsCommand } from "./extmgr.ts";
-import { runUpdate, runUpdateInteractive, updateModeNotice } from "./updater.ts";
+import { autoStartEnabled, relaunchNexdra, runUpdate, runUpdateInteractive, updateAppliedSince, updateModeNotice } from "./updater.ts";
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -554,8 +554,15 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
     const ok = await pick(s.term, "Install this update?", [{ label: "No, not now", value: false }, { label: "Yes, install it", value: true }]);
     if (!ok) return show("Nothing was changed.");
     // The update-mode screen draws its own progress bar, so the terminal is handed over for it.
-    const code = runUpdateInteractive(["apply", ...words.slice(1).filter((w) => w !== "--yes")]);
-    return show(code === 0 ? "Update finished. Restart Nexdra to use it." : "The update did not complete (see above).");
+    const started = Math.floor(Date.now() / 1000) - 1;
+    // `--no-start`: the updater must not open a second Nexdra inside this one; this session hands over below instead.
+    const code = runUpdateInteractive(["apply", "--no-start", ...words.slice(1).filter((w) => w !== "--yes")]);
+    if (code !== 0) return show("The update did not complete (see above).");
+    if (updateAppliedSince(started) && autoStartEnabled(configDir())) {
+      show("Opening the updated Nexdra (this window continues as the new one)...");
+      process.exit(relaunchNexdra());
+    }
+    return show("Update finished. Restart Nexdra to use it.");
   }
   const r = runUpdate([sub, ...words.slice(1).filter((w) => w !== "--yes")]);
   show(r.text || "(no output)");
