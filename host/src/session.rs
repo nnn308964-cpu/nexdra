@@ -497,9 +497,13 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             }
         }
     }
-    // Extensions that ship with Nexdra (MCP manager, device apps). NEXDRA_NO_BUNDLED=1 skips them.
+    // Extensions that ship with Nexdra (MCP manager, device apps) are OFF until the person turns them on: starting one is
+    // starting a program, which is a permission decision, and nothing should ask for it on every start. Turn them on with
+    // `/extensions bundled on` (writes `bundled: true` to extensions.json in the configuration directory) or NEXDRA_BUNDLED=1.
     let bundled = repo_root.join("capabilities").join("extensions").join("bundled");
-    if bundled.is_dir() && std::env::var("NEXDRA_NO_BUNDLED").map(|v| v.is_empty() || v == "0").unwrap_or(true) {
+    let bundled_on = std::env::var("NEXDRA_BUNDLED").map(|v| v == "1").unwrap_or(false)
+        || std::fs::read_to_string(rules_dir.join("extensions.json")).ok().and_then(|t| nexdra_kernel::json::parse(&t).ok()).and_then(|v| v.get("bundled").and_then(|b| b.as_bool())).unwrap_or(false);
+    if bundled.is_dir() && bundled_on {
         let (found, bad) = discover(&bundled);
         for (p, why) in bad {
             warn(&ui, &format!("bundled extension {} ignored: {}", p.display(), why));

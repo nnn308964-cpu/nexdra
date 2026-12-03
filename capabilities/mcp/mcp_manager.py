@@ -127,6 +127,30 @@ def installed(cfg=None):
     return out
 
 
+def bundled_file(cfg=None):
+    return os.path.join(cfg or config_dir(), "extensions.json")
+
+
+def bundled_enabled(cfg=None):
+    return bool((_read_json_or(bundled_file(cfg), {}) or {}).get("bundled"))
+
+
+def _read_json_or(path, default):
+    try:
+        return _read_json(path)
+    except (OSError, ValueError):
+        return default
+
+
+def set_bundled(on, cfg=None):
+    """Turns the extensions that ship with Nexdra on or off. They are off by default because starting a program is a permission
+    decision the person should make once, deliberately."""
+    data = _read_json_or(bundled_file(cfg), {}) or {}
+    data["bundled"] = bool(on)
+    _write_json(bundled_file(cfg), data)
+    return {"bundled": bool(on), "file": bundled_file(cfg), "note": "Restart Nexdra. You are asked to approve starting the extension's program." if on else "Restart Nexdra."}
+
+
 def installed_ids(cfg=None):
     return {i["id"] for i in installed(cfg)}
 
@@ -425,6 +449,8 @@ def main(argv):
             if len(rest) < 2:
                 raise ManagerError("usage: skill <name> <description>  (the skill text is read from standard input)")
             res = new_skill(rest[0], " ".join(rest[1:]), sys.stdin.read() or "# " + rest[0])
+        elif cmd == "bundled":
+            res = set_bundled(rest[:1] == ["on"]) if rest[:1] in (["on"], ["off"]) else {"bundled": bundled_enabled(), "file": bundled_file()}
         elif cmd == "apps":
             res = apps(running="--running" in rest, filter_text=" ".join(a for a in rest if a != "--running"))
         else:

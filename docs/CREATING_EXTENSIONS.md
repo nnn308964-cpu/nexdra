@@ -21,7 +21,9 @@ Nexdra reads your own extensions from its **configuration directory** (the same 
 | Workflows, agent cards | `<config>/workflows/…`, `<config>/agents/…` | yes |
 
 `--extensions DIR` still works and replaces the extensions folder for one run. Extensions that ship with Nexdra live in
-`capabilities/extensions/bundled/` and are always loaded (set `NEXDRA_NO_BUNDLED=1` to skip them).
+`capabilities/extensions/bundled/` and are **off by default**, because starting any program is a permission decision and nothing should ask on
+every start. Turn them on once with `/extensions bundled on` (it writes `bundled: true` to `extensions.json` in your configuration
+directory; `NEXDRA_BUNDLED=1` does the same for one run), restart, and approve starting the program.
 
 Inside Nexdra:
 
@@ -29,6 +31,7 @@ Inside Nexdra:
 |---|---|
 | `/extensions` | Lists installed extensions, MCP servers (and the variables they still need) and skills |
 | `/extensions remove <id>` | Deletes an installed extension |
+| `/extensions bundled [on\|off]` | Shows or switches the extensions that ship with Nexdra (the model's MCP/apps tools); off by default |
 | `/extensions apps [running] [text]` | Lists applications installed on this device (or running now) |
 | `/mcp` · `/mcp catalog` | Lists your MCP servers / the servers Nexdra knows how to configure |
 | `/mcp suggest <task>` | Finds catalog servers that fit a task |
@@ -38,7 +41,7 @@ Inside Nexdra:
 | `/skills` · `/skills new <name> <description> -- <text>` | Lists / creates a skill |
 | `/hooks list`, `/hooks disable --id ID --reason TEXT`, `/hooks enable --id ID` | Hooks |
 
-The model has the same abilities as tools (`mcp_suggest`, `mcp_add`, `mcp_scaffold`, `list_extensions`, `list_apps`), so you can
+With the bundled extensions on, the model has the same abilities as tools (`mcp_suggest`, `mcp_add`, `mcp_scaffold`, `list_extensions`, `list_apps`), so you can
 ask it "find an MCP server for my GitHub pull requests" or "make an MCP server that reads my notes". Adding or creating a server
 writes a file, so it asks for approval like any other change.
 

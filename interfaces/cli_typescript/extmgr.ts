@@ -124,6 +124,10 @@ export function extensionsCommand(say: Say, arg: string): void {
     const r = runManager(["remove", w[1]]);
     return say(r.ok ? `Removed "${r.data.removed}". Restart Nexdra to unload it.` : `error: ${r.data.error}`);
   }
+  if (w[0] === "bundled") {
+    const r = runManager(["bundled", ...w.slice(1, 2)]);
+    return say(r.ok ? `Bundled extensions (extension manager, device apps): ${r.data.bundled ? "ON" : "off"}.${r.data.note ? " " + r.data.note : ""}` : `error: ${r.data.error}`);
+  }
   if (w[0] === "apps") {
     const running = w.includes("--running") || w.includes("running");
     const r = runManager(["apps", ...(running ? ["--running"] : []), ...w.slice(1).filter((x) => x !== "--running" && x !== "running")]);
@@ -131,7 +135,7 @@ export function extensionsCommand(say: Say, arg: string): void {
     const d = r.data;
     return say(`${d.count} ${running ? "running program(s)" : "application(s)"} (method: ${d.method})${d.note ? "\n" + d.note : ""}\n` + (d.apps as Record<string, any>[]).slice(0, 60).map((a) => `  ${a.name}`).join("\n") + (d.count > 60 ? `\n  ... ${d.count - 60} more (filter with /extensions apps <text>)` : ""));
   }
-  if (w.length && w[0] !== "list") return say("Usage: /extensions [list|remove <id>|apps [running] [filter]]   (hooks: /hooks, MCP: /mcp, skills: /skills)");
+  if (w.length && w[0] !== "list") return say("Usage: /extensions [list|remove <id>|bundled [on|off]|apps [running] [filter]]   (hooks: /hooks, MCP: /mcp, skills: /skills)");
   const r = runManager(["list"]);
   say(r.ok ? renderList(r.data) + "\nHooks: /hooks list shows them and /hooks disable|enable switches one." : `error: ${r.data.error}`);
 }
