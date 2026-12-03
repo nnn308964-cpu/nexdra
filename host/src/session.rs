@@ -3,6 +3,8 @@
 
 use crate::intel::{self, IntelSetup};
 use crate::lock::StateLock;
+use crate::request_track::RequestTracker;
+use nexdra_request_runtime::lifecycle::RequestState;
 use crate::userconfig::UserConfig;
 use nexdra_agent_loop::{Agent, AgentConfig, CheckpointSink, Delta, ModuleModelClient, Outcome, PlanSink};
 use nexdra_extensions::{discover, ExtensionManager, HookRegistry, SkillRegistry, SkillTool};
@@ -171,6 +173,11 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             }),
         );
     }
+
+    // The request lifecycle (table C1 of the request runtime): this request is received, validated and accepted here; it ends as completed,
+    // cancelled or failed (also when this function returns early with an error). Every move is a `request.state` event.
+    let tracker = RequestTracker::begin(&format!("ureq_{}_{}", session, std::process::id()), bus.clone());
+    tracker.walk(&[RequestState::Validating, RequestState::Accepted]);
 
     // Execution trace for /thinking: real agent events only, one bounded file per conversation, pruned by age and count.
     let trace_file = {
@@ -746,7 +753,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             _ => {}
         }
     }
+    tracker.walk(&[RequestState::Understanding, RequestState::Planning, RequestState::Ready, RequestState::Running]);
     let run = agent.run_with_history(&history, &o.prompt, cancel);
+    tracker.finish(run.outcome.label());
     // Everything ACS issued for this session ends with it (delegations are never kept for a later session).
     engine.acs_end_session(&session);
     // A run that reached its end has nothing to resume; one that was cut off keeps its checkpoint for the next turn.
