@@ -14,3 +14,12 @@ package). Without a terminal and without `--mode`, nothing permanent is done.
 **Exit codes:** 64 + BOOT number (BOOT-005 → 69). `0` success, `2` usage.
 **Handoff:** Bootloader options before `--`, the person's own arguments after it, passed as positional parameters.
 Status: implemented for POSIX sh only (Linux/macOS/Termux paths); Bash and PowerShell tracks are not implemented.
+
+## `manifests/files.sha256` format (one contract for every reader)
+
+One entry per line: `<64 lowercase hex SHA-256><two spaces><relative path>`; blank lines and lines starting with `#` are ignored. The
+generator (`scripts/gen_manifests.sh`) builds each line itself and never copies the checksum tool's output. Fingerprints are those of the
+committed (LF) content, which is what every clone and update archive contains. Readers (POSIX Bootstrap, Rescue, PowerShell Bootstrap, the
+updater) accept the canonical form and the legacy `<hash> *<path>` of a binary-mode `sha256sum` identically; any other line is a **syntax
+error of the list** (reported as such, never as a missing file); paths must be relative, without `..`, `\`, or a leading `/`. Missing and
+changed files are reported separately. Tests: `tests/distribution/test_manifest_contract.py`.

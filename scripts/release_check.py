@@ -25,7 +25,7 @@ def version_mismatches(version):
             if m and m.group(1) != version:
                 out.append("%s has version %s but VERSION says %s" % (os.path.relpath(d, root) or ".", m.group(1), version))
     # The other places that state the version must agree with it too.
-    for rel, pattern in (("manifests/distribution.manifest", r"^version=(.+)$"), ("intelligence/nexdra_intel/http.py", r'^USER_AGENT_VERSION = "([^"]+)"')):
+    for rel, pattern in (("manifests/distribution.manifest", r"^version=(.+)$"),):
         path = os.path.join(root, rel)
         if os.path.exists(path):
             m = re.search(pattern, open(path).read(), re.M)
@@ -33,6 +33,11 @@ def version_mismatches(version):
                 out.append("%s states no version" % rel)
             elif m.group(1).strip() != version:
                 out.append("%s has version %s but VERSION says %s" % (rel, m.group(1).strip(), version))
+    # Documents do not state the version (VERSION is the one file that does): a hard-coded copy would go stale and touch every file at each release.
+    for rel in ("README.md", "ARCHITECTURE.md", "CONTRIBUTING.md", "ROADMAP.md", "SECURITY.md", "ALPHA_RELEASE_NOTES.md"):
+        path = os.path.join(root, rel)
+        if os.path.exists(path) and version in open(path, encoding="utf-8").read():
+            out.append("%s states the version %s: documents must not (the VERSION file is the only place; see scripts/set_version.sh)" % (rel, version))
     # Every release explains itself: updates/<VERSION>/OVERVIEW.md with real text (the updater refuses an update without it).
     notes = os.path.join(root, "updates", version, "OVERVIEW.md")
     if not os.path.isfile(notes):

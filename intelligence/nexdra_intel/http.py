@@ -48,7 +48,23 @@ def parse_retry_after(value) -> Optional[float]:
 
 
 USER_AGENT_PRODUCT = "Nexdra"
-USER_AGENT_VERSION = "0.15.2"  # kept equal to the VERSION file by a test
+
+def _read_version() -> str:
+    """The version is written in ONE file, VERSION at the root of the distribution; nothing else states it."""
+    import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    for rel in ("..", os.path.join("..", "..")):
+        try:
+            with open(os.path.join(here, rel, "VERSION"), encoding="utf-8") as f:
+                v = f.read().strip()
+            if v:
+                return v
+        except OSError:
+            pass
+    return "unknown"
+
+
+USER_AGENT_VERSION = _read_version()
 
 
 def user_agent() -> str:

@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-uire"
-version = "0.15.2"
+version.workspace = true
 edition = "2021"
 description = "Unified Intent & Routing Engine: shared intent contract, deterministic command fast path, trusted target resolution"
 publish = false

@@ -1,6 +1,6 @@
 # Update system architecture
 
-Status: Alpha 0.15.2. Implemented in `update/nexdra_update.py` (Python standard library only), configured by `update/ownership.json`
+Status: Alpha. Implemented in `update/nexdra_update.py` (Python standard library only), configured by `update/ownership.json`
 and `update/source.json`. User guide: [../UPDATES.md](../UPDATES.md).
 
 ## Goals and decisions

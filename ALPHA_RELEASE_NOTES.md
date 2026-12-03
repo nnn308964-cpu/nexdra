@@ -1,13 +1,13 @@
-# Nexdra 0.15.2 — Alpha Release Notes
+# Nexdra — Alpha Release Notes (current release)
 
-**Release:** Nexdra 0.15.2, channel **Alpha** (archive `nexdra-0.15.2-alpha.zip`). The authoritative version is the `VERSION`
+**Release:** the version in `VERSION`, channel **Alpha** (archive `nexdra-<version>-alpha.zip`). The authoritative version is the `VERSION`
 file; `nexdra version` prints it. Internal component versions (crate manifests, protocol and contract versions) are
 independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.md).
 
 > Alpha means: experimental, interfaces and file formats may change, no support or security-fix timeline, no independent
 > security review. Keep your work under version control and do not use it where loss or exposure is unacceptable.
 
-## New in 0.15.2
+## New in this release
 
 - **Update mode** for `nexdra update apply`: a progress screen, no new requests while files are replaced, an automatic health check that
   undoes a bad update, and a "what happens next" list with reminders that last until the runtime is rebuilt.

@@ -2,3 +2,7 @@
 resolver = "2"
 members = ["kernel", "runtime/tool_registry", "runtime/request_manager",
     "capabilities/dev_tools", "capabilities/builtin_tools", "state", "runtime/agent_loop", "orchestration", "capabilities/extensions", "capabilities/features", "host", "memory", "capabilities/memory_tools", "runtime/uire", "runtime/resources"]
+
+# The one place Cargo reads the version from; set it with scripts/set_version.sh (VERSION is the file you edit).
+[workspace.package]
+version = "0.15.3"

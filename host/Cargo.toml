@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-host"
-version = "0.15.2"
+version.workspace = true
 edition = "2021"
 description = "Host: wires kernel, state, tools, intelligence module, agent loop, orchestration and extensions into sessions"
 publish = false

@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-resources"
-version = "0.15.2"
+version.workspace = true
 edition = "2021"
 description = "Resource Abstraction Layer: registry, usage specifications, adapters, broker (execution boundary)"
 publish = false

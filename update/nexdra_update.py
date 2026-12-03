@@ -781,6 +781,48 @@ def _order_notes(names: list, prefix: str) -> list:
     return [first] + sorted(n for n in names if n != first)
 
 
+FILES_LIST = "manifests/files.sha256"
+
+
+def parse_files_list(text: str):
+    """The release's distribution list: lines `<64 lowercase hex><two spaces><path>`; the legacy ` *path` of a binary-mode sha256sum is read the
+    same way. Returns (entries, problems); a line that is neither is a syntax problem, never a 'missing file'."""
+    entries, problems = [], []
+    for n, line in enumerate(text.replace(chr(13) + chr(10), chr(10)).split(chr(10)), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        h, sep, rest = line.partition(" ")
+        if rest.startswith(" "):
+            path = rest[1:]
+        elif rest.startswith("*"):
+            path = rest[1:]
+        else:
+            problems.append("line %d is not 'hash, two spaces, path'" % n)
+            continue
+        if len(h) != 64 or any(c not in "0123456789abcdef" for c in h):
+            problems.append("line %d: the hash is not 64 lowercase hex digits" % n)
+            continue
+        try:
+            path = safe_rel(path)
+        except UpdateError:
+            problems.append("line %d: unsafe path %r" % (n, path))
+            continue
+        entries.append((h, path))
+    return entries, problems
+
+
+def list_problems(text: str, read) -> list:
+    """Checks a distribution list against the bytes `read(path)` returns (None = absent). The hashes are those of the list, never recomputed."""
+    entries, problems = parse_files_list(text)
+    for h, path in entries:
+        data = read(path)
+        if data is None:
+            problems.append("listed but absent: " + path)
+        elif hashlib.sha256(data).hexdigest() != h:
+            problems.append("does not match its published SHA-256: " + path)
+    return problems
+
+
 def read_notes(archive: "Archive", version: str) -> list:
     """The explanation that comes with an update: every `updates/<version>/*.md` of the snapshot, OVERVIEW.md first, as [(file name, text)].
     An update WITHOUT this folder, or with an empty OVERVIEW.md, is refused: nobody should install changes nobody explained."""
@@ -1184,6 +1226,11 @@ class Install:
         sig = verify_signature(archive, remote, trusted_keys(self.root, self.cfg), self.require_signature())
         new_version = archive.read("VERSION").decode("utf-8", "replace").strip()
         notes = read_notes(archive, new_version)  # an update that does not explain itself is refused
+        if FILES_LIST in archive.entries:  # a release whose own list does not match its own files is refused before anything is written
+            bad = list_problems(archive.read(FILES_LIST).decode("utf-8", "replace"), lambda p: archive.read(p) if p in archive.entries else None)
+            if bad:
+                raise UpdateError("UPDATE REFUSED: the release's %s does not match the files in the release (%d problem(s): %s). Nothing was changed. "
+                                  "This is a defect of the release, not of your installation." % (FILES_LIST, len(bad), "; ".join(bad[:3])))
         old_v, new_v = parse_version(self.version()), parse_version(new_version)
         if old_v and new_v and new_v < old_v and not allow_downgrade:
             raise UpdateError("the source has version %s, older than the installed %s. Use --allow-downgrade if you really mean it." % (new_version, self.version()))
@@ -1296,6 +1343,16 @@ class Install:
             return "%d file(s) are not what was written (%s)" % (len(bad), ", ".join(bad[:3]))
         if self.version() != version:
             return "VERSION says %s, expected %s" % (self.version(), version)
+        if FILES_LIST in expected and os.path.isfile(self.path(FILES_LIST)):
+            def disk(rel):
+                try:
+                    with open(self.path(rel), "rb") as f:
+                        return f.read()
+                except OSError:
+                    return None
+            bad = list_problems(disk(FILES_LIST).decode("utf-8", "replace"), disk)
+            if bad:
+                return "the installed files do not match the release's %s (%s)" % (FILES_LIST, "; ".join(bad[:3]))
         for rel in ("update/ownership.json", "update/source.json"):
             if os.path.exists(self.path(rel)) and read_json(self.path(rel)) is None:
                 return "%s is not valid JSON" % rel

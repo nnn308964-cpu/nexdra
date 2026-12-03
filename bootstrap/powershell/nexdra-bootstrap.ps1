@@ -22,7 +22,8 @@ function Test-NxFiles([string]$Root) {
     $list = Join-Path $Root 'manifests\files.sha256'
     if (-not (Test-Path -LiteralPath $list)) { return 'manifests/files.sha256 is missing (not verified)' }
     foreach ($line in Get-Content -LiteralPath $list) {
-        if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { continue }
+        if ($line -match '^\s*(#.*)?$') { continue }
+        if ($line -notmatch '^([0-9a-f]{64})(?:  | [*])(.+)$') { return 'malformed line in files.sha256 (expected: 64 lowercase hex digits, two spaces, path)' }
         $want = $Matches[1]; $rel = $Matches[2]
         if (-not (Test-NxRelPath $rel)) { return "unsafe path: $rel" }
         $p = Join-Path $Root ($rel -replace '/', '\')

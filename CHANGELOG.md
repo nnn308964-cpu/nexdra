@@ -5,6 +5,13 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.3 Alpha
+- **Fix: BOOT-005 / Rescue "20 files changed" (introduced in 0.15.1).** `manifests/files.sha256` had been generated on Windows: entries as `hash *name` and fingerprints of CRLF copies. `scripts/gen_manifests.sh` now builds each line itself (`<64 lowercase hex><two spaces><path>`), never copying the tool's output, and hashes the committed LF content. The POSIX Bootstrap, Rescue and both PowerShell scripts read one format (legacy ` *name` accepted, anything else is a list-syntax error); Rescue reports list syntax / missing / changed separately.
+- **Updater**: a release whose `manifests/files.sha256` does not match its own files is refused before anything is written, and the installed files are checked against it afterwards (a mismatch undoes the update). Repair of a damaged install: `update apply --discard-changes`.
+- **One place for the version**: `VERSION`. Documents no longer state it, crates use `[workspace.package]`, the Python user agent reads `VERSION`; `scripts/set_version.sh` updates the derived files; `release_check.py` rejects a version in the main documents.
+- Tests: `tests/distribution/test_manifest_contract.py` (independent of the generator, hashlib reference, PowerShell when available) and `update/tests/test_manifest.py` (release check, post-install check, damaged-install repair, complete update then Rescue).
+- `scripts/sbom.py` knows the repository's own Python modules (it was reporting them as third-party).
+
 ## 0.15.2 Alpha
 - **`/update-mode`**: type `/` and choose it (or type it) to enter update mode from the interface. It shows what would change, asks, then installs on the update screen with the update's explanation and progress bar.
 - Version raised to 0.15.2 everywhere; `updates/0.15.2/OVERVIEW.md` explains this update.

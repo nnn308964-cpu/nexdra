@@ -62,18 +62,23 @@ hashof() {
 confirm() { [ "$YES" = 1 ] && return 0; [ -t 0 ] && [ -t 1 ] || return 1; printf '%s [y/N] ' "$1"; read -r a || return 1; case "$a" in y|Y|yes) return 0 ;; esac; return 1; }
 
 verify_files() { # prints a result line per problem; returns 0 only when every listed file matches
-    list=$ROOT/manifests/files.sha256; bad=0; n=0
+    list=$ROOT/manifests/files.sha256; bad=0; n=0; nmal=0; nmiss=0; nchg=0
     [ -r "$list" ] || { say "  manifests/files.sha256: MISSING (the package cannot be verified)"; return 2; }
     hashof "$list" >/dev/null 2>&1 || { say "  no SHA-256 tool (sha256sum, shasum or openssl): NOT VERIFIED"; return 2; }
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in ''|'#'*) continue ;; esac
-        h=${line%%  *}; f=${line#*  }
-        case "$f" in /*|*..*) say "  unsafe path in the list: $f"; bad=$((bad + 1)); continue ;; esac
+        h=${line%% *}; rest=${line#"$h"}
+        # canonical "hash  path"; the legacy " *path" of a binary-mode sha256sum is accepted, anything else is a SYNTAX problem of the list
+        case "$rest" in "  "*) f=${rest#"  "} ;; " *"*) f=${rest#" *"} ;; *) say "  BAD LIST LINE (not 'hash, two spaces, path'): $line"; nmal=$((nmal + 1)); bad=$((bad + 1)); continue ;; esac
+        case "$h" in *[!0-9a-f]*|'') say "  BAD LIST LINE (hash is not 64 lowercase hex digits): $line"; nmal=$((nmal + 1)); bad=$((bad + 1)); continue ;; esac
+        [ ${#h} -eq 64 ] || { say "  BAD LIST LINE (hash is not 64 lowercase hex digits): $line"; nmal=$((nmal + 1)); bad=$((bad + 1)); continue; }
+        case "$f" in ''|/*|*..*) say "  UNSAFE PATH in the list: $f"; nmal=$((nmal + 1)); bad=$((bad + 1)); continue ;; esac
         n=$((n + 1))
-        if [ ! -f "$ROOT/$f" ]; then say "  MISSING   $f"; bad=$((bad + 1)); continue; fi
-        [ "$(hashof "$ROOT/$f")" = "$h" ] || { say "  CHANGED   $f"; bad=$((bad + 1)); }
+        if [ ! -f "$ROOT/$f" ]; then say "  MISSING   $f"; nmiss=$((nmiss + 1)); bad=$((bad + 1)); continue; fi
+        [ "$(hashof "$ROOT/$f")" = "$h" ] || { say "  CHANGED   $f"; nchg=$((nchg + 1)); bad=$((bad + 1)); }
     done <"$list"
-    say "  $n file(s) checked, $bad problem(s)"
+    say "  $n file(s) checked, $bad problem(s): $nmal list syntax, $nmiss missing, $nchg changed"
+    [ "$nmal" = 0 ] || say "  The list itself is malformed: regenerate it (sh scripts/gen_manifests.sh) or re-extract the package; files reported here are not necessarily damaged."
     [ "$bad" = 0 ]
 }
 pstate() { # the project's state directory, found by its manifest id

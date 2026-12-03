@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-kernel"
-version = "0.15.2"
+version.workspace = true
 edition = "2021"
 description = "Nexdra core kernel: events, identity, configuration, module registry, supervision"
 publish = false

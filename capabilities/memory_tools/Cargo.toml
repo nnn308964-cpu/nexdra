@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-memory-tools"
-version = "0.15.2"
+version.workspace = true
 edition = "2021"
 description = "Layer 4: model-facing control plane for durable memory and context (Tool trait over nexdra-memory)"
 publish = false

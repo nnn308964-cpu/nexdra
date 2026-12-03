@@ -62,9 +62,11 @@ nx_files_verify() {
     while IFS= read -r nx_line || [ -n "$nx_line" ]; do
         nx_line=${nx_line%"$(printf '\r')"}
         case "$nx_line" in ''|'#'*) continue ;; esac
-        nx_h=${nx_line%%  *}; nx_f=${nx_line#*  }
-        case "$nx_h" in *[!0-9a-f]*|'') echo "malformed line in files.sha256"; return 1 ;; esac
-        [ ${#nx_h} -eq 64 ] || { echo "malformed hash in files.sha256"; return 1; }
+        nx_h=${nx_line%% *}; nx_rest=${nx_line#"$nx_h"}
+        # canonical: hash, TWO spaces, path. The legacy " *path" form of a binary-mode sha256sum is accepted the same way everywhere.
+        case "$nx_rest" in "  "*) nx_f=${nx_rest#"  "} ;; " *"*) nx_f=${nx_rest#" *"} ;; *) echo "malformed line in files.sha256 (expected: hash, two spaces, path)"; return 1 ;; esac
+        case "$nx_h" in *[!0-9a-f]*|'') echo "malformed hash in files.sha256 (64 lowercase hex digits expected)"; return 1 ;; esac
+        [ ${#nx_h} -eq 64 ] || { echo "malformed hash in files.sha256 (64 lowercase hex digits expected)"; return 1; }
         nx_path_ok "$nx_f" || { echo "unsafe path in files.sha256: $nx_f"; return 1; }
         case "$nx_f" in "$nx_vp"*) ;; *) continue ;; esac
         [ -f "$nx_vr/$nx_f" ] || { echo "missing: $nx_f"; return 1; }

@@ -9,7 +9,9 @@ $List = Join-Path $NxDir 'manifests\files.sha256'
 if (-not (Test-Path -LiteralPath $Boot)) { [Console]::Error.WriteLine('Nexdra: bootstrap\powershell\nexdra-bootstrap.ps1 is missing; the package is incomplete. [BOOT-004]'); exit 68 }
 if (Test-Path -LiteralPath $List) {
     foreach ($line in Get-Content -LiteralPath $List) {
-        if ($line -notmatch '^([0-9a-f]{64})  (bootstrap/.+)$') { continue }
+        if ($line -match '^\s*(#.*)?$') { continue }
+        if ($line -notmatch '^([0-9a-f]{64})(?:  | [*])(.+)$') { [Console]::Error.WriteLine('Nexdra: malformed line in files.sha256 [BOOT-005]'); exit 69 }
+        if ($Matches[2] -notlike 'bootstrap/*') { continue }
         $want = $Matches[1]; $rel = $Matches[2]
         if ($rel -match '\.\.' -or $rel.StartsWith('/')) { [Console]::Error.WriteLine('Nexdra: unsafe path in files.sha256 [BOOT-005]'); exit 69 }
         $p = Join-Path $NxDir ($rel -replace '/', '\')

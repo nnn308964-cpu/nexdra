@@ -19,11 +19,12 @@ nx_h() { # SHA-256 of one file, first available tool
 }
 if [ -r "$NX_ENTRY_DIR/manifests/files.sha256" ] && nx_h "$NX_ENTRY_DIR/manifests/files.sha256" >/dev/null; then
     while IFS= read -r nx_line || [ -n "$nx_line" ]; do
-        case "$nx_line" in
-            ????????????????????????????????????????????????????????????????"  bootstrap/"*) ;;
-            *) continue ;;
-        esac
-        nx_want=${nx_line%%  *}; nx_rel=${nx_line#*  }
+        case "$nx_line" in ''|'#'*) continue ;; esac
+        nx_want=${nx_line%% *}; nx_rest=${nx_line#"$nx_want"}
+        case "$nx_rest" in "  "*) nx_rel=${nx_rest#"  "} ;; " *"*) nx_rel=${nx_rest#" *"} ;; *) echo "Nexdra: malformed line in files.sha256 (expected: hash, two spaces, path) [BOOT-005]" >&2; exit 69 ;; esac
+        case "$nx_want" in *[!0-9a-f]*|'') echo "Nexdra: malformed hash in files.sha256 [BOOT-005]" >&2; exit 69 ;; esac
+        [ ${#nx_want} -eq 64 ] || { echo "Nexdra: malformed hash in files.sha256 [BOOT-005]" >&2; exit 69; }
+        case "$nx_rel" in bootstrap/*) ;; *) continue ;; esac
         case "$nx_rel" in *..*) echo "Nexdra: unsafe path in files.sha256 [BOOT-005]" >&2; exit 69 ;; esac
         nx_got=$(nx_h "$NX_ENTRY_DIR/$nx_rel") || nx_got=
         if [ "$nx_got" != "$nx_want" ]; then
@@ -32,7 +33,7 @@ if [ -r "$NX_ENTRY_DIR/manifests/files.sha256" ] && nx_h "$NX_ENTRY_DIR/manifest
         fi
     done <"$NX_ENTRY_DIR/manifests/files.sha256"
 fi
-unset nx_need nx_line nx_want nx_rel nx_got
+unset nx_need nx_line nx_want nx_rest nx_rel nx_got
 # shellcheck disable=SC1091
 . "$NX_BOOT_DIR/posix/main.sh"
 nx_main "$@"
