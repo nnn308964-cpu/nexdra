@@ -115,6 +115,8 @@ export type ReplState = {
   /** The session tool-memory report and outcome details of the last request (/tools memory, /execution). */
   lastToolMemory?: string;
   lastRun?: Record<string, unknown>;
+  /** Conversation of the last request (its tool memory and unfinished-task record are keyed by it). */
+  conversation?: string;
   /** The long-lived `serve` connection requests run on (created on first request; closed when the REPL ends). */
   serveConn?: ServeConnection;
 };
@@ -403,7 +405,9 @@ export function recordRun(s: ReplState, r: HostLine | null | undefined): void {
   if (!r) return;
   s.lastRun = r as Record<string, unknown>;
   if (typeof r.tool_memory === "string" && r.tool_memory) s.lastToolMemory = r.tool_memory;
+  if (typeof r.conversation_id === "string") s.conversation = r.conversation_id;
   if (prefsOf(s).tokens) say(s, tokenLine(r));
+  if (r.suspended === true) say(s, `The task is not finished (${String(r.outcome)}). The work done so far is kept. Type /execution resume to continue it; this also works after restarting Nexdra.`);
 }
 
 const kilo = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
@@ -458,11 +462,12 @@ export function budgetCommand(s: ReplState, arg: string): void {
   say(s, "Usage: /budget | /budget show | /budget configure <tokens>|off");
 }
 
-export function toolsCommand(s: ReplState, arg: string): void {
+export function toolsCommand(s: ReplState, arg: string, d: Deps): void {
   const w = arg.trim().split(/\s+/).filter(Boolean);
   if (w[0] !== "memory") return say(s, "Usage: /tools memory | /tools memory clear");
   if (w[1] === "clear") {
     s.lastToolMemory = undefined;
+    if (s.conversation) d.hostCall(["toolmem", "clear", "--conversation", s.conversation, ...cfg(s), ...(s.state ? ["--state", s.state] : [])]);
     return say(s, "Session tool reference memory cleared (only this display; the tool registry, persistent memory and settings are untouched).");
   }
   say(s, s.lastToolMemory ?? "SESSION TOOL MEMORY\nNo tool has been dispatched yet in this conversation.");
@@ -470,16 +475,33 @@ export function toolsCommand(s: ReplState, arg: string): void {
 
 export async function executionCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
   const sub = arg.trim().toLowerCase();
+  // After a restart nothing is in memory: the unfinished task comes from the record the host saved on disk.
+  const saved = (): Record<string, unknown> | null => {
+    const h = d.hostCall(["suspended", ...(s.state ? ["--state", s.state] : [])]);
+    return h.ok && h.line?.type === "suspended_task" ? (h.line as Record<string, unknown>) : null;
+  };
   const r = s.lastRun;
   if (sub === "" || sub === "status") {
-    if (!r) return say(s, "No request has run yet.");
+    if (!r) {
+      const t = saved();
+      if (!t) return say(s, "No request has run yet, and no unfinished task is saved.");
+      return say(s, `Unfinished task (${String(t.status)}): ${String(t.objective).slice(0, 200)}
+Stopped because ${String(t.reason)}; ${String(t.steps)} step(s) ran. /execution resume continues it.`);
+    }
     return say(s, `Last request: ${String(r.outcome)} after ${String(r.steps)} step(s). ${r.completion ? "Completion: " + String(r.completion) + "." : ""}${r.detail ? "\n" + String(r.detail) : ""}`);
   }
   if (sub === "stop") return say(s, "Nothing is running. While a request runs, Ctrl-C cancels it and keeps the work already done.");
   if (sub === "resume") {
-    if (!r || r.outcome === "completed") return say(s, "There is no unfinished request to resume.");
+    let objective = "";
+    if (r && r.outcome !== "completed") objective = "";
+    else {
+      const t = saved();
+      if (!t) return say(s, "There is no unfinished request to resume.");
+      if (typeof t.session === "string") s.resume = t.session;
+      objective = ` The original task was: ${String(t.objective)}`;
+    }
     say(s, "Continuing the previous task in the same conversation...");
-    return chat(s, d, "Continue the previous task from where it stopped. Do not repeat work that is already done.");
+    return chat(s, d, `Continue the previous task from where it stopped. Do not repeat work that is already done; check the files and results you already have first.${objective}`);
   }
   say(s, "Usage: /execution status | /execution resume | /execution stop");
 }
@@ -1065,7 +1087,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/memory": memoryCommand(s, d, arg); break;
     case "/tokens": tokensCommand(s, arg); break;
     case "/budget": budgetCommand(s, arg); break;
-    case "/tools": toolsCommand(s, arg); break;
+    case "/tools": toolsCommand(s, arg, d); break;
     case "/execution": await executionCommand(s, d, arg); break;
     case "/thinking": introspectCommand(s, d, "thinking", arg); break;
     case "/resource": resourceCommand(s, d, "resource", arg); break;

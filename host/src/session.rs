@@ -604,7 +604,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         exec.register(discover)?;
         Some(cat)
     };
+    let tool_memory_file = crate::persist::tool_memory_file(&state_dir, &checkpoint_key);
     let config = AgentConfig {
+        tool_memory_seed: crate::persist::load_tool_memory(&tool_memory_file),
         system_prompt: format!("{}{}", system_prompt, task_tool.waiting_note()),
         max_steps: o.max_steps,
         deadline: o.deadline_secs.map(Duration::from_secs),
@@ -719,6 +721,38 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     }
     let outcome = run.outcome.label();
     let conversation = conversation_id.clone().unwrap_or_else(|| session.clone());
+    // The tool references of this conversation carry over to its next request; an unfinished task is recorded so it can
+    // be continued later, even after Nexdra is restarted.
+    let _ = crate::persist::save_tool_memory(&tool_memory_file, &run.tool_memory_state);
+    let suspended = !matches!(run.outcome, Outcome::Completed);
+    if suspended {
+        let reason = match &run.outcome {
+            Outcome::MaxStepsReached => "it reached the step limit".to_string(),
+            Outcome::DeadlineExceeded => "it reached the time limit".to_string(),
+            Outcome::TokenBudgetExceeded => "it reached the token limit".to_string(),
+            Outcome::Cancelled => "it was cancelled".to_string(),
+            Outcome::ModelFailed(m) | Outcome::ContextTooLarge(m) => m.clone(),
+            Outcome::Completed => String::new(),
+        };
+        let _ = crate::persist::write_task(
+            &state_dir,
+            &crate::persist::SuspendedTask {
+                conversation: &conversation,
+                session: &session,
+                objective: &o.prompt,
+                status: if run.steps.iter().any(|s| s.tool_calls.iter().any(|c| c.2 == "ok")) { "PARTIALLY COMPLETED" } else { "SUSPENDED" },
+                reason: &reason,
+                steps: run.steps.len(),
+                tools_run: run.steps.iter().flat_map(|s| s.tool_calls.iter().map(|c| (c.1.clone(), c.2.clone()))).collect(),
+                unverified: run.unverified_steps.clone(),
+                input_tokens: run.total_input_tokens,
+                output_tokens: run.total_output_tokens,
+                models: run.usage_by_model.iter().map(|u| u.0.clone()).collect(),
+            },
+        );
+    } else {
+        crate::persist::remove_task(&state_dir, &conversation);
+    }
     if let Some(m) = &memory_tool {
         // The run's user/assistant messages go into the conversation archive; real provider token counts refit the estimator.
         // The transcript starts with earlier runs of this conversation (already archived); only this run's part is new.
@@ -816,6 +850,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         .with("plan_revisions", Value::Num(run.plan_revisions as f64))
         .with("plan_state", run.plan_state.clone().unwrap_or(Value::Null))
         .with("tool_memory", Value::str(&run.tool_memory))
+        .with("suspended", Value::Bool(suspended))
         .with("input_tokens", Value::Num(run.total_input_tokens as f64))
         .with("output_tokens", Value::Num(run.total_output_tokens as f64))
         .with(
@@ -919,7 +954,7 @@ fn persistent_memory_section(state_dir: &std::path::Path, workspace: &std::path:
     if std::env::var("NEXDRA_NO_MEMORY").is_ok_and(|v| !v.is_empty() && v != "0") {
         mem.enabled = false;
     }
-    let project = workspace.file_name().map(|n| n.to_string_lossy().to_string());
+    let project = Some(crate::persist::project_id(state_dir, workspace));
     let mut out = String::new();
     if let Some((scope, key, value)) = detect_explicit(prompt) {
         let proj = if scope == Scope::Project { project.as_deref() } else { None };

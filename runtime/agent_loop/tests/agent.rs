@@ -248,7 +248,10 @@ fn call_ids_are_normalized_and_extra_calls_are_skipped_visibly() {
 #[test]
 fn step_limit_stops_a_looping_model() {
     let replies: Vec<_> = (0..10).map(|i| tools(&[(&format!("c{}", i), "read", args(&[("path", "a.txt")]))])).collect();
-    let e = env("max", &ALL, replies, |c| c.max_steps = 3);
+    let e = env("max", &ALL, replies, |c| {
+        c.max_steps = 3;
+        c.max_steps_hard = 3;
+    });
     std::fs::write(e.root.join("a.txt"), "A").unwrap();
     let r = run(&e, "loop");
     assert_eq!(r.outcome, Outcome::MaxStepsReached);
@@ -1084,7 +1087,10 @@ fn a_path_limited_step_refuses_a_shell_command_whose_file_effects_cannot_be_show
 #[test]
 fn guard_step_limit_after_tool_calls_still_ends_with_readable_text() {
     let replies: Vec<_> = (0..5).map(|i| tools(&[(&format!("c{}", i), "read", args(&[("path", "a.txt")]))])).collect();
-    let e = env("guard-max", &ALL, replies, |c| c.max_steps = 2);
+    let e = env("guard-max", &ALL, replies, |c| {
+        c.max_steps = 2;
+        c.max_steps_hard = 2;
+    });
     std::fs::write(e.root.join("a.txt"), "A").unwrap();
     let r = run(&e, "loop");
     assert_eq!(r.outcome, Outcome::MaxStepsReached);
@@ -1200,4 +1206,45 @@ fn usage_is_attributed_to_each_model_and_the_tool_memory_counts_real_dispatches(
     let r = run(&e, "read it");
     assert_eq!(r.usage_by_model, vec![("scripted/m".to_string(), 20, 10, 2, 0)]);
     assert!(r.tool_memory.contains("Occupied: 1") && r.tool_memory.contains("read") && r.tool_memory.contains("Uses: 1"), "{}", r.tool_memory);
+}
+
+#[test]
+fn the_soft_step_budget_is_extended_while_the_run_makes_progress_but_not_past_the_hard_limit() {
+    let read = || tools(&[("r", "read", args(&[("path", "p.txt")]))]);
+    // Distinct files so the no-progress guard does not interfere: each step reads a different path.
+    let step = |n: usize| tools(&[("r", "read", args(&[("path", &format!("f{}.txt", n))]))]);
+    let _ = read;
+    let mut replies: Vec<Result<ModelReply, ModelError>> = (0..6).map(step).collect();
+    replies.push(text("finished"));
+    let e = env("budget-ext", &ALL, replies, |c| {
+        c.max_steps = 3;
+        c.max_steps_hard = 20;
+    });
+    for n in 0..6 {
+        std::fs::write(e.root.join(format!("f{}.txt", n)), "x").unwrap();
+    }
+    let r = run(&e, "read them all");
+    assert_eq!(r.outcome, Outcome::Completed, "{:?}", r.outcome);
+    assert_eq!(r.steps.len(), 7);
+    let e2 = env("budget-hard", &ALL, (0..9).map(step).collect(), |c| {
+        c.max_steps = 3;
+        c.max_steps_hard = 5;
+    });
+    for n in 0..9 {
+        std::fs::write(e2.root.join(format!("f{}.txt", n)), "x").unwrap();
+    }
+    let r2 = run(&e2, "read them all");
+    assert_eq!(r2.outcome, Outcome::MaxStepsReached);
+    assert_eq!(r2.steps.len(), 5);
+}
+
+#[test]
+fn tool_references_saved_by_an_earlier_request_are_restored_and_stale_ones_dropped() {
+    use nexdra_tool_runtime::session_memory::{RefMeta, SavedRef};
+    let stale = SavedRef { meta: RefMeta { tool_id: "gone.tool".into(), name: "gone".into(), purpose: "".into(), signature: "".into(), schema_fingerprint: "x".into() }, uses: 9, last_used: 1 };
+    let wrong_schema = SavedRef { meta: RefMeta { tool_id: "read".into(), name: "read".into(), purpose: "".into(), signature: "".into(), schema_fingerprint: "old".into() }, uses: 4, last_used: 2 };
+    let e = env("toolmem-seed", &ALL, vec![text("ok")], |c| c.tool_memory_seed = vec![stale, wrong_schema]);
+    let r = run(&e, "hi");
+    assert_eq!(r.outcome, Outcome::Completed);
+    assert!(r.tool_memory_state.is_empty(), "neither reference survives revalidation: {:?}", r.tool_memory_state);
 }

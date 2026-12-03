@@ -364,6 +364,7 @@ impl TaskTool {
         let mut config = self.base.clone();
         config.system_prompt = format!("{}\n\nYou are a sub-agent working on one delegated task. Stay within it.{}\n{}", self.base.system_prompt, card_prompt, contract_text());
         config.max_steps = max_steps;
+        config.max_steps_hard = max_steps; // delegated tasks stay inside the bound the caller set
         let mut child_tools = tools.clone();
         let child_id = child.id().to_string();
         if let Some(d) = &disc {

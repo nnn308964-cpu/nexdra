@@ -47,6 +47,15 @@ impl ToolRef {
     }
 }
 
+/// A reference as saved between requests of one conversation: the reference plus its counters. Contains no schema,
+/// arguments or results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRef {
+    pub meta: RefMeta,
+    pub uses: u64,
+    pub last_used: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stats {
     pub hits: u64,
@@ -213,6 +222,37 @@ impl SessionToolMemory {
         dropped
     }
 
+    /// The references and counters worth keeping for the next request of this conversation.
+    pub fn snapshot(&self) -> Vec<SavedRef> {
+        self.entries().iter().map(|r| SavedRef { meta: r.meta.clone(), uses: r.uses, last_used: r.last_used }).collect()
+    }
+
+    /// Restores saved references (oldest use first, so recency order is kept). Every reference is revalidated against
+    /// the current registry through `is_valid`; those it rejects (tool removed, schema changed) are dropped. At most
+    /// ten are kept. Returns how many were dropped.
+    pub fn restore<F: Fn(&RefMeta) -> bool>(&mut self, mut saved: Vec<SavedRef>, is_valid: F) -> usize {
+        saved.sort_by_key(|s| s.last_used);
+        let mut dropped = 0;
+        for s in saved {
+            if !is_valid(&s.meta) {
+                dropped += 1;
+                continue;
+            }
+            if self.occupied() >= SLOTS && self.slot_of(&s.meta.tool_id).is_none() {
+                dropped += 1;
+                continue;
+            }
+            self.register(s.meta.clone());
+            if let Some(i) = self.slot_of(&s.meta.tool_id) {
+                if let Some(r) = self.slots[i].as_mut() {
+                    r.uses = s.uses;
+                    r.last_used = self.clock;
+                }
+            }
+        }
+        dropped
+    }
+
     /// Empties this session's references and counters. Nothing outside the session memory is touched.
     pub fn clear(&mut self) {
         *self = SessionToolMemory::new();
@@ -372,6 +412,24 @@ mod tests {
         let rep = m.report();
         assert!(rep.contains("Capacity: 10 | Occupied: 1 | Available: 9"), "{rep}");
         assert!(rep.contains("misses: 1") && rep.contains("Uses: 1") && rep.contains("LFU + LRU"));
+    }
+
+    #[test]
+    fn a_snapshot_is_restored_for_the_next_request_after_revalidation() {
+        let mut m = SessionToolMemory::new();
+        for id in ["a", "b", "c"] {
+            m.register(meta(id));
+        }
+        m.record_dispatch("a", "1");
+        m.record_dispatch("a", "2");
+        m.record_dispatch("b", "3");
+        let saved = m.snapshot();
+        let mut next = SessionToolMemory::new();
+        let dropped = next.restore(saved, |r| r.tool_id != "c"); // "c" was removed from the registry
+        assert_eq!(dropped, 1);
+        assert_eq!(next.occupied(), 2);
+        assert_eq!((uses(&next, "a"), uses(&next, "b")), (2, 1));
+        assert!(next.lookup("c").is_none());
     }
 
     #[test]

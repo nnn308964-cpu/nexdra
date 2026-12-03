@@ -5,7 +5,7 @@ use nexdra_kernel::json::{self, Value};
 use nexdra_kernel::permissions::{Denial, Principal};
 use nexdra_state::context::{assemble, extractive_summary, ContextError, ContextItem, Kind};
 use nexdra_tool_runtime::catalog::{Catalog, META_TOOL_ID};
-use nexdra_tool_runtime::session_memory::{RefMeta, SessionToolMemory};
+use nexdra_tool_runtime::session_memory::{RefMeta, SavedRef, SessionToolMemory};
 use nexdra_tool_runtime::{Effect, ExecError, Executor, Outcome as CallOutcome, StreamingToolExecutor, ToolCall};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -14,7 +14,13 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub system_prompt: String,
+    /// The soft step budget: when it is reached while the run is still making progress it is extended (see
+    /// `max_steps_hard`) instead of stopping useful work; without progress the run stops here.
     pub max_steps: usize,
+    /// The most steps a run may take however much progress it makes (a circuit breaker, not a target).
+    pub max_steps_hard: usize,
+    /// Tool references saved by earlier requests of this conversation; revalidated against the registry before use.
+    pub tool_memory_seed: Vec<SavedRef>,
     pub max_tool_calls_per_step: usize,
     pub context_budget_tokens: usize,
     /// The starting output allocation per model call. It grows (up to `output_ceiling`) after a reply is cut off.
@@ -121,6 +127,8 @@ impl Default for AgentConfig {
         AgentConfig {
             system_prompt: String::new(),
             max_steps: 50,
+            max_steps_hard: 200,
+            tool_memory_seed: Vec::new(),
             max_tool_calls_per_step: 8,
             context_budget_tokens: 24_000,
             max_output_tokens: 8192,
@@ -206,6 +214,8 @@ pub struct AgentRun {
     pub final_synthesized: bool,
     /// The session tool-reference memory report (`/tools memory`) as it stood when the run ended. Real counters only.
     pub tool_memory: String,
+    /// The references to carry into the next request of the conversation.
+    pub tool_memory_state: Vec<SavedRef>,
     /// Provider-reported usage per model, each real response counted once: (model, input, output, responses, responses
     /// that reported no usage). A response without usage adds nothing: no value is invented for it.
     pub usage_by_model: Vec<(String, u64, u64, u64, u64)>,
@@ -334,6 +344,14 @@ fn causal_refusal(c: &ToolCall, known: &std::collections::HashSet<String>) -> Op
 fn failure_signature(tool: &str, e: &ExecError) -> String {
     let norm: String = format!("{}", e).chars().filter(|ch| ch.is_alphabetic()).take(80).flat_map(|ch| ch.to_lowercase()).collect();
     format!("{}|{}|{}", tool, error_label(e), norm)
+}
+
+/// A short fingerprint of a tool's input schema: a reference is stale when it no longer matches the registry.
+fn schema_fingerprint(schema: &Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    json::to_string(schema).hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 fn call_key(c: &ToolCall) -> String {
@@ -670,7 +688,7 @@ impl Agent {
                     name: spec.name.clone(),
                     purpose: spec.description.lines().next().unwrap_or("").chars().take(80).collect(),
                     signature,
-                    schema_fingerprint: format!("{:x}", nexdra_state::context::estimate_tokens(&json::to_string(&spec.input_schema))),
+                    schema_fingerprint: schema_fingerprint(&spec.input_schema),
                 });
             }
         }
@@ -801,6 +819,7 @@ impl Agent {
             plan_state: None,
             unverified_steps: Vec::new(),
             tool_memory: String::new(),
+            tool_memory_state: Vec::new(),
             usage_by_model: Vec::new(),
             final_synthesized: false,
         };
@@ -825,6 +844,11 @@ impl Agent {
         let (mut empty_replies, mut plan_refusals) = (0u32, 0u32);
         let mut guard = crate::loop_guard::LoopGuard::new();
         let mut tool_mem = SessionToolMemory::new();
+        if !self.config.tool_memory_seed.is_empty() {
+            // References from earlier requests are trusted only after the current registry confirms the tool and its schema.
+            let dropped = tool_mem.restore(self.config.tool_memory_seed.clone(), |m| self.exec.spec_of(&m.tool_id).is_some_and(|s| schema_fingerprint(&s.input_schema) == m.schema_fingerprint));
+            self.emit(&run_id, "agent.tool_memory.restored", Value::obj().with("kept", Value::Num(tool_mem.occupied() as f64)).with("dropped", Value::Num(dropped as f64)));
+        }
         for (kind, msgs) in complete_exchanges(history) {
             run.transcript.extend(msgs.iter().cloned());
             units.push(Unit::new(format!("u{}", units.len()), msgs, kind));
@@ -839,7 +863,20 @@ impl Agent {
         let mut out_alloc = self.config.max_output_tokens.min(ceiling);
         let (mut continuations, mut partial) = (0u32, String::new());
 
-        'steps: for step in 1..=self.config.max_steps {
+        // Soft step budget: reaching it while the last step still made progress extends it by half a budget, up to the
+        // hard circuit breaker. A run that is not progressing stops at the soft budget.
+        let (mut step, mut limit, mut last_progress) = (0usize, self.config.max_steps, false);
+        let hard = self.config.max_steps_hard.max(self.config.max_steps);
+        'steps: loop {
+            step += 1;
+            if step > limit {
+                if last_progress && limit < hard {
+                    limit = (limit + (self.config.max_steps / 2).max(5)).min(hard);
+                    self.emit(&run_id, "agent.budget.extended", Value::obj().with("step", Value::Num(step as f64)).with("limit", Value::Num(limit as f64)));
+                } else {
+                    break;
+                }
+            }
             if cancel.load(Ordering::SeqCst) {
                 run.outcome = Outcome::Cancelled;
                 break;
@@ -1190,6 +1227,7 @@ impl Agent {
                 }
             }
             run.tool_memory = tool_mem.report();
+            run.tool_memory_state = tool_mem.snapshot();
             let runnable: Vec<ToolCall> = calls.iter().zip(&fates).filter(|(_, f)| matches!(f, Fate::Run)).map(|(c, _)| c.clone()).collect();
             let stream = StreamingToolExecutor::new(self.exec.clone(), self.principal.clone()).start(runnable);
             // A cancel request must reach running tools, not just stop the loop between steps.
@@ -1271,6 +1309,7 @@ impl Agent {
             }
             run.transcript.extend(unit_msgs.iter().cloned());
             units.push(Unit::new(format!("u{}", units.len()), unit_msgs, Kind::ToolResult));
+            last_progress = rec.tool_calls.iter().any(|c| c.2 == "ok");
             run.steps.push(rec);
             if self.config.require_plan && run.plan.is_none() && plan_refusals >= MAX_PLAN_REFUSALS {
                 run.outcome = Outcome::ModelFailed(format!("the model did not submit a plan after {} refusals, so nothing was changed. This model may not use the plan tool; choose another model, or run with --no-plan if you accept unplanned changes.", plan_refusals));
@@ -1280,6 +1319,8 @@ impl Agent {
         let (side_in, side_out) = self.model.take_side_usage();
         run.total_input_tokens += side_in;
         run.total_output_tokens += side_out;
+        run.tool_memory = tool_mem.report();
+        run.tool_memory_state = tool_mem.snapshot();
         complete_final(&mut run);
         if run.final_synthesized {
             self.emit(&run_id, "agent.final.synthesized", Value::obj().with("outcome", Value::str(run.outcome.label())));

@@ -212,6 +212,15 @@ async function main(): Promise<number> {
         },
       });
       try {
+        // An unfinished task saved by an earlier run (even before a restart) is announced once, never resumed on its own.
+        try {
+          const sus = hostCall(["suspended"]);
+          if (sus.ok && sus.line?.type === "suspended_task") process.stdout.write(`Unfinished task from an earlier run: ${String(sus.line.objective).slice(0, 120)}
+  (${String(sus.line.reason)}). Type /execution resume to continue it.
+`);
+        } catch {
+          /* the host is not available yet: nothing to announce */
+        }
         const rs = { term, out: process.stdout, err: process.stderr, workspace: process.cwd(), allow: ["READ"], history: historyFile ? loadHistory(historyFile) : [], historyFile, prefsFile: dir ? `${dir}/ui.json` : undefined, onBusy: link ? (b: boolean) => link.busyChanged(b) : undefined, accepting: link ? () => link.accepting() : undefined };
         // The full-screen workspace is the default on a terminal that can run it. It has been tested on an emulated terminal
         // only (Termux, ARM32, Windows are UNVERIFIED), so the classic interface stays one switch away: `nexdra classic`,

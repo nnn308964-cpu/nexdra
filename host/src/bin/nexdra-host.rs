@@ -616,7 +616,7 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "usermem")
+    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "usermem" | "toolmem")
         || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -793,6 +793,21 @@ fn real_main() -> Result<(), String> {
                 .with("changes", list)
                 .with("note", Value::str(if lines.is_empty() { "nothing was damaged" } else { "damaged files were kept next to the originals with a .broken-<time> suffix" })));
             Ok(())
+        }
+        "suspended" => {
+            out(&nexdra_host::persist::latest_task(&state).unwrap_or_else(|| Value::obj().with("type", Value::str("none"))));
+            Ok(())
+        }
+        "toolmem" => {
+            let conv = args.get("conversation").ok_or("--conversation is required")?;
+            match sub {
+                "clear" => {
+                    let removed = nexdra_host::persist::clear_tool_memory(&state, conv);
+                    out(&Value::obj().with("type", Value::str("toolmem")).with("cleared", Value::Bool(removed)));
+                    Ok(())
+                }
+                other => Err(format!("unknown toolmem command '{}': use clear", other)),
+            }
         }
         "usermem" => {
             let g = |k: &str| args.get(k).map(String::from);

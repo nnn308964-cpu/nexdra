@@ -142,6 +142,7 @@ mod tests {
             unverified_steps: vec![],
             final_synthesized: false,
             tool_memory: String::new(),
+            tool_memory_state: vec![],
             usage_by_model: vec![],
         }
     }

@@ -10,7 +10,7 @@ import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderDiff, renderEvent, renderPlan, type HostLine } from "../render.ts";
-import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -54,6 +54,9 @@ export class Workspace {
   private suggestIdx = 0;
   /** True after Esc or after Enter inserted a command: the menu stays closed until the line is edited again. */
   private menuClosed = false;
+  /** The single in-place activity line of the compact view, and whether the monitor feeds it yet. */
+  private activityMsg: ChatMessage | null = null;
+  private narrationHooked = false;
 
   constructor(s: ReplState, d: Deps, io: WorkspaceIO) {
     this.s = s;
@@ -471,6 +474,21 @@ export class Workspace {
     this.view.overlay = undefined;
     this.s.onBusy?.(true);
     const mon = monitorOf(this.s);
+    this.activityMsg = null;
+    if (!this.narrationHooked) {
+      this.narrationHooked = true;
+      // Real activity changes become narration. The compact view keeps ONE line that is rewritten in place; normal and
+      // detailed append lines. What each view shows is decided by the monitor (same rules as the classic interface).
+      mon.onChange((c) => {
+        const t = mon.format(c);
+        if (t === null) return;
+        if (mon.view === "compact") {
+          if (this.activityMsg) this.activityMsg.content = t;
+          else this.activityMsg = this.add("system", t, "completed", "info");
+        } else this.system(t);
+        this.requestDraw();
+      });
+    }
     const sink = sinkStream();
     try {
       const run = (hostArgs: string[]) =>
@@ -562,6 +580,10 @@ export class Workspace {
         this.system(renderPlan(line));
         break;
       case "result": {
+        this.activityMsg = null;
+        this.s.lastRun = line as Record<string, unknown>;
+        if (typeof line.tool_memory === "string" && line.tool_memory) this.s.lastToolMemory = line.tool_memory;
+        if (typeof line.conversation_id === "string") this.s.conversation = line.conversation_id;
         const outcome = str(line.outcome);
         const text = str(line.final_text);
         const m = this.current ?? (text ? this.assistant() : null);
@@ -576,6 +598,8 @@ export class Workspace {
           if (m) m.status = outcome === "cancelled" ? "cancelled" : "failed";
           this.system(`Request ${outcome || "ended"}${line.detail ? ": " + str(line.detail) : ""} (${str(line.steps)} step(s)).`, outcome === "cancelled" ? "info" : "warn");
         }
+        if (prefsOf(this.s).tokens) this.system(tokenLine(line as Record<string, unknown>));
+        if (line.suspended === true) this.system("The task is not finished. The work done so far is kept. Type /execution resume to continue it; this also works after restarting Nexdra.", "warn");
         break;
       }
       case "event":

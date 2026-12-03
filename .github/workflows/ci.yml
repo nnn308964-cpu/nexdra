@@ -52,3 +52,20 @@ jobs:
       - name: CLI tests
         shell: bash
         run: bash .github/ci_run.sh node --test interfaces/cli_typescript/test/cli.test.ts interfaces/cli_typescript/test/tui.test.ts interfaces/cli_typescript/test/repl.test.ts interfaces/cli_typescript/test/history.test.ts interfaces/cli_typescript/test/e2e.test.ts interfaces/cli_typescript/test/status.test.ts interfaces/cli_typescript/test/wrapper.test.ts interfaces/cli_typescript/test/depsui.test.ts interfaces/cli_typescript/test/activity.test.ts interfaces/cli_typescript/test/protocolv2.test.ts interfaces/cli_typescript/test/serveclient.test.ts interfaces/cli_typescript/test/ui.test.ts interfaces/cli_typescript/test/workspace.test.ts interfaces/cli_typescript/test/narration.test.ts
+
+  arm-compile-check:
+    name: Compile check for ARM (not a run)
+    runs-on: ubuntu-latest
+    continue-on-error: true # a compile check only: it says nothing about running on a device
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [armv7-linux-androideabi, aarch64-linux-android]
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo check
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          bash .github/ci_run.sh cargo check --workspace --target ${{ matrix.target }}
