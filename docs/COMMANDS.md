@@ -142,6 +142,11 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/view [compact\|normal\|detailed]` | How much is shown while a request runs in the classic interface: compact (default) shows only the narrated sentences, normal adds the other operation lines, detailed shows every state line with the request id. Saved with `/narration`. The full-screen workspace does not use it yet |
 | `/context [all\|usage\|breakdown\|driver\|limits\|cloud\|history\|optimize]` | Where the context budget goes (local, read-only, no model call) |
 | `/memory [stats\|search <q>\|recent\|retrieved\|inspect <id>\|sources\|health]` | What Nexdra remembers (local, read-only) |
+| `/memory status\|list [scope]\|add <fact>\|update <id> <text>\|forget <id>\|clear confirm\|export [file]\|import <file> [overwrite]\|on\|off` | The persistent memory of facts you asked Nexdra to keep (user, project, episodic). Saved in the state directory, not the working directory. "Remember my name is ..." in a request is saved by the runtime, which reports the real result. `NEXDRA_NO_MEMORY=1` disables it for a run. Passwords, keys and tokens are refused |
+| `/tokens [on\|off]` | Token usage of the last request: provider-reported input/output, attributed per model; "unavailable" when the provider reported nothing |
+| `/budget [show\|configure <tokens>\|configure off]` | Optional hard token ceiling per request (input plus output); unset by default |
+| `/execution [status\|resume\|stop]` | Outcome of the last request; `resume` asks the agent to continue it in the same conversation |
+| `/tools memory [clear]` | Session tool reference memory of the last request: ten slots, LFU with LRU tie-break, real counters. Clearing touches only this display
 | `/thinking [summary\|plan\|steps\|tools\|context\|tokens\|history]` | What the agent did, from observed events only (local) |
 | `/resource [register\|inspect\|usage\|advance\|activate\|disable\|enable\|revoke\|remove\|audit\|rules]` | Resources (no adapter ships; see [FEATURES.md](FEATURES.md)) |
 | `/secrets` | Secrets are referenced by alias and never shown |

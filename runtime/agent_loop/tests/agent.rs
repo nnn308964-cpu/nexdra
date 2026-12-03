@@ -1099,7 +1099,7 @@ fn guard_output_cutoff_with_no_text_is_not_reported_as_success() {
     if let Ok(m) = cut.as_mut() {
         m.finish_reason = "length".into();
     }
-    let e = env("guard-length", &ALL, vec![cut], |_| {});
+    let e = env("guard-length", &ALL, vec![cut.clone(), cut.clone(), cut.clone(), cut.clone(), cut], |_| {});
     let r = run(&e, "hi");
     assert!(matches!(r.outcome, Outcome::ModelFailed(_)), "{:?}", r.outcome);
     assert!(r.final_synthesized && r.final_text.contains("output limit"), "{}", r.final_text);
@@ -1128,4 +1128,76 @@ fn guard_repeated_empty_replies_end_with_text() {
     let r = run(&e, "q");
     assert!(matches!(r.outcome, Outcome::ModelFailed(_)));
     assert!(r.final_synthesized && !r.final_text.trim().is_empty());
+}
+
+fn cut(t: &str) -> Result<ModelReply, ModelError> {
+    let mut r = text(t);
+    if let Ok(m) = r.as_mut() {
+        m.finish_reason = "length".into();
+    }
+    r
+}
+
+fn max_tokens_of(e: &Env, i: usize) -> i64 {
+    e.model.requests.lock().unwrap()[i].get("max_tokens").and_then(|v| v.as_i64()).unwrap()
+}
+
+#[test]
+fn continuation_joins_cut_off_text_and_grows_the_output_allocation() {
+    let e = env("cont-join", &ALL, vec![cut("part one, "), text("part two")], |c| {
+        c.max_output_tokens = 1000;
+        c.output_ceiling = 4000;
+    });
+    let r = run(&e, "write a long answer");
+    assert_eq!(r.outcome, Outcome::Completed);
+    assert_eq!(r.final_text, "part one, part two");
+    assert!(!r.final_truncated);
+    assert_eq!(r.steps.len(), 2);
+    assert_eq!((max_tokens_of(&e, 0), max_tokens_of(&e, 1)), (1000, 2000));
+}
+
+#[test]
+fn the_allocation_never_passes_the_ceiling_and_a_final_cut_off_is_reported_not_hidden() {
+    let e = env("cont-ceiling", &ALL, vec![cut("a"), cut("b"), cut("c")], |c| {
+        c.max_output_tokens = 1000;
+        c.output_ceiling = 1500;
+        c.max_continuations = 2;
+    });
+    let r = run(&e, "x");
+    assert!(r.final_truncated);
+    assert!(r.final_text.starts_with("abc") && r.final_text.contains("incomplete"), "{}", r.final_text);
+    assert!((0..3).all(|i| max_tokens_of(&e, i) <= 1500));
+}
+
+#[test]
+fn a_tool_call_cut_off_mid_arguments_is_never_run() {
+    let mut half = tools(&[("w", "write", args(&[("path", "half.txt"), ("operation", "create"), ("content", "tru")]))]);
+    if let Ok(m) = half.as_mut() {
+        m.finish_reason = "length".into();
+    }
+    let e = env("cont-toolcut", &ALL, vec![half, text("done smaller")], |_| {});
+    let r = run(&e, "write a file");
+    assert_eq!(r.outcome, Outcome::Completed);
+    assert!(!e.root.join("half.txt").exists(), "the cut-off call must not have been executed");
+    assert!(r.steps.iter().all(|s| s.tool_calls.is_empty()));
+}
+
+#[test]
+fn an_identical_call_with_an_identical_result_is_not_run_a_fourth_time() {
+    let read = || tools(&[("r", "read", args(&[("path", "same.txt")]))]);
+    let e = env("loop-guard", &ALL, vec![read(), read(), read(), read(), text("stop")], |_| {});
+    std::fs::write(e.root.join("same.txt"), "x").unwrap();
+    let r = run(&e, "keep reading");
+    let statuses: Vec<String> = r.steps.iter().flat_map(|s| s.tool_calls.iter().map(|c| c.2.clone())).collect();
+    assert_eq!(statuses.iter().filter(|s| s.as_str() == "ok").count(), 3, "{:?}", statuses);
+    assert!(statuses.iter().any(|s| s != "ok"), "{:?}", statuses);
+}
+
+#[test]
+fn usage_is_attributed_to_each_model_and_the_tool_memory_counts_real_dispatches() {
+    let e = env("usage-mem", &ALL, vec![tools(&[("r1", "read", args(&[("path", "a.txt")]))]), text("ok")], |_| {});
+    std::fs::write(e.root.join("a.txt"), "x").unwrap();
+    let r = run(&e, "read it");
+    assert_eq!(r.usage_by_model, vec![("scripted/m".to_string(), 20, 10, 2, 0)]);
+    assert!(r.tool_memory.contains("Occupied: 1") && r.tool_memory.contains("read") && r.tool_memory.contains("Uses: 1"), "{}", r.tool_memory);
 }

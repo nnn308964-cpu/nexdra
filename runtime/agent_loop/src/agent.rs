@@ -206,6 +206,9 @@ pub struct AgentRun {
     pub final_synthesized: bool,
     /// The session tool-reference memory report (`/tools memory`) as it stood when the run ended. Real counters only.
     pub tool_memory: String,
+    /// Provider-reported usage per model, each real response counted once: (model, input, output, responses, responses
+    /// that reported no usage). A response without usage adds nothing: no value is invented for it.
+    pub usage_by_model: Vec<(String, u64, u64, u64, u64)>,
 }
 
 /// Completion guard: every run ends with text the person can read. A run that stopped without an answer (step, time or
@@ -798,6 +801,7 @@ impl Agent {
             plan_state: None,
             unverified_steps: Vec::new(),
             tool_memory: String::new(),
+            usage_by_model: Vec::new(),
             final_synthesized: false,
         };
         let mut gate_bounces = 0u32;
@@ -898,6 +902,16 @@ impl Agent {
             let (tin, tout) = (reply.input_tokens.unwrap_or(0), reply.output_tokens.unwrap_or(0));
             run.total_input_tokens += tin;
             run.total_output_tokens += tout;
+            let unreported = u64::from(reply.input_tokens.is_none() && reply.output_tokens.is_none());
+            match run.usage_by_model.iter_mut().find(|u| u.0 == reply.model) {
+                Some(u) => {
+                    u.1 += tin;
+                    u.2 += tout;
+                    u.3 += 1;
+                    u.4 += unreported;
+                }
+                None => run.usage_by_model.push((reply.model.clone(), tin, tout, 1, unreported)),
+            }
             self.emit(
                 &run_id,
                 "agent.model.responded",
@@ -998,7 +1012,7 @@ impl Agent {
                         run.unverified_steps = open;
                     }
                 }
-                if reply.finish_reason == "length" {
+                if reply.finish_reason == "length" && !text.trim().is_empty() {
                     text = format!("{}
 
 [Harness notice: this answer was cut off by the model's output limit after {} continuation(s) and is incomplete.]", text.trim_end(), continuations);

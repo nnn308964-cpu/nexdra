@@ -106,6 +106,8 @@ pub struct RunOptions {
     /// Estimated-token budget for what is sent to the model (older conversation is summarized or dropped to fit). Default 24000.
     pub context_tokens: Option<usize>,
     pub deadline_secs: Option<u64>,
+    /// An optional hard ceiling the person chose for input plus output tokens of this request (unset: none).
+    pub max_total_tokens: Option<u64>,
     pub extensions_dir: Option<PathBuf>,
     /// Directory of Agent Cards (`<id>/agent.json`). Default: `agents` in the configuration directory. No cards: no agents.
     pub agents_dir: Option<PathBuf>,
@@ -606,6 +608,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         system_prompt: format!("{}{}", system_prompt, task_tool.waiting_note()),
         max_steps: o.max_steps,
         deadline: o.deadline_secs.map(Duration::from_secs),
+        max_total_tokens: o.max_total_tokens,
         requirements,
         context_budget_tokens: o.context_tokens.unwrap_or(AgentConfig::default().context_budget_tokens),
         require_plan: o.require_plan,
@@ -813,6 +816,17 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         .with("plan_revisions", Value::Num(run.plan_revisions as f64))
         .with("plan_state", run.plan_state.clone().unwrap_or(Value::Null))
         .with("tool_memory", Value::str(&run.tool_memory))
+        .with("input_tokens", Value::Num(run.total_input_tokens as f64))
+        .with("output_tokens", Value::Num(run.total_output_tokens as f64))
+        .with(
+            "usage_by_model",
+            Value::Arr(
+                run.usage_by_model
+                    .iter()
+                    .map(|u| Value::obj().with("model", Value::str(&u.0)).with("input", Value::Num(u.1 as f64)).with("output", Value::Num(u.2 as f64)).with("responses", Value::Num(u.3 as f64)).with("unreported", Value::Num(u.4 as f64)))
+                    .collect(),
+            ),
+        )
         .with("unverified_steps", Value::Arr(run.unverified_steps.iter().map(|s| Value::str(s)).collect()))
         .with(
             "completion",

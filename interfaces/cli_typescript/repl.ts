@@ -41,6 +41,10 @@ export const COMMANDS: Command[] = [
   { name: "/activity", description: "What the agent is doing: /activity, /activity on|off, /activity clear", takesArgs: true },
   { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
   { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
+  { name: "/tokens", description: "Token usage of the last request (provider-reported): /tokens, /tokens on|off", takesArgs: true },
+  { name: "/budget", description: "Optional hard token limit per request: /budget, /budget configure <tokens>|off", takesArgs: true },
+  { name: "/execution", description: "The last request's outcome: /execution status|resume|stop", takesArgs: true },
+  { name: "/tools", description: "Session tool reference memory (ten slots): /tools memory, /tools memory clear", takesArgs: true },
   { name: "/context", description: "Where the context goes: /context, then all|usage|breakdown|driver|limits|cloud|history|optimize (local, read-only, no model call)", takesArgs: true },
   { name: "/memory", description: "What Nexdra remembers: /memory, then stats|search <q>|recent|retrieved|inspect <id>|sources|health (local, read-only, no model call)", takesArgs: true },
   { name: "/thinking", description: "What the agent did: /thinking, then summary|plan|steps|tools|context|tokens|history (observed events only; local, no model call)", takesArgs: true },
@@ -108,6 +112,9 @@ export type ReplState = {
   /** Where /narration and /view are saved (unset: kept for this run only). */
   prefsFile?: string;
   prefs?: Prefs;
+  /** The session tool-memory report and outcome details of the last request (/tools memory, /execution). */
+  lastToolMemory?: string;
+  lastRun?: Record<string, unknown>;
   /** The long-lived `serve` connection requests run on (created on first request; closed when the REPL ends). */
   serveConn?: ServeConnection;
 };
@@ -391,6 +398,122 @@ export function viewCommand(s: ReplState, arg: string): void {
   say(s, `View set to ${v}.${savePref(s)}`);
 }
 
+/** Keeps what the last request reported and, when token display is on, shows one compact usage line. */
+export function recordRun(s: ReplState, r: HostLine | null | undefined): void {
+  if (!r) return;
+  s.lastRun = r as Record<string, unknown>;
+  if (typeof r.tool_memory === "string" && r.tool_memory) s.lastToolMemory = r.tool_memory;
+  if (prefsOf(s).tokens) say(s, tokenLine(r));
+}
+
+const kilo = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
+
+/** Provider-reported usage only: a response that reported nothing is said to be unavailable, never filled in. */
+export function tokenLine(r: Record<string, unknown>): string {
+  const models = Array.isArray(r.usage_by_model) ? (r.usage_by_model as Record<string, unknown>[]) : [];
+  const num = (v: unknown): number => (typeof v === "number" ? v : 0);
+  const unreported = models.reduce((a, m) => a + num(m.unreported), 0);
+  const responses = models.reduce((a, m) => a + num(m.responses), 0);
+  if (responses === 0) return "TOKENS unavailable (no model response)";
+  if (unreported === responses) return "TOKENS unavailable (the provider reported no usage)";
+  const i = num(r.input_tokens);
+  const o = num(r.output_tokens);
+  let line = `TOKENS ${kilo(i + o)}  |  IN ${kilo(i)} \u00b7 OUT ${kilo(o)}`;
+  if (unreported > 0) line += `  (${unreported} response(s) reported no usage)`;
+  if (models.length > 1) line += "\n" + models.map((m) => `  ${String(m.model)}: IN ${kilo(num(m.input))} \u00b7 OUT ${kilo(num(m.output))}`).join("\n");
+  else if (models.length === 1 && models[0].model) line += `  |  ${String(models[0].model)}`;
+  return line;
+}
+
+export function tokensCommand(s: ReplState, arg: string): void {
+  const p = prefsOf(s);
+  switch (arg.trim().toLowerCase()) {
+    case "":
+      return say(s, `Token display is ${p.tokens ? "on" : "off"}.${s.lastRun ? "\n" + tokenLine(s.lastRun) : ""}`);
+    case "on":
+    case "off":
+      p.tokens = arg.trim().toLowerCase() === "on";
+      return say(s, `Token display ${p.tokens ? "on" : "off"}.${savePref(s)}`);
+    default:
+      return say(s, "Usage: /tokens | /tokens on | /tokens off");
+  }
+}
+
+export function budgetCommand(s: ReplState, arg: string): void {
+  const p = prefsOf(s);
+  const [sub, val] = arg.trim().split(/\s+/);
+  if (!sub || sub === "show") {
+    return say(s, `Hard token limit per request: ${p.budget ? p.budget.toLocaleString("en-US") : "none (only the provider's limits and the loop safeguards apply)"}.\nSteps per request: 50 by default (a soft limit the host reports; it is not changed here).`);
+  }
+  if (sub === "configure") {
+    if (val === "off" || val === "none") {
+      delete p.budget;
+      return say(s, `Hard token limit removed.${savePref(s)}`);
+    }
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 1000) return say(s, "Usage: /budget configure <tokens, at least 1000> | /budget configure off");
+    p.budget = Math.floor(n);
+    return say(s, `Hard token limit set to ${p.budget.toLocaleString("en-US")} per request (input plus output).${savePref(s)}`);
+  }
+  say(s, "Usage: /budget | /budget show | /budget configure <tokens>|off");
+}
+
+export function toolsCommand(s: ReplState, arg: string): void {
+  const w = arg.trim().split(/\s+/).filter(Boolean);
+  if (w[0] !== "memory") return say(s, "Usage: /tools memory | /tools memory clear");
+  if (w[1] === "clear") {
+    s.lastToolMemory = undefined;
+    return say(s, "Session tool reference memory cleared (only this display; the tool registry, persistent memory and settings are untouched).");
+  }
+  say(s, s.lastToolMemory ?? "SESSION TOOL MEMORY\nNo tool has been dispatched yet in this conversation.");
+}
+
+export async function executionCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  const sub = arg.trim().toLowerCase();
+  const r = s.lastRun;
+  if (sub === "" || sub === "status") {
+    if (!r) return say(s, "No request has run yet.");
+    return say(s, `Last request: ${String(r.outcome)} after ${String(r.steps)} step(s). ${r.completion ? "Completion: " + String(r.completion) + "." : ""}${r.detail ? "\n" + String(r.detail) : ""}`);
+  }
+  if (sub === "stop") return say(s, "Nothing is running. While a request runs, Ctrl-C cancels it and keeps the work already done.");
+  if (sub === "resume") {
+    if (!r || r.outcome === "completed") return say(s, "There is no unfinished request to resume.");
+    say(s, "Continuing the previous task in the same conversation...");
+    return chat(s, d, "Continue the previous task from where it stopped. Do not repeat work that is already done.");
+  }
+  say(s, "Usage: /execution status | /execution resume | /execution stop");
+}
+
+export function memoryCommand(s: ReplState, d: Deps, arg: string): void {
+  const words = splitWords(arg);
+  const sub = words[0] ?? "";
+  const USER = ["status", "list", "add", "update", "forget", "clear", "export", "import", "on", "off"];
+  if (!USER.includes(sub)) return introspectCommand(s, d, "memory", arg);
+  const rest = words.slice(1);
+  const args = ["usermem", sub, ...cfg(s)];
+  if (s.state) args.push("--state", s.state);
+  if (sub === "add") args.push("--text", rest.join(" "));
+  else if (sub === "update") args.push("--id", rest[0] ?? "", "--text", rest.slice(1).join(" "));
+  else if (sub === "forget") args.push("--id", rest[0] ?? "");
+  else if (sub === "clear" && rest[0] === "confirm") args.push("--confirm");
+  else if (sub === "export" && rest[0]) args.push("--file", rest[0]);
+  else if (sub === "import" && rest[0]) args.push("--file", rest[0], ...(rest[1] === "overwrite" ? ["--confirm"] : []));
+  else if (sub === "list" && rest[0]) args.push("--scope", rest[0]);
+  const r = d.hostCall(args);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const l = r.line ?? {};
+  if (sub === "status") return say(s, `Persistent memory: ${l.enabled ? "on" : "off"}. User ${String(l.user)}, project ${String(l.project)}, episodic ${String(l.episodic)}. File: ${String(l.file)}${Number(l.rejected_on_load) > 0 ? `\n${String(l.rejected_on_load)} unreadable record(s) were set aside.` : ""}`);
+  if (sub === "list") {
+    const facts = (l.facts as Record<string, unknown>[] | undefined) ?? [];
+    return say(s, facts.length ? facts.map((f) => `${String(f.id)}  [${String(f.scope)}] ${String(f.key)}: ${String(f.value)}`).join("\n") : "Nothing is saved yet.");
+  }
+  if (sub === "on" || sub === "off") return say(s, `Persistent memory ${l.enabled ? "on" : "off"}. Saved facts are kept.`);
+  if (sub === "export") return say(s, l.file ? `Exported to ${String(l.file)}.` : String(l.data ?? ""));
+  if (sub === "import") return say(s, `Imported ${String(l.added)} fact(s); ${String(l.skipped)} skipped (duplicates, malformed or secret).`);
+  const why = l.reason ? ` (${String(l.reason)})` : "";
+  say(s, `${String(l.status)}${why}${l.id ? ` id ${String(l.id)}` : ""}`);
+}
+
 export function activityCommand(s: ReplState, arg: string): void {
   const m = monitorOf(s);
   switch (arg.trim()) {
@@ -434,6 +557,8 @@ export function chatHostArgs(s: ReplState, prompt: string): string[] {
   const hostArgs = ["--prompt", prompt, "--workspace", s.workspace, ...(s.traditionalSet ? ["--allow", s.allow.join(","), "--mode", s.mode ?? "dynamic"] : []), ...(s.agent ? ["--agent", s.agent] : []), ...cfg(s)];
   if (s.state) hostArgs.push("--state", s.state);
   if (s.resume) hostArgs.push("--resume", s.resume);
+  const budget = prefsOf(s).budget;
+  if (budget) hostArgs.push("--max-tokens", String(budget));
   return hostArgs;
 }
 
@@ -477,6 +602,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
     out = await d.runSession({ hostArgs: args, json: false, yes: false, ask: approve, question, stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
   }
   if (out.code !== 0 && out.code !== 3) say(s, `(exit status ${out.code})`);
+  recordRun(s, out.result);
   // The next request continues this conversation. A failed start (no result) keeps the previous one.
   const id = out.result?.session_id;
   if (typeof id === "string" && id) s.resume = id;
@@ -936,7 +1062,11 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/view": viewCommand(s, arg); break;
     case "/deps": await depsCommand(s, d, arg); break;
     case "/context": contextCommand(s, d, arg); break;
-    case "/memory": introspectCommand(s, d, "memory", arg); break;
+    case "/memory": memoryCommand(s, d, arg); break;
+    case "/tokens": tokensCommand(s, arg); break;
+    case "/budget": budgetCommand(s, arg); break;
+    case "/tools": toolsCommand(s, arg); break;
+    case "/execution": await executionCommand(s, d, arg); break;
     case "/thinking": introspectCommand(s, d, "thinking", arg); break;
     case "/resource": resourceCommand(s, d, "resource", arg); break;
     case "/secrets": resourceCommand(s, d, "secrets", arg); break;

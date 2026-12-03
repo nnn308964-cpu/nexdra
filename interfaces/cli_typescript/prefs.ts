@@ -6,8 +6,8 @@ import { dirname } from "node:path";
 
 export type View = "compact" | "normal" | "detailed";
 export const VIEWS: View[] = ["compact", "normal", "detailed"];
-export type Prefs = { narration: boolean; view: View };
-export const DEFAULT_PREFS: Prefs = { narration: true, view: "compact" };
+export type Prefs = { narration: boolean; view: View; tokens: boolean; /** Optional hard ceiling on tokens per request; unset when absent. */ budget?: number };
+export const DEFAULT_PREFS: Prefs = { narration: true, view: "compact", tokens: true };
 
 export function loadPrefs(file?: string): Prefs {
   const p = { ...DEFAULT_PREFS };
@@ -15,6 +15,8 @@ export function loadPrefs(file?: string): Prefs {
     if (!file || !existsSync(file)) return p;
     const v = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     if (typeof v.narration === "boolean") p.narration = v.narration;
+    if (typeof v.tokens === "boolean") p.tokens = v.tokens;
+    if (typeof v.budget === "number" && Number.isFinite(v.budget) && v.budget > 0) p.budget = Math.floor(v.budget);
     if (typeof v.view === "string" && (VIEWS as string[]).includes(v.view)) p.view = v.view as View;
   } catch {
     // damaged file: defaults

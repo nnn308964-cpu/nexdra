@@ -108,7 +108,7 @@ function readVersion(): string {
 async function run(o: Opts): Promise<number> {
   const prompt = o.positional.join(" ").trim();
   if (!prompt) throw new Error("run needs a prompt");
-  const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
+  const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "max-tokens", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
   if (o.flags.has("allow-test-providers")) hostArgs.push("--allow-test-providers");
   if (o.flags.has("no-stream")) hostArgs.push("--no-stream");
   if (o.flags.has("model-ranking")) hostArgs.push("--model-ranking");

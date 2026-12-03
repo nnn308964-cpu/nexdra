@@ -5,6 +5,20 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.13.0 Alpha (update in progress: runtime intelligence)
+Written without a Rust toolchain on the author's machine: the Rust changes below have not been compiled or run by the author
+(see TEST_REPORT.md for what was actually executed). The TypeScript changes were run.
+- Slash menu: four visible rows, window scrolls, first Enter inserts the command and the second submits it.
+- `/narration`, `/view`, `/tokens`, `/budget`, `/execution`, `/tools memory`, `/memory add|list|forget|...` (preferences in `ui.json`).
+- Agent loop: default output allocation 8192 (was 2048) growing to a ceiling of 32768 after a cut-off; continuation of cut-off
+  answers and refusal to run tool calls cut off mid-arguments; default steps 50 (was 20); no-progress guard for identical calls
+  with identical results; an already-loaded tool is reused instead of being discovered again; per-model usage attribution.
+- `session_memory.rs`: ten-slot Session Tool Reference Memory (LFU, LRU tie-break), filled during a run and reported as `tool_memory`.
+- `user_memory.rs` + `nexdra-host usermem`: persistent memory with atomic writes, explicit-save detection, secret refusal,
+  relevant retrieval into the system prompt before the first reply, export/import.
+- Not done yet: durable checkpoint/resume across restarts, plan-adherence changes beyond the existing controller, session
+  persistence of the tool memory across requests, full-screen workspace use of `/view` and the token line, Termux/ARM32 checks.
+
 ## 0.13.0 Alpha (release preparation)
 - Documentation rewritten from the code: README, ARCHITECTURE, SECURITY, CONTRIBUTING, ALPHA_RELEASE_NOTES, and under `docs/`
   INSTALLATION, USER_GUIDE, LEARNING_GUIDE, COMMANDS, MODES, CONFIGURATION, EXTENDING_NEXDRA, TROUBLESHOOTING, FEATURES.
