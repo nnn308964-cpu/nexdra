@@ -66,3 +66,29 @@ class AnthropicPaging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BigCatalogue(unittest.TestCase):
+    """A real OpenRouter-sized catalogue must fit the 1 MiB protocol line (the 'line too long' failure on Termux)."""
+
+    def test_a_list_of_hundreds_of_models_with_long_descriptions_stays_under_the_line_limit(self):
+        import json
+        import tempfile
+        from nexdra_intel.registry import ModelRegistry
+        from nexdra_intel.service import IntelligenceService as Service
+        from nexdra_intel.types import ModelInfo
+        reg = ModelRegistry(tempfile.mkdtemp() + "/registry.json")
+        for i in range(600):
+            reg.apply_discovery("openrouter", ModelInfo(model_id=f"vendor/model-{i}", display_name=f"Model {i}", extra={"description": "x" * 600}), "", False, 0.0)
+        svc = Service.__new__(Service)
+        svc.registry = reg
+        full = json.dumps({"models": [__import__("dataclasses").asdict(r) for r in reg.all()]})
+        out = svc.models_list({})
+        self.assertGreater(len(full), 600_000)
+        self.assertLess(len(json.dumps(out)), 900_000)
+        self.assertTrue(out["slim"])
+        self.assertEqual(out["total"], 600)
+        slim = svc.models_list({"provider": "openrouter", "slim": True})
+        self.assertEqual(len(slim["models"]), 600)
+        self.assertNotIn("description", json.dumps(slim["models"][0]))
+        self.assertEqual(len(svc.models_list({"limit": 10, "offset": 5})["models"]), 10)

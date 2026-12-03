@@ -183,8 +183,28 @@ class IntelligenceService:
                 "models.discover": self.models_discover, "route": self.route, "generate": self.generate,
                 "prompt.render": self.prompt_render, "prompt.reload": self.prompt_reload, **{k: _readable(f) for k, f in self.intel.handlers().items()}}
 
+    # What a model list needs to show and select: the full records (descriptions, prices, modalities) are large, and a
+    # catalogue such as OpenRouter's has hundreds of models. One protocol line may not exceed 1 MiB.
+    SLIM_FIELDS = ("provider", "model_id", "display_name", "context_tokens", "max_output_tokens", "tools", "vision",
+                   "streaming", "structured", "availability", "verification", "key", "discovery_source")
+    MAX_LINE_BUDGET = 700_000
+
     def models_list(self, p: dict) -> dict:
-        return {"models": [asdict(r) for r in self.registry.all()]}
+        rows = [asdict(r) for r in self.registry.all()]
+        if p.get("provider"):
+            rows = [r for r in rows if r.get("provider") == p["provider"]]
+        total = len(rows)
+        slim = bool(p.get("slim"))
+        if not slim and len(json.dumps(rows)) > self.MAX_LINE_BUDGET:
+            slim = True  # never answer with a line the host would refuse
+        if slim:
+            rows = [{k: r[k] for k in self.SLIM_FIELDS if k in r} for r in rows]
+        offset = max(int(p.get("offset") or 0), 0)
+        if p.get("limit"):
+            rows = rows[offset:offset + max(int(p["limit"]), 1)]
+        elif offset:
+            rows = rows[offset:]
+        return {"models": rows, "total": total, "slim": slim}
 
     def models_register(self, p: dict) -> dict:
         if not p.get("provider") or not p.get("model_id"):

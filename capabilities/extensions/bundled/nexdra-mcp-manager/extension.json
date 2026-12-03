@@ -1,0 +1,47 @@
+{
+  "module_id": "nexdra-mcp-manager",
+  "name": "Nexdra extension manager",
+  "description": "Suggests, configures and scaffolds MCP servers, lists installed extensions and skills, and lists the applications on this device.",
+  "version": "1.0.0",
+  "type": "tool",
+  "runtime": "python",
+  "contract_version": "1",
+  "entrypoint": "main.py",
+  "permissions": ["READ", "WRITE", "EXTERNAL_SIDE_EFFECT"],
+  "tools": [
+    {
+      "name": "mcp_suggest",
+      "description": "Suggest MCP servers from Nexdra's catalog that fit a task (for example GitHub for pull requests). Plain keyword matching; says nothing is found when nothing fits.",
+      "read_only": true,
+      "input_schema": {"type": "object", "required": ["task"], "additionalProperties": false, "properties": {"task": {"type": "string", "minLength": 1, "maxLength": 500}}},
+      "skill": "skills/mcp_suggest.md"
+    },
+    {
+      "name": "mcp_add",
+      "description": "Configure a catalog MCP server (writes its extension.json in the Nexdra configuration directory). Installs nothing and starts nothing; the person must restart Nexdra and approve starting it.",
+      "side_effects": true,
+      "input_schema": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": {"type": "string", "maxLength": 40}, "params": {"type": "object", "additionalProperties": {"type": "string"}}}},
+      "skill": "skills/mcp_add.md"
+    },
+    {
+      "name": "mcp_scaffold",
+      "description": "Create a new custom MCP server project (a working server.py and an extension.json) when no catalog server fits.",
+      "side_effects": true,
+      "input_schema": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": {"type": "string", "maxLength": 40}, "summary": {"type": "string", "maxLength": 300}}},
+      "skill": "skills/mcp_scaffold.md"
+    },
+    {
+      "name": "list_extensions",
+      "description": "List the installed extensions, MCP servers (with the environment variables they still need) and skills.",
+      "read_only": true,
+      "input_schema": {"type": "object", "additionalProperties": false, "properties": {}}
+    },
+    {
+      "name": "list_apps",
+      "description": "List the applications installed on this device, or the programs running now. Read-only; says plainly when the system does not allow listing.",
+      "read_only": true,
+      "input_schema": {"type": "object", "additionalProperties": false, "properties": {"running": {"type": "boolean"}, "filter": {"type": "string", "maxLength": 100}}},
+      "skill": "skills/list_apps.md"
+    }
+  ]
+}

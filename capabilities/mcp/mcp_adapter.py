@@ -11,9 +11,11 @@ declaration, never from the server's own annotations.
 """
 import json
 import os
-import select
+import queue
+import shutil
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "protocols", "sdk", "python"))
@@ -28,12 +30,24 @@ class McpError(Exception):
     pass
 
 
+def resolve_command(argv):
+    """Finds the program the way a shell would: `npx` is `npx.cmd` on Windows, and `python3` may not exist there."""
+    prog = argv[0]
+    # A bare python name is the interpreter running this adapter: on Windows `python3` may be a Microsoft Store stub.
+    found = sys.executable if prog in ("python", "python3", "py") else shutil.which(prog)
+    if found is None:
+        raise McpError("cannot find the program '%s' on this system (is it installed and on PATH?)" % prog)
+    return [found] + list(argv[1:])
+
+
 class McpClient:
     def __init__(self, argv):
-        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  text=True, bufsize=1)
+        self.p = subprocess.Popen(resolve_command(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  text=True, bufsize=1, encoding="utf-8", errors="replace")
         self.next_id = 0
-        self.buf = ""
+        # A reader thread feeds a queue: select() on a pipe does not work on Windows, a thread works everywhere.
+        self.lines = queue.Queue()
+        threading.Thread(target=self._pump, daemon=True).start()
         self.call("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "nexdra", "version": "0.1"}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -42,16 +56,24 @@ class McpClient:
         self.p.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
         self.p.stdin.flush()
 
+    def _pump(self):
+        try:
+            for line in self.p.stdout:
+                self.lines.put(line)
+        except (OSError, ValueError):
+            pass
+        self.lines.put(None)  # end of output: the server exited
+
     def _readline(self, deadline):
         while True:
             left = deadline - time.time()
             if left <= 0:
                 raise McpError("timeout waiting for MCP server")
-            r, _, _ = select.select([self.p.stdout], [], [], left)
-            if not r:
+            try:
+                line = self.lines.get(timeout=min(left, 0.5))
+            except queue.Empty:
                 continue
-            line = self.p.stdout.readline()
-            if line == "":
+            if line is None:
                 raise McpError("MCP server exited")
             if line.strip():
                 return line

@@ -312,7 +312,16 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
 
     let ext_root_canon = match &o.extensions_dir {
         Some(d) => Some(std::fs::canonicalize(d).map_err(|e| format!("extensions dir: {}", e))?),
-        None => None,
+        // No --extensions: the extensions the person installed (`/mcp add`, `/extensions`) live in the configuration
+        // directory and are loaded from there, so installing one needs no flag on every run.
+        None => {
+            let d = rules_dir.join("extensions");
+            if d.is_dir() {
+                std::fs::canonicalize(&d).ok()
+            } else {
+                None
+            }
+        }
     };
     let mut launch_roots = vec![repo_root.clone(), workspace.clone()];
     if let Some(d) = &ext_root_canon {
@@ -482,6 +491,19 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         for m in found {
             if let Err(e) = mgr.load(&m, &launcher) {
                 warn(&ui, &format!("extension {} not loaded: {}", m.base.module_id, e));
+            }
+        }
+    }
+    // Extensions that ship with Nexdra (MCP manager, device apps). NEXDRA_NO_BUNDLED=1 skips them.
+    let bundled = repo_root.join("capabilities").join("extensions").join("bundled");
+    if bundled.is_dir() && std::env::var("NEXDRA_NO_BUNDLED").map(|v| v.is_empty() || v == "0").unwrap_or(true) {
+        let (found, bad) = discover(&bundled);
+        for (p, why) in bad {
+            warn(&ui, &format!("bundled extension {} ignored: {}", p.display(), why));
+        }
+        for m in found {
+            if let Err(e) = mgr.load(&m, &launcher) {
+                warn(&ui, &format!("bundled extension {} not loaded: {}", m.base.module_id, e));
             }
         }
     }

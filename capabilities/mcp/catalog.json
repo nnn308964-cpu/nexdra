@@ -1,0 +1,137 @@
+{
+  "note": "Starting points, not endorsements. Package names and options are written from public documentation and have NOT been verified by the Nexdra tests. Check each server before trusting it; its tools run with the permissions you declare.",
+  "servers": [
+    {
+      "id": "github",
+      "name": "GitHub (npm reference server)",
+      "summary": "Read and change GitHub repositories, issues, pull requests and files through the GitHub API.",
+      "tags": ["github", "git", "repository", "repo", "issue", "pull request", "pr", "code review", "commit", "branch"],
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+      "permissions": ["NETWORK", "EXTERNAL_SIDE_EFFECT"],
+      "needs": ["node"],
+      "setup": "Create a GitHub personal access token with only the scopes you need and put it in the environment variable GITHUB_PERSONAL_ACCESS_TOKEN before starting Nexdra. Nexdra never stores the token.",
+      "caution": "This npm package is the original reference server and may be superseded by GitHub's own server (see github-official)."
+    },
+    {
+      "id": "github-official",
+      "name": "GitHub (official server, Docker)",
+      "summary": "GitHub's own MCP server: repositories, issues, pull requests, actions and code search.",
+      "tags": ["github", "git", "repository", "repo", "issue", "pull request", "pr", "actions", "code search"],
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
+      "env": ["GITHUB_PERSONAL_ACCESS_TOKEN", "DOCKER_HOST"],
+      "permissions": ["NETWORK", "EXTERNAL_SIDE_EFFECT", "EXECUTE"],
+      "needs": ["docker"],
+      "setup": "Requires Docker. Put a GitHub token in GITHUB_PERSONAL_ACCESS_TOKEN before starting Nexdra."
+    },
+    {
+      "id": "fetch",
+      "name": "Fetch",
+      "summary": "Fetch a web page and return it as readable text or Markdown.",
+      "tags": ["web", "fetch", "http", "url", "page", "scrape", "website", "download"],
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "env": [],
+      "permissions": ["NETWORK"],
+      "needs": ["uv"],
+      "setup": "Requires uv (https://docs.astral.sh/uv/)."
+    },
+    {
+      "id": "playwright",
+      "name": "Playwright browser",
+      "summary": "Drive a real browser: open pages, click, type, take screenshots, run web tests.",
+      "tags": ["browser", "web", "test", "screenshot", "click", "automation", "playwright", "ui test"],
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"],
+      "env": [],
+      "permissions": ["NETWORK", "EXTERNAL_SIDE_EFFECT"],
+      "needs": ["node"],
+      "setup": "Requires Node.js. The first run downloads browsers."
+    },
+    {
+      "id": "context7",
+      "name": "Context7 library documentation",
+      "summary": "Up-to-date documentation and code examples for programming libraries.",
+      "tags": ["docs", "documentation", "library", "api reference", "framework", "package"],
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "env": [],
+      "permissions": ["NETWORK"],
+      "needs": ["node"]
+    },
+    {
+      "id": "memory",
+      "name": "Knowledge-graph memory",
+      "summary": "A small local knowledge graph the model can write to and read from.",
+      "tags": ["memory", "knowledge graph", "remember", "notes"],
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "env": [],
+      "permissions": ["WRITE"],
+      "needs": ["node"],
+      "caution": "Nexdra has its own persistent memory (/memory). Add this only if you want a separate graph."
+    },
+    {
+      "id": "sequential-thinking",
+      "name": "Sequential thinking",
+      "summary": "A tool that helps the model break a hard problem into revisable steps.",
+      "tags": ["thinking", "reasoning", "planning", "steps"],
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+      "env": [],
+      "permissions": ["READ"],
+      "needs": ["node"]
+    },
+    {
+      "id": "brave-search",
+      "name": "Brave web search",
+      "summary": "Search the web with the Brave Search API.",
+      "tags": ["search", "web search", "internet", "news", "lookup"],
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-brave-search"],
+      "env": ["BRAVE_API_KEY"],
+      "permissions": ["NETWORK"],
+      "needs": ["node"],
+      "setup": "Get a Brave Search API key and put it in BRAVE_API_KEY before starting Nexdra."
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "summary": "Read channels and post messages in a Slack workspace.",
+      "tags": ["slack", "chat", "message", "channel", "team"],
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-slack"],
+      "env": ["SLACK_BOT_TOKEN", "SLACK_TEAM_ID"],
+      "permissions": ["NETWORK", "EXTERNAL_SIDE_EFFECT"],
+      "needs": ["node"],
+      "setup": "Create a Slack app and put its bot token and team id in SLACK_BOT_TOKEN and SLACK_TEAM_ID."
+    },
+    {
+      "id": "filesystem",
+      "name": "Filesystem (one folder)",
+      "summary": "Read and write files inside one folder you choose.",
+      "tags": ["files", "folder", "directory", "filesystem"],
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "{dir}"],
+      "params": [{"name": "dir", "prompt": "The folder the server may use"}],
+      "env": [],
+      "permissions": ["READ", "WRITE"],
+      "needs": ["node"],
+      "caution": "Nexdra already has file tools under its own permission rules; this adds a second path to the same folder."
+    },
+    {
+      "id": "sqlite",
+      "name": "SQLite database",
+      "summary": "Query and change one SQLite database file.",
+      "tags": ["database", "sql", "sqlite", "query", "table"],
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db-path", "{db}"],
+      "params": [{"name": "db", "prompt": "Path of the SQLite file"}],
+      "env": [],
+      "permissions": ["READ", "WRITE"],
+      "needs": ["uv"]
+    }
+  ]
+}

@@ -40,6 +40,12 @@ pub struct LoadReport {
     pub hooks: usize,
 }
 
+/// Variables passed to every MCP server process so that `npx`, `uvx` and similar launchers can find their caches and
+/// the system. No credentials are in this list: a server's own secrets come only from its manifest's `env` names.
+const MCP_RUNTIME_ENV: [&str; 14] = [
+    "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec", "PATHEXT", "windir", "SystemDrive", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LANG",
+];
+
 pub struct ExtensionManager {
     exec: Arc<Executor>,
     engine: Arc<PermissionEngine>,
@@ -93,14 +99,24 @@ impl ExtensionManager {
             let d = m.mcp.as_ref().ok_or("missing mcp section")?;
             let mut args = vec![adapter.to_string_lossy().to_string(), "--id".into(), m.base.module_id.clone(), "--".into(), d.command.clone()];
             args.extend(d.args.iter().cloned());
-            return Ok(SpawnSpec { program: "python3".into(), args, cwd: Some(canon_dir), env: vec![] });
+            // The server's own variables (named in the manifest) come from the host's environment; a few variables every
+            // Node/uv based server needs just to start (home folder, Windows system paths) are passed as well.
+            let mut env: Vec<(String, String)> = Vec::new();
+            for name in d.env.iter().map(String::as_str).chain(MCP_RUNTIME_ENV.iter().copied()) {
+                if let Ok(v) = std::env::var(name) {
+                    if !env.iter().any(|(k, _)| k == name) {
+                        env.push((name.to_string(), v));
+                    }
+                }
+            }
+            return Ok(SpawnSpec { program: nexdra_kernel::pyfind::find_python(None), args, cwd: Some(canon_dir), env });
         }
         let canon_ep = ep.canonicalize().map_err(|e| format!("entrypoint '{}': {}", m.base.entrypoint, e))?;
         if !canon_ep.starts_with(&canon_dir) || !canon_ep.is_file() {
             return Err(format!("entrypoint '{}' is not a file inside the extension directory", m.base.entrypoint));
         }
         let (program, args) = match m.base.runtime.as_str() {
-            "python" => ("python3".to_string(), vec![canon_ep.to_string_lossy().to_string()]),
+            "python" => (nexdra_kernel::pyfind::find_python(None), vec![canon_ep.to_string_lossy().to_string()]),
             "typescript" => ("node".to_string(), vec![canon_ep.to_string_lossy().to_string()]),
             _ => (canon_ep.to_string_lossy().to_string(), vec![]),
         };

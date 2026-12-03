@@ -16,6 +16,7 @@ pub mod permissions;
 pub mod platform;
 pub mod process;
 pub mod protocol;
+pub mod pyfind;
 pub mod registry;
 pub mod rules;
 pub mod supervisor;

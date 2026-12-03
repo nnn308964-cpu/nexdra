@@ -52,7 +52,8 @@ pub fn list_models(config: &UserConfig, repo_root: PathBuf, python: &str, provid
             }
         }
     }
-    let all = intel::call(&mut proc, "models.list", Value::obj(), 15)?;
+    // Only this provider's models, only the fields shown and selected: a full catalogue does not fit one protocol line.
+    let all = intel::call(&mut proc, "models.list", Value::obj().with("provider", Value::str(provider)).with("slim", Value::Bool(true)), 15)?;
     proc.shutdown();
     let models: Vec<Value> =
         all.get("models").and_then(|m| m.as_array()).map(|a| a.iter().filter(|m| m.get("provider").and_then(|p| p.as_str()) == Some(provider)).map(model_json).collect()).unwrap_or_default();

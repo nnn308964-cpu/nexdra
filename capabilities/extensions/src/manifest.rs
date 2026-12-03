@@ -54,6 +54,9 @@ pub struct McpDecl {
     pub permissions: Vec<String>,
     pub command: String,
     pub args: Vec<String>,
+    /// Names of environment variables the server needs (tokens, keys). Only the NAMES are in the manifest; the values
+    /// are read from the host's own environment when the server starts and are never stored or logged.
+    pub env: Vec<String>,
     /// MCP tool name -> relative path of its own usage skill. The server cannot supply these: a tool the manifest
     /// has no skill for is discoverable but not loadable.
     pub skills: Vec<(String, String)>,
@@ -171,7 +174,13 @@ impl ExtensionManifest {
                         skills.push((tool.clone(), rel.to_string()));
                     }
                 }
-                Some(McpDecl { permissions: perms, command, args: strs(m, "args")?, skills })
+                let env = strs(m, "env")?;
+                for e in &env {
+                    if e.is_empty() || e.len() > 64 || !e.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') || e.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                        return Err(format!("mcp.env entry '{}' must be an environment variable NAME such as MY_TOKEN", e));
+                    }
+                }
+                Some(McpDecl { permissions: perms, command, args: strs(m, "args")?, env, skills })
             }
         };
         match base.module_type.as_str() {
