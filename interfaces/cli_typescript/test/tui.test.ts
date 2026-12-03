@@ -44,19 +44,20 @@ test("filterCommands ranks exact, prefix, then substring; menuActive only for th
   assert.equal(menuActive("/mo"), true);
   assert.equal(menuActive("/model "), false);
   assert.equal(menuActive("hello /x"), false);
-  assert.deepEqual(windowOf(20, 0, 8), { start: 0, end: 8 });
-  assert.deepEqual(windowOf(20, 19, 8), { start: 12, end: 20 });
-  assert.deepEqual(windowOf(3, 2, 8), { start: 0, end: 3 });
+  assert.deepEqual(windowOf(20, 0, 4), { start: 0, end: 4 });
+  assert.deepEqual(windowOf(20, 19, 4), { start: 16, end: 20 });
+  assert.deepEqual(windowOf(3, 2, 4), { start: 0, end: 3 });
 });
 
-test("typing / opens the menu, filters live, Down highlights, Enter runs it, and the screen is left clean", async () => {
+test("typing / opens the menu, filters live, Down highlights, Enter inserts it, a second Enter submits it, and the screen is left clean", async () => {
   const t = setup();
   const p = readLine(t.term, { prompt: "nexdra> ", commands: CMDS });
   await t.type("/");
   let l = t.screen.lines();
   assert.equal(l[0], "nexdra> /");
   assert.ok(l[1].startsWith("> /help"), l.join("|"));
-  assert.equal(l.filter((x) => /^[> ] \//.test(x)).length, CMDS.length);
+  assert.equal(l.filter((x) => /^[> ] \//.test(x)).length, 4, "at most four rows are visible");
+  assert.ok(l.some((x) => x.includes("COMMANDS 1-4 / 5") && x.includes("Enter select")), l.join("|"));
   await t.type("m");
   await t.type("o");
   l = t.screen.lines();
@@ -67,7 +68,9 @@ test("typing / opens the menu, filters live, Down highlights, Enter runs it, and
   await t.type(DOWN);
   l = t.screen.lines();
   assert.ok(l.find((x) => x.startsWith("> "))!.includes("/models"));
-  await t.type("\r");
+  await t.type("\r"); // first Enter: inserts, does not submit
+  assert.deepEqual(t.screen.lines(), ["nexdra> /models"], "menu closed, command waits in the input line");
+  await t.type("\r"); // second Enter: submits
   const r = (await p) as LineResult;
   assert.deepEqual(r, { kind: "line", text: "/models" });
   assert.deepEqual(t.screen.lines(), ["nexdra> /models"], "menu fully erased after Enter");
@@ -82,7 +85,7 @@ test("Up wraps to the last match; Backspace widens the filter; typing a space cl
   assert.ok(t.screen.lines().find((x) => x.startsWith("> /"))!.includes("/models") || t.screen.lines().some((x) => x.startsWith("> /models")));
   await t.type("\x7f\x7f\x7f");
   assert.equal(t.screen.lines()[0], "> /");
-  assert.equal(t.screen.lines().slice(1).filter((x) => /^[> ] \//.test(x)).length, CMDS.length);
+  assert.equal(t.screen.lines().slice(1).filter((x) => /^[> ] \//.test(x)).length, 4);
   await t.type("model ");
   assert.deepEqual(t.screen.lines(), ["> /model"], "no menu while arguments are typed");
   await t.type("x\r");
@@ -464,4 +467,33 @@ test("Arabic, English and mixed input edit one line in place, including Backspac
   assert.deepEqual(t.screen.lines(), ["nexdra>"]);
   await t.type("\r");
   assert.deepEqual(await p, { kind: "line", text: "" });
+});
+
+test("the menu shows a window of four that scrolls with Down/Up, keeps the highlight and shows the position", async () => {
+  const many = Array.from({ length: 10 }, (_, i) => ({ name: `/c${i}`, description: `d${i}` }));
+  const t = setup();
+  const p = readLine(t.term, { prompt: "> ", commands: many });
+  await t.type("/");
+  const rows = () => t.screen.lines().filter((x) => /^[> ] \/c/.test(x));
+  assert.equal(rows().length, 4);
+  for (let i = 0; i < 4; i++) await t.type(DOWN);
+  assert.deepEqual(rows().map((x) => x.slice(2).split(/\s+/)[0]), ["/c2", "/c3", "/c4", "/c5"]);
+  assert.ok(rows().find((x) => x.startsWith("> "))!.includes("/c4"));
+  assert.ok(t.screen.lines().some((x) => x.includes("COMMANDS 3-6 / 10")));
+  assert.equal(new Set(rows().map((x) => x.slice(2).split(/\s+/)[0])).size, 4, "no duplicate rows");
+  await t.type(UP);
+  assert.ok(rows().find((x) => x.startsWith("> "))!.includes("/c3"));
+  await t.type("\r"); // insert
+  await t.type("\r"); // submit
+  assert.deepEqual(await p, { kind: "line", text: "/c3" });
+});
+
+test("Esc closes the menu without submitting anything", async () => {
+  const t = setup();
+  const p = readLine(t.term, { prompt: "> ", commands: CMDS });
+  await t.type("/m");
+  await t.type("\x1b");
+  assert.deepEqual(t.screen.lines(), ["> /m"]);
+  await t.type("\r");
+  assert.deepEqual(await p, { kind: "line", text: "/m" });
 });

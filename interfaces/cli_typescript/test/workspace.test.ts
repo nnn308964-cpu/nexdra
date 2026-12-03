@@ -324,7 +324,8 @@ test("slash commands: /new and /help are native; /model runs the existing REPL c
   await wait(100); // a lone Escape is recognised after a short wait, as on a real terminal
   const before = t.grid.raw.length;
   await t.type("/model");
-  await t.type("\r");
+  await t.type("\r"); // inserts "/model " (it takes arguments)
+  await t.type("\r"); // submits
   await wait(120);
   const out = t.grid.raw.slice(before);
   assert.ok(out.includes("\x1b[?1049l"), "left the alternate screen for the command");
@@ -587,18 +588,18 @@ test("NEXDRA_PLAN_PREVIEW=1 shows the capability plan before the request runs (w
   assert.equal(await stop(on), 0);
 });
 
-test("typing / lists the commands in a window that scrolls through every one of them (not only the first few)", async () => {
+test("typing / lists the commands four at a time in a window that scrolls through every one of them", async () => {
   const { COMMANDS } = await import("../repl.ts");
   const t = rig({ cols: 100, rows: 40 });
   await t.type("/");
   await wait(80);
   const shown = COMMANDS.filter((c) => t.grid.text().includes(c.name + " ")).length;
-  assert.ok(shown >= 15, `a tall screen shows many commands at once (${shown})`);
-  assert.ok(t.grid.text().includes(`1/${COMMANDS.length}`), "the title says how many there are");
+  assert.equal(shown, 4, `even a tall screen shows only four commands at once (${shown})`);
+  assert.ok(t.grid.text().includes(`COMMANDS 1-4 / ${COMMANDS.length}`), "the title says which rows and how many there are");
   for (let i = 0; i < COMMANDS.length - 1; i++) await t.type("\x1b[B");
   await wait(80);
   const last = COMMANDS[COMMANDS.length - 1].name;
-  assert.ok(t.grid.text().includes(`${COMMANDS.length}/${COMMANDS.length}`) && t.grid.text().includes(last), "Down reaches the last command");
+  assert.ok(t.grid.text().includes(`${COMMANDS.length - 3}-${COMMANDS.length} / ${COMMANDS.length}`) && t.grid.text().includes(last), "Down reaches the last command");
   await t.type("\x1b"); await wait(100);
   assert.equal(await stop(t), 0);
   // a small screen shows a window, and the selection stays inside it

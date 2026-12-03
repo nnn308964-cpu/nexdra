@@ -2,38 +2,34 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
-    branches: [main]
-
-permissions:
-  contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
-  linux:
-    name: Linux checks
+  full-check:
+    name: Full check (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: |
+          v=$(tr -d '[:space:]' < TESTED_RUST_VERSION)
+          rustup toolchain install "$v" --profile minimal --component rustfmt clippy
+          rustup default "$v"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: scripts/check.sh
+        run: bash scripts/check.sh
+
+  cli-windows:
+    name: CLI tests (Windows)
+    runs-on: windows-latest
+    continue-on-error: true # the CLI tests are not yet verified on Windows; results are informational
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.97.0
-          components: rustfmt, clippy
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - name: Run tests
-        run: cargo test --workspace --all-features -- --test-threads=1
-      - name: Build workspace
-        run: cargo build --workspace --all-features
-      - run: scripts/check.sh
-      - name: Check release consistency
-        run: python3 scripts/release_check.py
+          node-version: 22
+      - name: CLI tests
+        shell: bash
+        run: node --test interfaces/cli_typescript/test/*.test.ts

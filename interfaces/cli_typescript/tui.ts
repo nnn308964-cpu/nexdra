@@ -18,7 +18,7 @@ const REVERSE = `${ESC}[7m`;
 const DIM = `${ESC}[2m`;
 const BOLD = `${ESC}[1m`;
 const RESET = `${ESC}[0m`;
-const MAX_MENU_ROWS = 8;
+const MAX_MENU_ROWS = 4;
 
 export class Terminal {
   readonly input: TermIn;
@@ -167,8 +167,7 @@ function menuRows(t: Terminal, matches: Command[], sel: number): string[] {
     const text = rowText(i === sel, matches[i].name, matches[i].description, nameWidth, width);
     rows.push(i === sel ? t.style(REVERSE, text) : text);
   }
-  const more = matches.length > MAX_MENU_ROWS ? `  ${sel + 1}/${matches.length}` : "";
-  rows.push(t.style(DIM, rowText(false, "", `Up/Down select, Enter run, Tab complete, Esc close${more}`, 0, width)));
+  rows.push(t.style(DIM, rowText(false, "", `COMMANDS ${start + 1}-${end} / ${matches.length}  Up/Down navigate, Enter select, Tab complete, Esc close`, 0, width)));
   return rows;
 }
 
@@ -192,8 +191,8 @@ function atomsOf(text: string): Atom[] {
 }
 
 /** Reads one line (which may hold a multi-line paste). While the line is "/word" a filterable command menu is shown
- * under it; Enter runs the highlighted command at once (commands that take arguments are completed instead so the
- * arguments can be typed). */
+ * under it; Enter inserts the highlighted command into the line (a second Enter submits it; commands that take
+ * arguments get a trailing space so the arguments can be typed). */
 export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineResult> {
   const history = o.history ?? [];
   let buf: Atom[] = [];
@@ -311,14 +310,18 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
         break;
       case "enter": {
         if (m && m.length > 0 && menuVisible) {
+          // First Enter only inserts the highlighted command so it can be inspected or edited; the menu closes
+          // because the line is no longer a bare "/word" when it has a trailing space, and otherwise the next Enter
+          // submits it. Commands that take arguments get a trailing space.
+          // When the line already is exactly that command, there is nothing to insert: Enter submits it.
           const c = m[sel];
-          if (c.takesArgs) {
-            set(c.name + " ");
+          const insert = c.name + (c.takesArgs ? " " : "");
+          if (insert !== text()) {
+            set(insert);
             edited();
+            hidden = true;
             break;
           }
-          p.finish(o.prompt + c.name);
-          return { value: { kind: "line", text: c.name } };
         }
         const line = text();
         p.finish(o.prompt + shown());

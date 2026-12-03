@@ -212,7 +212,7 @@ async function main(): Promise<number> {
         },
       });
       try {
-        const rs = { term, out: process.stdout, err: process.stderr, workspace: process.cwd(), allow: ["READ"], history: historyFile ? loadHistory(historyFile) : [], historyFile, onBusy: link ? (b: boolean) => link.busyChanged(b) : undefined, accepting: link ? () => link.accepting() : undefined };
+        const rs = { term, out: process.stdout, err: process.stderr, workspace: process.cwd(), allow: ["READ"], history: historyFile ? loadHistory(historyFile) : [], historyFile, prefsFile: dir ? `${dir}/ui.json` : undefined, onBusy: link ? (b: boolean) => link.busyChanged(b) : undefined, accepting: link ? () => link.accepting() : undefined };
         // The full-screen workspace is the default on a terminal that can run it. It has been tested on an emulated terminal
         // only (Termux, ARM32, Windows are UNVERIFIED), so the classic interface stays one switch away: `nexdra classic`,
         // `--classic`, NEXDRA_UI=0 or NEXDRA_CLASSIC=1. A terminal it cannot use falls back to the classic interface by itself.

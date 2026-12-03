@@ -61,9 +61,11 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
   const showChanges = () => {
     if (!mon || !mon.live || p.json) return;
     for (const c of mon.takeChanges()) {
+      const text = mon.format(c);
+      if (text === null) continue;
       if (!atLineStart) p.stdout.write("\n");
       atLineStart = true;
-      p.stderr.write(AM.liveLine(c) + "\n");
+      p.stderr.write(text + "\n");
     }
   };
   const clearStatus = () => {

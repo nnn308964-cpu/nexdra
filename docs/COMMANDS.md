@@ -116,7 +116,7 @@ Every permission change needs a reason and is audited. `auto_max_risk` is the hi
 
 ## 2. Slash commands (interactive)
 
-Type `/` for a filtered menu listing every command: Up/Down move through all of them (the list scrolls; the title shows the position), Enter runs, Tab completes, Esc closes. Anything that is not a slash command is a
+Type `/` for a filtered menu listing every command, four rows at a time: Up/Down move through all of them (the window scrolls; the title shows the position, e.g. `COMMANDS 1-4 / 22`), the first Enter inserts the highlighted command into the input line (commands that take arguments get a trailing space) so it can be inspected or edited, the next Enter submits it, Tab completes, Esc closes the menu without submitting. Anything that is not a slash command is a
 request to the agent. Requests in a row continue one conversation until `/new`.
 
 | Command | Purpose and syntax |
@@ -138,6 +138,8 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/rollback [preview]` | Undo the last request's write-tool changes; `preview` lists them first |
 | `/deps`, `/deps install <name>`, `/deps verify <name>` | Dependencies and what they enable |
 | `/activity [on\|off\|clear]` | What the agent is doing |
+| `/narration [on\|off]` | Short sentences describing real events (tool running/finished/failed, approvals, plan). On by default; saved in `ui.json` in the config directory; independent of activity recording. Arabic when `NEXDRA_LANG`/`LANG` starts with `ar` |
+| `/view [compact\|normal\|detailed]` | How much is shown while a request runs in the classic interface: compact (default) shows only the narrated sentences, normal adds the other operation lines, detailed shows every state line with the request id. Saved with `/narration`. The full-screen workspace does not use it yet |
 | `/context [all\|usage\|breakdown\|driver\|limits\|cloud\|history\|optimize]` | Where the context budget goes (local, read-only, no model call) |
 | `/memory [stats\|search <q>\|recent\|retrieved\|inspect <id>\|sources\|health]` | What Nexdra remembers (local, read-only) |
 | `/thinking [summary\|plan\|steps\|tools\|context\|tokens\|history]` | What the agent did, from observed events only (local) |

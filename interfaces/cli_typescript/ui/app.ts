@@ -10,7 +10,7 @@ import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderDiff, renderEvent, renderPlan, type HostLine } from "../render.ts";
-import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, planPreviewEnabled, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -24,6 +24,9 @@ const NATIVE = new Set(["/exit", "/quit", "/new", "/clear", "/help", "/conversat
 
 const sinkStream = () => new Writable({ write: (_c, _e, cb) => cb() });
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
+
+/** Visible rows of the slash-command menu. */
+const MENU_ROWS = 4;
 
 export class Workspace {
   readonly view: ViewState;
@@ -49,6 +52,8 @@ export class Workspace {
   private done: ((code: number) => void) | null = null;
   private detach: (() => void) | null = null;
   private suggestIdx = 0;
+  /** True after Esc or after Enter inserted a command: the menu stays closed until the line is edited again. */
+  private menuClosed = false;
 
   constructor(s: ReplState, d: Deps, io: WorkspaceIO) {
     this.s = s;
@@ -79,12 +84,14 @@ export class Workspace {
     this.view.input = this.buf.join("");
     this.view.cursor = Math.max(0, Math.min(cursor ?? this.view.cursor, this.buf.length));
     this.suggestIdx = 0;
+    this.menuClosed = false;
     this.updateSuggestions();
     this.requestDraw();
   }
 
   private matches(): string[] {
     const t = this.view.input;
+    if (this.menuClosed) return [];
     if (!t.startsWith("/") || t.includes(" ") || t.includes("\n")) return [];
     return filterCommands(COMMANDS, t).map((c) => c.name);
   }
@@ -100,13 +107,13 @@ export class Workspace {
     // scrolls with Up/Down instead of stopping after the first few.
     const { cols, rows } = this.screen.size();
     const L = computeLayout(cols, rows, { sidebar: this.view.sidebar });
-    const max = Math.max(3, Math.min(names.length, L.viewport.h - 3));
+    const max = Math.min(MENU_ROWS, names.length, Math.max(1, L.viewport.h - 3));
     const sel = this.suggestIdx % names.length;
     const { start, end } = windowOf(names.length, sel, max);
     const nameW = Math.max(...names.map((n) => n.length));
     const width = Math.max(10, L.viewport.w - 4);
     const lines = names.slice(start, end).map((n, i) => rowText(start + i === sel, n, COMMANDS.find((c) => c.name === n)?.description ?? "", nameW, width));
-    this.view.overlay = { title: `Commands ${sel + 1}/${names.length} (Up/Down, Tab completes)`, lines, style: "accent" };
+    this.view.overlay = { title: `COMMANDS ${start + 1}-${end} / ${names.length} (Up/Down navigate, Enter select, Tab complete, Esc close)`, lines, style: "accent" };
   }
 
   requestDraw(): void {
@@ -304,6 +311,7 @@ export class Workspace {
         case "escape":
           v.scroll = 0;
           v.overlay = undefined;
+          this.menuClosed = true;
           this.requestDraw();
           break;
         case "ctrl-d":
@@ -320,9 +328,22 @@ export class Workspace {
           } else if (++this.interrupts >= 2) return this.finish(0);
           else this.system("Press Ctrl-C again or Ctrl-D to quit.", "info");
           break;
-        case "enter":
+        case "enter": {
+          // First Enter on an open menu only inserts the highlighted command; the next Enter submits it.
+          const names = this.matches();
+          const pick = names.length && !this.busy ? names[this.suggestIdx % names.length] : "";
+          const insert = pick + (COMMANDS.find((c) => c.name === pick)?.takesArgs ? " " : "");
+          // When the line already is exactly that command there is nothing to insert: Enter submits it.
+          if (pick && insert !== this.view.input) {
+            this.buf = graphemes(insert);
+            this.syncInput(this.buf.length);
+            this.menuClosed = true;
+            this.updateSuggestions();
+            break;
+          }
           await this.submit();
           break;
+        }
       }
       if (k.name !== "ctrl-c") this.interrupts = 0;
     }
@@ -449,7 +470,7 @@ export class Workspace {
     this.view.generating = true;
     this.view.overlay = undefined;
     this.s.onBusy?.(true);
-    const mon = (this.s.monitor ??= new ActivityMonitor());
+    const mon = monitorOf(this.s);
     const sink = sinkStream();
     try {
       const run = (hostArgs: string[]) =>

@@ -12,6 +12,7 @@ import type { Command } from "./menu.ts";
 import { pick, readLine, readSecret, type Terminal } from "./tui.ts";
 import type { HostLine } from "./render.ts";
 import { ActivityMonitor } from "./activity.ts";
+import { VIEWS, loadPrefs, savePrefs, type Prefs, type View } from "./prefs.ts";
 import { appendHistory } from "./history.ts";
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
@@ -38,6 +39,8 @@ export const COMMANDS: Command[] = [
   { name: "/rollback", description: "Undo the file changes the agent made in the last request (/rollback preview to see them first)", takesArgs: true },
   { name: "/deps", description: "Dependencies and what they enable: /deps, /deps install <name>, /deps verify <name>", takesArgs: true },
   { name: "/activity", description: "What the agent is doing: /activity, /activity on|off, /activity clear", takesArgs: true },
+  { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
+  { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
   { name: "/context", description: "Where the context goes: /context, then all|usage|breakdown|driver|limits|cloud|history|optimize (local, read-only, no model call)", takesArgs: true },
   { name: "/memory", description: "What Nexdra remembers: /memory, then stats|search <q>|recent|retrieved|inspect <id>|sources|health (local, read-only, no model call)", takesArgs: true },
   { name: "/thinking", description: "What the agent did: /thinking, then summary|plan|steps|tools|context|tokens|history (observed events only; local, no model call)", takesArgs: true },
@@ -102,6 +105,9 @@ export type ReplState = {
   lastPlan?: { task: string; text: string };
   /** What the host reported for each request (/activity). Created on first use. */
   monitor?: ActivityMonitor;
+  /** Where /narration and /view are saved (unset: kept for this run only). */
+  prefsFile?: string;
+  prefs?: Prefs;
   /** The long-lived `serve` connection requests run on (created on first request; closed when the REPL ends). */
   serveConn?: ServeConnection;
 };
@@ -331,8 +337,62 @@ async function depsCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
   say(s, "Usage: /deps | /deps install <name> | /deps verify <name>");
 }
 
+/** Saved display preferences for this run (loaded once; defaults are narration on, compact view). */
+export function prefsOf(s: ReplState): Prefs {
+  return (s.prefs ??= loadPrefs(s.prefsFile));
+}
+
+/** The activity monitor, created on first use with the saved narration and view applied. */
+export function monitorOf(s: ReplState): ActivityMonitor {
+  if (!s.monitor) {
+    const m = new ActivityMonitor();
+    const p = prefsOf(s);
+    m.narration = p.narration;
+    m.view = p.view;
+    m.live = p.narration; // live display follows narration; /activity on still turns it on by itself
+    s.monitor = m;
+  }
+  return s.monitor;
+}
+
+function savePref(s: ReplState): string {
+  return savePrefs(s.prefsFile, prefsOf(s)) ? "" : " (not saved: no writable configuration directory; this applies to this run only)";
+}
+
+export function narrationCommand(s: ReplState, arg: string): void {
+  const m = monitorOf(s);
+  const p = prefsOf(s);
+  switch (arg.trim().toLowerCase()) {
+    case "":
+      say(s, `Narration is ${p.narration ? "on" : "off"}. Activity recording is ${m.enabled ? "on" : "off"} (separate: /activity).`);
+      break;
+    case "on":
+      p.narration = m.narration = m.live = true;
+      m.enabled = true;
+      say(s, `Narration on: short sentences describe real events only.${savePref(s)}`);
+      break;
+    case "off":
+      p.narration = m.narration = false;
+      m.live = false;
+      say(s, `Narration off. Activity recording is unchanged.${savePref(s)}`);
+      break;
+    default:
+      say(s, "Usage: /narration | /narration on | /narration off");
+  }
+}
+
+export function viewCommand(s: ReplState, arg: string): void {
+  const m = monitorOf(s);
+  const p = prefsOf(s);
+  const v = arg.trim().toLowerCase();
+  if (v === "") return say(s, `View: ${p.view} (compact, normal or detailed).`);
+  if (!(VIEWS as string[]).includes(v)) return say(s, "Usage: /view compact | /view normal | /view detailed");
+  p.view = m.view = v as View;
+  say(s, `View set to ${v}.${savePref(s)}`);
+}
+
 export function activityCommand(s: ReplState, arg: string): void {
-  const m = (s.monitor ??= new ActivityMonitor());
+  const m = monitorOf(s);
   switch (arg.trim()) {
     case "":
       for (const l of m.render()) say(s, l);
@@ -399,7 +459,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
     return r === null ? [] : [r];
   };
   const after = statusAfterSeconds(d.hostCall(["network", "show", ...cfg(s)]));
-  const mon = (s.monitor ??= new ActivityMonitor());
+  const mon = monitorOf(s);
   let out = await d.runSession({ hostArgs, json: false, yes: false, ask: approve, question, stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
   // A failure may come with a workaround (no plan, no streaming, try again). The person is asked; nothing is applied
   // on their behalf, and the choice lasts for this request only.
@@ -872,6 +932,8 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/rollback": await rollbackCommand(s, d, arg); break;
     case "/diff": diffCommand(s, d); break;
     case "/activity": activityCommand(s, arg); break;
+    case "/narration": narrationCommand(s, arg); break;
+    case "/view": viewCommand(s, arg); break;
     case "/deps": await depsCommand(s, d, arg); break;
     case "/context": contextCommand(s, d, arg); break;
     case "/memory": introspectCommand(s, d, "memory", arg); break;

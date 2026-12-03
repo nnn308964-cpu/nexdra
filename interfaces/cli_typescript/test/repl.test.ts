@@ -37,11 +37,13 @@ function setup(replies: (args: string[], stdin?: string) => { ok: boolean; line:
 
 const ok = (line: HostLine) => ({ ok: true, line, error: "" });
 
-test("the / menu runs /exit with Enter and the REPL ends cleanly", async () => {
+test("the / menu inserts /exit with the first Enter, the second Enter runs it and the REPL ends cleanly", async () => {
   const t = setup(() => ok({ type: "x" }));
   await t.type("/");
   assert.ok(t.screen.lines().some((l) => l.includes("/provider")), "menu lists the commands");
   await t.type("exi");
+  await t.type("\r"); // first Enter only inserts
+  assert.ok(t.screen.lines().includes("nexdra> /exit"), "the command waits in the input line, not yet run");
   await t.type("\r");
   assert.equal(await t.done, 0);
 });

@@ -6,6 +6,8 @@
 // monitor only does in-memory bookkeeping and never waits on anything, so it cannot slow a request down.
 
 import type { HostLine } from "./render.ts";
+import { formatChange, langFromEnv, type Lang } from "./narration.ts";
+import type { View } from "./prefs.ts";
 
 export type OpState = "QUEUED" | "RUNNING" | "WAITING_APPROVAL" | "COMPLETED" | "FAILED" | "CANCELLED" | "SKIPPED";
 export type Group = "Request" | "Intelligence" | "Agents" | "Tools" | "Verification";
@@ -25,6 +27,10 @@ export class ActivityMonitor {
   enabled = true;
   /** When true the terminal shows each state change as it happens (instead of the plain event lines). */
   live = false;
+  /** Narration (natural sentences) and the terminal view decide how a live change is worded. */
+  narration = false;
+  view: View = "detailed";
+  lang: Lang = langFromEnv();
   private reqs = new Map<string, Req>();
   private listeners: ((c: Change) => void)[] = [];
   private pending: Change[] = [];
@@ -213,6 +219,11 @@ export class ActivityMonitor {
       }
     }
     return out;
+  }
+
+  /** The text for a live change under the current view, or null when that view shows nothing for it. */
+  format(c: Change): string | null {
+    return formatChange(c, this.view, this.narration, this.lang);
   }
 
   /** One line for a live change. */
