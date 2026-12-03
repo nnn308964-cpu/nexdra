@@ -37,13 +37,19 @@ fn run(f: &Fix, session: &str, script: &str) -> Vec<Value> {
 }
 
 fn run_with(f: &Fix, session: &str, script: &str, curator: &str) -> Vec<Value> {
+    run_prompt(f, session, script, curator, "remember my editor preference")
+}
+
+/// The curator pass is skipped on purpose for a very short exchange without tools (see `smalltalk::curator_worthwhile`), so the test that
+/// needs it passes a real request.
+fn run_prompt(f: &Fix, session: &str, script: &str, curator: &str, prompt: &str) -> Vec<Value> {
     std::fs::write(f.base.join("script.json"), script).unwrap();
     std::fs::write(&f.providers, format!(r#"[{{"name":"scripted","type":"scripted","script_file":"{}"}}]"#, f.base.join("script.json").display())).unwrap();
     let mut c = Command::new(HOST);
     c.args([
         "run",
         "--prompt",
-        "remember my editor preference",
+        prompt,
         "--workspace",
         f.ws.to_str().unwrap(),
         "--providers",
@@ -125,7 +131,8 @@ fn after_a_run_the_model_curates_memory_on_its_own() {
     let f = fix("curate");
     // step 1: the main run answers. steps 2-3: the curator pass (only the memory tool) stores a memory, then reports.
     let propose = call("c1", r#"{"action":"propose","text":"The user wants every answer to include a short summary line","source_refs":["s9:msg:0000000001"],"importance":0.7,"tags":["style"]}"#);
-    let lines = run_with(&f, "s9", &script(&[FINAL.to_string(), propose, r#"{"text":"Stored one preference.","finish_reason":"stop"}"#.to_string()]), "on");
+    let steps = script(&[FINAL.to_string(), propose, r#"{"text":"Stored one preference.","finish_reason":"stop"}"#.to_string()]);
+    let lines = run_prompt(&f, "s9", &steps, "on", "Please keep every answer in this project short and end each one with a single summary line");
     assert!(has_event(&lines, "memory.curator.finished"), "the curator pass ran: {}", lines.iter().map(json::to_string).collect::<Vec<_>>().join("\n").chars().take(800).collect::<String>());
     let ids = memory_ids(&f);
     assert_eq!(ids.len(), 1, "the model stored a memory by itself, with nobody asking");

@@ -1,5 +1,7 @@
 # Test report — Nexdra (Alpha, current release)
 
+> Section 4b describes the 0.15.x releases and is the current state; sections 2 and 3 are the last complete Linux gate, run on an earlier build.
+
 Results are kept in four separate groups: **Passed**, **Failed**, **Skipped**, **Not Tested**. Nothing is counted as passed
 that was not run. Earlier per-version test notes were condensed into this report; the development history is in
 [CHANGELOG.md](CHANGELOG.md).
@@ -63,6 +65,25 @@ Rust additions of 0.14.0 (output continuation, loop guard, session tool memory, 
 remaining Python and TypeScript changes were compiled and run by CI on Linux and by the author's Python and Node runs; their results
 are not summarised here. Read the CI results for the exact commit.
 
+## 4b. Releases 0.15.0 - 0.15.6 (read this section first for the current state)
+
+Sections 2 and 3 describe the last **complete** gate run, made on an earlier build (before 0.15.x); its numbers were not re-measured for 0.15.x.
+For 0.15.x this is what was run, by whom, and what it shows:
+
+| What | Where | Result |
+|---|---|---|
+| Update-system tests, including the new rate-limit tests (`update/tests/*.py`) | Windows 10, Python 3.12, maintainers' machine | All passed (1 skipped by design); the rate-limit tests include a real local HTTP server |
+| TypeScript tests for compaction, the command menu, the workspace, the terminal layer, the updater | Windows 10, Node 22 | 125 passed; 1 failed (`/version`, which needs the built Rust host that this machine did not have) |
+| Complete CLI test suite (`node --test`) | Windows 10, Node 22, no Rust host | 186 passed, 30 failed - the same 30 failed before the 0.15.6 changes; they run the real host and cannot pass without it |
+| Rust: formatting, type-check of the whole workspace (libraries and binaries), clippy on the host crate | Windows 10, temporary Rust 1.100.1 toolchain (since removed) | Formatting passed; the whole workspace type-checked; clippy found nothing in the new code (one Windows-only unused-variable warning in older code, and `chunks_exact` lints in `memory/` from a newer clippy than the pinned one). **No Rust test was run on this machine** (no linker available) |
+| Compile check for Android ARM (`armv7-linux-androideabi`, `aarch64-linux-android`) | GitHub Actions | Passed for 0.15.6. This proves the code compiles for those targets; it says nothing about running on a device |
+| CLI tests on Ubuntu with the real host | GitHub Actions | Passed for 0.15.6 |
+| Full check (Linux, `scripts/check.sh`) | GitHub Actions | On the first 0.15.6 push it failed in a unit test of the new compaction code and in the Bootloader pseudo-terminal test; the next push fixed both. It then failed in one older Rust test (`host/tests/memory_e2e.rs`), which expected the memory curator to run after a very short exchange although 0.15.5 skips it on purpose; the test was corrected in the following commit. **Read the Actions page for the exact current commit**: this report does not claim a green gate |
+| CLI tests on Windows | GitHub Actions | Failing by design: that job has no Rust host, so every test that needs it fails. It is informational (`continue-on-error`) and is **not** a verification of Windows |
+
+Not run for 0.15.x by the maintainers: an Android/Termux device, Linux ARM64, macOS, live model providers, the real GitHub rate limit (it was
+simulated with a local server), and the Rust unit tests on any machine other than GitHub's runners.
+
 ## 5. Not Tested
 
 - Windows and macOS (the PowerShell and CMD launchers are present but were never run).
@@ -77,7 +98,7 @@ are not summarised here. Read the CI results for the exact commit.
 - The build board and menu on a real Termux ARM32 terminal (the pseudo-terminal tests use a stand-in `cargo` and an emulator; the 45-column test imitates a phone screen but is not one), and a long real build watched on a device.
 - Real MCP servers (mock server only), real resource adapters (none exist), real weak networks, real terminals other than
   Linux pseudo-terminals, concurrent use by several hosts on one state directory beyond lock tests.
-- Independent security review and the CI workflow in `.github` (never executed).
+- Independent security review. (The CI workflow in `.github` runs on every push; see section 4b for its state.)
 
 ## 6. Package verification
 
