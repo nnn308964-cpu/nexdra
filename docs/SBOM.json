@@ -11,7 +11,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-builtin-tools",
@@ -23,7 +23,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-dev-tools",
@@ -35,7 +35,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-extensions",
@@ -47,7 +47,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-features",
@@ -59,7 +59,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-host",
@@ -71,7 +71,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-kernel",
@@ -83,7 +83,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-memory",
@@ -95,7 +95,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-memory-tools",
@@ -107,7 +107,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-orchestration",
@@ -119,7 +119,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-request-runtime",
@@ -131,7 +131,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-resources",
@@ -143,7 +143,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-state",
@@ -155,7 +155,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-tool-runtime",
@@ -167,7 +167,7 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   {
    "name": "nexdra-uire",
@@ -179,14 +179,14 @@
    ],
    "scope": "required",
    "type": "library",
-   "version": "0.15.4"
+   "version": "0.15.5"
   }
  ],
  "metadata": {
   "component": {
    "name": "nexdra",
    "type": "application",
-   "version": "0.15.4"
+   "version": "0.15.5"
   },
   "properties": [
    {

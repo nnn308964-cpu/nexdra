@@ -5,6 +5,14 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.5 Alpha
+- **Fix: leaked "Nothing to store" line and duplicated greeting.** The memory curator shared the answer's stream and event bus; it now runs silently. Greetings use a compact prompt, no tools, no memory retrieval and no curator (`host/src/smalltalk.rs`, with unit tests).
+- **Fix: "memory store is already open".** `Engine::open_shared`: one engine per directory per process (tests in `memory/tests/shared_open.rs`).
+- **Request runtime wired into the host**: lifecycle state machine and durable journal (`host/src/request_track.rs`); interrupted requests are reported at the next start. Admission control and scheduler remain unused (one request, one account at a time).
+- **Models**: `/models status`, background refresh at start with a one-time change notice, single-flight refresh, selected model reported and never swapped (`intelligence/tests/test_registry_sync.py`, `interfaces/cli_typescript/test/modelsync.test.ts`). **`/update`** alone is a guided one-step update.
+- UI: repeated waiting and cancellation notices are shown once with a count. `check.sh` reports failing steps as CI annotations.
+- Not verified: the new Rust code was compiled by CI (including ARM) but not run on a device; CI on `main` had been failing in `scripts/check.sh` (Linux) and CLI tests (Windows) since 0.15.1, cause not yet identified.
+
 ## 0.15.4 Alpha
 - **One source of truth: `release.conf`** (product, slug, version, channel, repository). `sh scripts/set_version.sh [X.Y.Z]` derives `VERSION`, the Cargo workspace version, `Cargo.lock`, `manifests/distribution.manifest` (product and version), `docs/SBOM.json`, `manifests/files.sha256` and a template `updates/<version>/OVERVIEW.md`; the Python user agent reads it; `scripts/release_build.sh` names archives from it. `release_check.py` fails when any copy disagrees.
 - Fixed: `scripts/test_release_check.py` still expected the removed user-agent check.
