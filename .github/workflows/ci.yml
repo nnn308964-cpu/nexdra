@@ -42,6 +42,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Build the host (Linux only; Windows runs the tests that need no host)
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          bash .github/ci_run.sh cargo build --release -p nexdra-host
+          echo "NEXDRA_HOST_BIN=$PWD/target/release/nexdra-host" >> "$GITHUB_ENV"
       - name: CLI tests
         shell: bash
         run: bash .github/ci_run.sh node --test interfaces/cli_typescript/test/cli.test.ts interfaces/cli_typescript/test/tui.test.ts interfaces/cli_typescript/test/repl.test.ts interfaces/cli_typescript/test/history.test.ts interfaces/cli_typescript/test/e2e.test.ts interfaces/cli_typescript/test/status.test.ts interfaces/cli_typescript/test/wrapper.test.ts interfaces/cli_typescript/test/depsui.test.ts interfaces/cli_typescript/test/activity.test.ts interfaces/cli_typescript/test/protocolv2.test.ts interfaces/cli_typescript/test/serveclient.test.ts interfaces/cli_typescript/test/ui.test.ts interfaces/cli_typescript/test/workspace.test.ts interfaces/cli_typescript/test/narration.test.ts
