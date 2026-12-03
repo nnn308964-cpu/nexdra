@@ -4,7 +4,6 @@
 use crate::intel::{self, IntelSetup};
 use crate::lock::StateLock;
 use crate::request_track::RequestTracker;
-use nexdra_request_runtime::lifecycle::RequestState;
 use crate::userconfig::UserConfig;
 use nexdra_agent_loop::{Agent, AgentConfig, CheckpointSink, Delta, ModuleModelClient, Outcome, PlanSink};
 use nexdra_extensions::{discover, ExtensionManager, HookRegistry, SkillRegistry, SkillTool};
@@ -15,6 +14,7 @@ use nexdra_kernel::json::Value;
 use nexdra_kernel::permissions::{Category, PermissionEngine, Principal};
 use nexdra_kernel::registry::ModuleRegistry;
 use nexdra_orchestration::{TaskLimits, TaskManager, TaskTool, TodoStore, TodoWriteTool};
+use nexdra_request_runtime::lifecycle::RequestState;
 use nexdra_state::recovery::StateDir;
 use nexdra_tool_runtime::Executor;
 use std::path::PathBuf;

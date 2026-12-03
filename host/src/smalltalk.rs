@@ -5,14 +5,85 @@
 //! other word, a digit, a path or a code character makes the message a normal request.
 
 const WORDS: &[&str] = &[
-    "hi", "hello", "hey", "hiya", "hola", "yo", "greetings", "thanks", "thank", "thx", "you", "ok", "okay", "bye", "goodbye", "good", "morning", "afternoon", "evening", "night", "how", "are",
-    "is", "it", "going", "whats", "what", "s", "up", "sup", "there", "again", "salam", "مرحبا", "مرحبًا", "اهلا", "أهلا", "هلا", "السلام", "عليكم", "سلام", "شكرا", "شكراً", "صباح", "مساء", "الخير",
-    "النور", "كيف", "حالك", "الحال", "يعطيك", "العافية", "تمام", "مع", "السلامة", "وعليكم", "ورحمة", "الله", "وبركاته", "اهلين", "أهلين", "يسلمو", "يسلمك",
+    "hi",
+    "hello",
+    "hey",
+    "hiya",
+    "hola",
+    "yo",
+    "greetings",
+    "thanks",
+    "thank",
+    "thx",
+    "you",
+    "ok",
+    "okay",
+    "bye",
+    "goodbye",
+    "good",
+    "morning",
+    "afternoon",
+    "evening",
+    "night",
+    "how",
+    "are",
+    "is",
+    "it",
+    "going",
+    "whats",
+    "what",
+    "s",
+    "up",
+    "sup",
+    "there",
+    "again",
+    "salam",
+    "مرحبا",
+    "مرحبًا",
+    "اهلا",
+    "أهلا",
+    "هلا",
+    "السلام",
+    "عليكم",
+    "سلام",
+    "شكرا",
+    "شكراً",
+    "صباح",
+    "مساء",
+    "الخير",
+    "النور",
+    "كيف",
+    "حالك",
+    "الحال",
+    "يعطيك",
+    "العافية",
+    "تمام",
+    "مع",
+    "السلامة",
+    "وعليكم",
+    "ورحمة",
+    "الله",
+    "وبركاته",
+    "اهلين",
+    "أهلين",
+    "يسلمو",
+    "يسلمك",
 ];
 
 /// True when the whole message is a greeting or a pleasantry (at most 6 words, every one of them in the pleasantry list).
 pub fn is_small_talk(prompt: &str) -> bool {
-    let cleaned: String = prompt.chars().map(|c| if c.is_alphabetic() { c.to_lowercase().next().unwrap_or(c) } else if c == '\'' || c == '’' { '\u{0}' } else { ' ' }).collect();
+    let cleaned: String = prompt
+        .chars()
+        .map(|c| {
+            if c.is_alphabetic() {
+                c.to_lowercase().next().unwrap_or(c)
+            } else if c == '\'' || c == '’' {
+                '\u{0}'
+            } else {
+                ' '
+            }
+        })
+        .collect();
     let words: Vec<&str> = cleaned.split_whitespace().collect();
     if words.is_empty() || words.len() > 6 || prompt.chars().count() > 60 {
         return false;
@@ -43,14 +114,25 @@ mod tests {
 
     #[test]
     fn greetings_and_thanks_are_small_talk_in_two_languages() {
-        for s in ["hello", "Hi!", "hey there", "good morning", "thanks", "Thank you!", "how are you", "what's up", "مرحبا", "السلام عليكم", "شكراً", "كيف حالك؟", "hello again"] {
+        for s in ["hello", "Hi!", "hey there", "good morning", "thanks", "Thank you!", "how are you", "what's up", "مرحبا", "السلام عليكم", "شكراً", "كيف حالك؟", "hello again"]
+        {
             assert!(is_small_talk(s), "{s}");
         }
     }
 
     #[test]
     fn a_real_request_is_never_small_talk() {
-        for s in ["hello, fix the bug in main.rs", "hi can you read src/lib.rs", "", "thanks, now delete the logs", "hello 2", "hey `ls`", "write a poem", "اشرح لي الكود", "hello how are you doing today my friend"] {
+        for s in [
+            "hello, fix the bug in main.rs",
+            "hi can you read src/lib.rs",
+            "",
+            "thanks, now delete the logs",
+            "hello 2",
+            "hey `ls`",
+            "write a poem",
+            "اشرح لي الكود",
+            "hello how are you doing today my friend",
+        ] {
             assert!(!is_small_talk(s), "{s}");
         }
     }

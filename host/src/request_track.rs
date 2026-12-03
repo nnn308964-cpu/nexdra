@@ -160,14 +160,7 @@ mod tests {
     #[test]
     fn a_normal_request_walks_the_table_to_completed() {
         let t = tracker();
-        assert!(t.walk(&[
-            RequestState::Validating,
-            RequestState::Accepted,
-            RequestState::Understanding,
-            RequestState::Planning,
-            RequestState::Ready,
-            RequestState::Running,
-        ]));
+        assert!(t.walk(&[RequestState::Validating, RequestState::Accepted, RequestState::Understanding, RequestState::Planning, RequestState::Ready, RequestState::Running,]));
         t.finish("completed");
         assert_eq!(t.state(), Some(RequestState::Completed));
     }
