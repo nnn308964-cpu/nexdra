@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// The first line of a summary message; a later compaction recognizes it and carries it forward instead of summarizing it again.
 pub const MARKER: &str = "[Compacted summary of the earlier conversation]";
-const SUMMARY_MAX_CHARS: usize = 4000;
+const SUMMARY_MAX_CHARS: usize = 6000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compacted {

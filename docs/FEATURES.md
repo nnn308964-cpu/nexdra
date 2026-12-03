@@ -43,6 +43,10 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | Rollback and diff | Tested | §18 |
 | Crash recovery | Tested | §19 |
 | Update system (`nexdra update`) | Tested with local archives and a mock GitHub API; one manual run against the real public repository (Windows); not run on Termux or Linux | §20 |
+| GitHub rate-limit countdown and retry | Tested (header parsing, stored state, a real local HTTP server); not seen against the real GitHub limit | §20 |
+| Conversation compaction (`/compact`, automatic at 95% of the model window) | Tested (TypeScript and Rust unit tests); mechanical summary, not model-written | §21 |
+| Request lifecycle and journal | Tested (unit); compiled for ARM as a check, not run on a device | §22 |
+| Model registry background refresh and `/models status` | Tested (Python and TypeScript unit tests); not run against live providers by the maintainers | §1 |
 
 ## 1. Multi-model support, discovery and routing
 
@@ -58,6 +62,10 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
   the project owner on Android/Termux; no logs are included. Gemini, Anthropic, OpenAI-compatible, Groq, Ollama Cloud and
   Cloudflare have **not** been run against the live service by the maintainers. Cloudflare publishes no model-list
   endpoint, so discovery may fail there; set the model by hand.
+- **Registry refresh (0.15.5).** At start Nexdra reads the registry on disk as it is (offline works) and a detached `nexdra-host models refresh`
+  updates it in the background at most every 15 minutes (`NEXDRA_MODELS_REFRESH_MINUTES=0` turns it off). Changes (new models, models no longer
+  listed, your selected model gone) are announced once at the next start; the selected model is never changed by a refresh. `/models status`
+  shows the state per provider.
 - **Limitations.** Router weights are heuristics; quality tiers are user-declared. `scripts/provider_check.py` performs a live
   smoke test with your own key.
 
@@ -221,3 +229,29 @@ detach/attach, read-only protection, source validation, and a full check/diff/ap
 token (`update/tests/test_update.py`, run by `scripts/check.sh`). **Manual run:** `check`, `diff`, `apply`, `rollback` and a wrong repository against the real public repository, on Windows. **Not tested:** a real
 private repository, Termux, Linux, macOS, very large snapshots, concurrent use by two processes beyond the lock. **Update mode, post-update health check and two-stage self-update** are unit-tested (marker lifetime, screen, automatic undo on a failed check, reminders, a real hand-over, a failing and a sabotaged new updater). **Implemented and unit-tested with real OpenSSL:** optional Ed25519 signatures and an opt-in start-up notice; no project key is published.
 **Not implemented:** scheduled background checks, delta downloads, automatic rebuild and restart.
+
+**GitHub rate limits (0.15.6).** The updater reads `X-RateLimit-Limit/Remaining/Reset` and `Retry-After`, tells a primary limit, a secondary limit, a
+rejected token (401), a refused request (403 that is not a rate limit), GitHub server errors and network errors apart, saves the reset time in
+`.nexdra-install/rate_limit.json` (survives restarts; expired or damaged state is deleted), adds a 5-second margin, labels a fallback as an estimate
+and sends no request during the wait (`update status` shows the time left; `update retry` checks again after it). **Tested:** classification with
+valid, missing, invalid and absurd headers, stored state, and a local HTTP server that always answers "rate limited" (the second command sends nothing,
+even from a new process) (`update/tests/test_ratelimit.py`). **Not tested:** the real GitHub limit, Termux. **Not implemented:** a background timer
+(the retry happens when a command runs after the reset time) and a ticking countdown on screen.
+
+## 21. Conversation compaction
+
+`/compact` replaces everything older than the last two exchanges of the saved conversation by one summary message (`nexdra-host compact`,
+`host/src/compact.rs`); the interface (`interfaces/cli_typescript/compact.ts`) also runs it before a request when the saved conversation has reached
+95% of the selected model's context window (from the model registry; 16,000 tokens if the window is unknown). `/compact auto <1-100>|off|on` and the
+variables `NEXDRA_COMPACT_PERCENT` / `NEXDRA_COMPACT_AT_TOKENS` control it. It is local and deterministic (no model call, no cost, cannot fail on a
+provider), never touches memory, files or settings, and a second compaction carries the first summary forward. **Tested:** the decision logic
+(`interfaces/cli_typescript/test/compact.test.ts`) and the summary logic (Rust unit tests). **Limits:** the summary is mechanical - shortened questions
+and answers, not an understanding of them - so details of old messages are lost; the size is the same character-based estimate as everywhere
+(§7) and covers the saved conversation only, not the system prompt or tool descriptions; each request is also trimmed by the agent's own context budget.
+
+## 22. Request lifecycle and journal
+
+Every request moves through recorded states (accepted, running, finished, failed, cancelled, ...) in a durable journal (`host/src/request_track.rs`
+using `runtime/request_manager`). A request that was running when Nexdra stopped is reported at the next start and is never run again by itself,
+because its tools may already have had effects. Admission control and the scheduler of the same crate are **not** used (one request at a time).
+**Tested** in unit tests; compiled for ARM as a check; not run on a device.

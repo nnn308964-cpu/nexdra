@@ -69,8 +69,9 @@ nexdra update apply         # install it (asks nothing; use --dry-run first if y
 nexdra update rollback      # undo the last update
 ```
 
-Inside Nexdra the same commands are `/update status`, `/update check`, `/update diff`, `/update apply` (it shows what will change
-and asks first) and `/update rollback`.
+Inside Nexdra the same commands are `/update status`, `/update check`, `/update retry`, `/update diff`, `/update apply` (it shows what will
+change and asks first) and `/update rollback`. `/update` alone does it in one step: it checks, shows the installed and available versions,
+and asks before installing.
 
 After `apply` the output tells you whether the Rust runtime must be rebuilt (source files changed: Bootloader `rebuild`, or
 `cargo build --release -p nexdra-host`) and to restart Nexdra. The new `CHANGELOG` section is printed so you see what changed.
@@ -83,6 +84,7 @@ Nothing happens in the background. Nexdra never downloads or installs an update 
 |---|---|
 | `status` | Installed version and commit, the source, whether updates are on, and the system files you changed or removed |
 | `check` | Asks the source for its newest commit and `VERSION`; saves the answer. Needs the network |
+| `retry` | Checks again, but only when a stored GitHub rate-limit wait is over; before that it shows the time left and sends nothing |
 | `diff` | Downloads the newest snapshot and lists what would change (`add`, `update`, `delete`, `conflict`) |
 | `apply` | Installs it, but only if no system file was changed here. Options: `--dry-run` (also refused when files were changed, so a preview never hides the problem), `--discard-changes` (back up and discard your changes, then update), `--allow-downgrade`, `--from-zip FILE`, `--repo`, `--ref`, `--channel` |
 | `rollback [--id ID]` | Restores the files the last (or a named) update changed, and removes the files it added |
@@ -99,6 +101,38 @@ Nothing happens in the background. Nexdra never downloads or installs an update 
 | `keygen --out PREFIX` / `sign --key FILE` | For maintainers: create an Ed25519 key pair and sign a release (see Signatures) |
 
 Add `--json` before the command (`nexdra update --json status`) for machine-readable output.
+
+## When GitHub says "too many requests"
+
+Without a token GitHub allows about 60 requests per hour per address. When it refuses, the updater does not just fail; it says when you can
+try again:
+
+```
+GitHub API Rate Limit
+
+Status: Rate limited (primary limit)
+Limit: 60 requests/hour
+Remaining: 0
+
+Retry available in: 42 minutes
+Reset time: 21:40 (local time)
+
+Automatic retry: scheduled. ...
+```
+
+* **Where the time comes from.** `Retry-After` when GitHub sends it (usual for the secondary limit), otherwise `X-RateLimit-Reset` for the
+  primary limit. A few seconds are added so a clock that runs slightly fast does not try too early. If GitHub gave no usable time (missing,
+  invalid or absurdly far away) a fallback is used (about an hour for the primary limit, 90 seconds for the secondary one) and the message says
+  "an estimate".
+* **It is remembered.** The reset time is saved in `.nexdra-install/rate_limit.json`, so restarting Nexdra does not reset the countdown; the time
+  left is always calculated from the saved time. An expired or damaged record is deleted.
+* **No requests during the wait.** `check`, `diff` and `apply` stop before sending anything while the wait lasts. "Automatic retry" means that
+  the first command after the reset time goes through by itself (`/update retry` does exactly that); Nexdra keeps no timer running in the
+  background and the screen does not count down by itself - run `/update status` to see the time left.
+* **A token is a separate allowance.** With a token in `NEXDRA_UPDATE_TOKEN` (or the variable named by `update source set --token-env`)
+  GitHub allows far more requests; a wait recorded for anonymous access does not block token access, and the other way round.
+* **Other failures are told apart.** A rejected token (401), a refused request that is not a rate limit (403), a GitHub server error (5xx) and a
+  network problem each give their own message; a 403 or 429 is only treated as a rate limit when GitHub's answer says so.
 
 ## Choosing the repository (your own fork)
 

@@ -19,7 +19,7 @@ JSON; errors use the layout `error: <what> [CODE]` with optional `why:` and `nex
 | `nexdra ui` | Force the full-screen workspace (falls back to the classic interface, with the reason, when the terminal cannot support it) |
 | `nexdra classic` / `nexdra --classic` | The classic line interface. Also `NEXDRA_UI=0` or `NEXDRA_CLASSIC=1` |
 | `nexdra version` | Print the version (source: the `VERSION` file) |
-| `nexdra update status\|check\|diff\|apply\|rollback\|recover\|verify\|restore\|source\|detach\|attach\|protect\|history` | Update the harness from GitHub (system files only; your files are never touched). `update source set owner/name` follows your own fork. Full guide: [UPDATES.md](UPDATES.md) |
+| `nexdra update status\|check\|retry\|diff\|apply\|rollback\|recover\|verify\|restore\|source\|detach\|attach\|protect\|history` | Update the harness from GitHub (system files only; your files are never touched). `update source set owner/name` follows your own fork. Full guide: [UPDATES.md](UPDATES.md) |
 | `nexdra help` | Usage text |
 
 Global flags: `--developer` (add engine lines to the output; same as `NEXDRA_VIEW=developer`) and `--standard`.
@@ -117,7 +117,7 @@ Every permission change needs a reason and is audited. `auto_max_risk` is the hi
 
 ## 2. Slash commands (interactive)
 
-Type `/` for a filtered menu listing every command, four rows at a time: Up/Down move through all of them (the window scrolls; the title shows the position, e.g. `COMMANDS 1-4 / 22`), the first Enter inserts the highlighted command into the input line (commands that take arguments get a trailing space) so it can be inspected or edited, the next Enter submits it, Tab completes, Esc closes the menu without submitting. Anything that is not a slash command is a
+Type `/` for a filtered menu listing every command, six rows at a time: Up/Down move through all of them (the window scrolls; the title shows the position, e.g. `COMMANDS 1-6 / 40`), the first Enter inserts the highlighted command into the input line (commands that take arguments get a trailing space) so it can be inspected or edited, the next Enter submits it, Tab completes, Esc closes the menu without submitting. Anything that is not a slash command is a
 request to the agent. Requests in a row continue one conversation until `/new`.
 
 | Command | Purpose and syntax |
@@ -125,7 +125,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/help` | What you can do |
 | `/provider` | Wizard: add a provider (type, name, URL, key; Cloudflare asks for the account id) |
 | `/providers`, `/remove` | List providers; remove one and its stored key |
-| `/models` | Choose a model. Subcommands: `card <id>`, `compare <a> <b>`, `discover`, `refresh`, `filter`, `free`, `economical`, `local`, `list`, `benchmark <id>` |
+| `/models` | Choose a model. Subcommands: `status` (per provider: cached models and last successful refresh), `card <id>`, `compare <a> <b>`, `discover`, `refresh`, `filter`, `free`, `economical`, `local`, `list`, `benchmark <id>`. The list refreshes in the background at start (at most every 15 minutes; `NEXDRA_MODELS_REFRESH_MINUTES=0` turns it off); you are told once about new or no-longer-listed models and your selected model is never changed by a refresh |
 | `/model [provider/]id` | Show the selected model, or set it (an unlisted model is unverified until a request succeeds) |
 | `/allow [CATS]` | Show or set allowed categories, for example `/allow READ,WRITE` (traditional and hybrid modes) |
 | `/mode [dynamic\|ask\|read]` | Show or set the traditional mode |
@@ -141,11 +141,14 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/activity [on\|off\|clear]` | What the agent is doing |
 | `/narration [on\|off]` | Short sentences describing real events (tool running/finished/failed, approvals, plan). On by default; saved in `ui.json` in the config directory; independent of activity recording. Arabic when `NEXDRA_LANG`/`LANG` starts with `ar` |
 | `/view [compact\|normal\|detailed]` | How much is shown while a request runs in the classic interface: compact (default) shows only the narrated sentences, normal adds the other operation lines, detailed shows every state line with the request id. Saved with `/narration`. The full-screen workspace does not use it yet |
+| `/compact` | Shrinks the current conversation now: everything older than the last two exchanges becomes one short summary (local and deterministic, no model call, no cost). Memory, files and settings are not touched. The summary is mechanical (shortened questions and answers), so details of old messages are not kept in it |
+| `/compact auto [<1-100>\|on\|off]` | When Nexdra compacts by itself, before a request: at that percentage of the selected model's context window (default 95; 16,000 tokens when the window is not known). Saved in `ui.json`. Environment: `NEXDRA_COMPACT_PERCENT`, or `NEXDRA_COMPACT_AT_TOKENS` for an exact number (`0` = off); an environment variable overrides the saved choice. The size is an estimate of the saved conversation only |
 | `/context [all\|usage\|breakdown\|driver\|limits\|cloud\|history\|optimize]` | Where the context budget goes (local, read-only, no model call) |
 | `/memory [stats\|search <q>\|recent\|retrieved\|inspect <id>\|sources\|health]` | What Nexdra remembers (local, read-only) |
 | `/memory status\|list [scope]\|add <fact>\|update <id> <text>\|forget <id>\|clear confirm\|export [file]\|import <file> [overwrite]\|on\|off` | The persistent memory of facts you asked Nexdra to keep (user, project, episodic). Saved in the state directory, not the working directory. "Remember my name is ..." in a request is saved by the runtime, which reports the real result. `NEXDRA_NO_MEMORY=1` disables it for a run. Passwords, keys and tokens are refused |
 | `nexdra update selftest, pending, done` | The update system's own checks; what the last update still asks of you (rebuild, restart); clear that reminder. Update mode and updating the updater: [UPDATES.md](UPDATES.md) |
-| `/update [status\|check\|diff\|apply\|rollback\|source ...]` | The same as `nexdra update`; `/update apply` shows what will change and asks first |
+| `/update` | One step: checks, shows installed and available versions, shows what is new and asks before installing |
+| `/update [status\|check\|retry\|diff\|apply\|rollback\|source ...]` | The same as `nexdra update`; `/update apply` shows what will change and asks first. `/update status` also shows a GitHub rate-limit wait, if there is one; `/update retry` checks again once the wait is over (before that it only shows the time left and sends nothing) |
 | `/mcp [list\|catalog\|suggest <task>\|add <id>\|remove <id>\|new <id> <purpose>]` | MCP servers: list yours, browse the catalog, find one for a task, configure one, create a custom one ([CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md)) |
 | `/extensions [list\|remove <id>\|apps [running] [text]]` | Installed extensions, MCP servers and skills; applications installed on or running on this device (read-only) |
 | `/skills [new <name> <description> -- <text>]` | List or create skills |
@@ -171,7 +174,9 @@ Workspace extras: mouse wheel (`NEXDRA_MOUSE=1`), plan preview before each reque
 
 The machine interface; output is JSON Lines. `nexdra-host run --prompt TEXT --workspace DIR [options]` is what `nexdra run`
 calls. Other commands: `version`, `sessions`, `conversations [--open ID]`, `inspect`, `provider`, `models`, `model`, `rules`,
-`config`, `features`, `hooks`, `acs`, `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`.
+`config`, `features`, `hooks`, `acs`, `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`, `usermem`, `toolmem`,
+`context`, `suspended`, and `compact --resume SESSION [--keep N] [--if-over TOKENS | --percent P [--fallback TOKENS]] [--state DIR] [--config DIR]`
+(local and deterministic; shrinks the saved conversation that `--resume` continues).
 `nexdra-recover report|sessions|session <state>` needs only the state folder. The contract is in
 [contracts/README.md](contracts/README.md).
 

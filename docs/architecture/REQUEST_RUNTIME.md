@@ -20,6 +20,12 @@ baseline claims of its section A were re-checked against the source on 2026-11-2
 | F, G (admission, ranking) | `admission.rs` | One-lock atomic admission over global/provider/quota-group/account scopes, rolling window, concurrency, one-use permits, per-attempt records, conservative restart restore, wake notifier |
 | L1 (injectable clock) | `clock.rs` | `Clock`, `SystemClock` (monotonic), `FakeClock` |
 
+## Wired into the host (0.15.5)
+The lifecycle (`StateStore`) and a durable `Journal` are used by `host/src/request_track.rs` for every request: states are recorded as the request
+moves, an interrupted request is reported at the next start and is never re-run by itself (its tools may already have had effects). Admission
+control, the scheduler and Module Protocol V2 below are still **not** used by the host. This was compiled by CI (Linux, and ARM as a compile check);
+it was not run on an Android device by the maintainers.
+
 ## Not built yet (in dependency order)
 1. Durable acceptance (D2): `append_request_and_sync` on `state::EventLog`; request/attempt event types; recovery per D5.
 2. Request Scheduler (E): bounded worker threads + channels (D-022), fairness with aging, per-session fairness.

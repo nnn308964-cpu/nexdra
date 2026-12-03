@@ -62,7 +62,7 @@ flowchart TB
 | `runtime/agent_loop/` | The agent loop over a JSON `ModelClient`, context assembly, plan gate, model-assisted ranker, completion guard |
 | `runtime/resources/` | Resource Abstraction Layer (RAL): resources, usage specifications, secrets by alias, network guard library |
 | `runtime/uire/` | Unified Intent routing: intent contract, deterministic router, handler and interpreter traits |
-| `runtime/request_manager/` | Partially implemented library (contracts, lifecycle states, admission control, clock); **not wired into the host in this release** ([REQUEST_RUNTIME.md](docs/architecture/REQUEST_RUNTIME.md)) |
+| `runtime/request_manager/` | Partially implemented library (contracts, lifecycle states, admission control, clock); the lifecycle state machine and a durable journal are used by the host for every request (`host/src/request_track.rs`, since 0.15.5); admission control and the scheduler are **not wired** (one request runs at a time) ([REQUEST_RUNTIME.md](docs/architecture/REQUEST_RUNTIME.md)) |
 | `capabilities/builtin_tools/` | Read, write, shell, artifact tools; rollback journal; diff |
 | `capabilities/extensions/` | Extension manifests, hooks, skills, MCP declarations |
 | `capabilities/features/` | Feature packages (data only), journalled store, signed local registries |

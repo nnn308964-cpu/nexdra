@@ -51,6 +51,24 @@ Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, 
 | Model listing fails (Cloudflare, or a blocked edge) | The service offers no list endpoint or blocks it | Register the model by hand: `/model provider/model-id` (unverified until a request succeeds) |
 | `providers.json`/`selection.json`/`credentials.json` reported damaged | Interrupted write or manual edit | `nexdra config repair` (keeps the damaged file as `<name>.broken-<time>` and restores the last good copy) |
 
+## Updates
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "GitHub API Rate Limit ... Retry available in N minutes" | GitHub allows about 60 anonymous requests per hour; the limit was reached (or GitHub asked for a pause) | Wait for the time shown (it survives restarts), then `/update retry`. For a larger allowance put a token in `NEXDRA_UPDATE_TOKEN`. Nothing is sent to GitHub during the wait ([UPDATES.md](UPDATES.md)) |
+| "GitHub did not accept the token ... (401)" | The token is wrong, expired or revoked | Create a new one and set it in the variable named in the message |
+| "GitHub refused the request (403), and it is not a rate limit" | A private repository without a token, or a token without access | Use a token with read access to the repository |
+| "GitHub had a problem on its side (5xx)" | GitHub is having an outage | Try again in a few minutes; nothing was changed |
+| "cannot reach ..." | No network | Check the connection; nothing was changed |
+
+## Context
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The conversation answers slowly or the model complains about length | The saved conversation has grown large | `/compact` shrinks it now. Nexdra also does it by itself at 95% of the model's context window; change that with `/compact auto <1-100>` or turn it off with `/compact auto off` |
+| "Conversation compacted ..." appeared | The automatic step ran | Older messages are now a short summary (the last two exchanges are unchanged). Memory and files were not touched. To keep full history, turn the automatic step off and use `/new` yourself |
+| `/compact` says "Nothing to compact" | The conversation has no more than two exchanges, or a summary would not be smaller | Nothing to do |
+
 ## Runs and results
 
 | Symptom | Cause | Fix |

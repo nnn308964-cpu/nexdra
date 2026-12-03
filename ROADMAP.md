@@ -3,12 +3,12 @@
 Only **Planned** items are listed; nothing here exists in the current release. There are no dates. Priorities may change.
 Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.md).
 
-## Before a public release
-1. Choose and add a `LICENSE` (owner decision).
-2. Signed release archives and published checksums.
-3. Run the full check on every platform claimed as supported, on CI that has actually executed (a workflow exists in
-   `.github`; it has not been run).
-4. Independent security review.
+## Before a stable release
+1. Signed release archives and published checksums (the project is licensed under GPLv3; see `LICENSE`).
+2. A green full check on every platform claimed as supported. A workflow runs in `.github`; its Linux full check and the Windows command-line
+   tests have not been consistently green since 0.15.1 (see [TEST_REPORT.md](TEST_REPORT.md)).
+3. Independent security review.
+4. Run the newest releases on a real Android/Termux device (they were only compile-checked for ARM).
 
 ## Platforms
 - Verify Windows and macOS (currently Not Tested); record exact environments.
@@ -17,7 +17,8 @@ Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.
 ## Reliability
 - Persistent execution plans, checkpoints and true task resume (conversation resume exists; plan resume does not).
 - Live-provider regression tests (need keys), provider circuit breaker and rate-limit awareness.
-- Model-based summarisation and a real tokenizer for context budgeting (budgeting exists, estimated).
+- Model-based summarisation and a real tokenizer for context budgeting (budgeting and a mechanical `/compact` exist; sizes are estimated).
+- A background timer for the GitHub rate-limit retry and for update checks (today the retry happens when a command is run after the reset time).
 
 ## Security
 - Publish a project release-signing key and sign releases for the update system (the verification mechanism exists; no key is shipped yet).
@@ -28,4 +29,4 @@ Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.
 ## Extensibility
 - Real resource adapters (mail, repositories, APIs) on top of RAL.
 - Verification against real MCP servers.
-- Wire the `request_manager` crate into the host.
+- Wire the rest of the `request_manager` crate (admission control and the scheduler) into the host; the lifecycle and journal are wired since 0.15.5.

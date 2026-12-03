@@ -7,7 +7,20 @@ independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.
 > Alpha means: experimental, interfaces and file formats may change, no support or security-fix timeline, no independent
 > security review. Keep your work under version control and do not use it where loss or exposure is unacceptable.
 
-## New in this release
+## New in this release (0.15.x)
+
+- **`/compact` and automatic compaction** at 95% of the selected model's context window (`/compact auto <1-100>|off` to change). Local, no model
+  call; the summary is mechanical (see [docs/FEATURES.md](docs/FEATURES.md) §21).
+- **GitHub rate-limit countdown** for `nexdra update`: how long to wait and until when, remembered across restarts, no requests during the wait,
+  `/update retry` ([docs/UPDATES.md](docs/UPDATES.md)). No background timer.
+- **One-step `/update`**, a persistent model registry with background refresh and `/models status`, a request lifecycle with a durable journal,
+  and fixes for a leaked internal line and a duplicated greeting, "memory store is already open", and the update manifest format (BOOT-005).
+- **One source of truth** for name, version and channel: `release.conf`. The command menu shows six commands at a time.
+- **How these releases were verified:** unit tests on Windows (Python and Node), GitHub's automated Linux build, and a compile check for
+  Android ARM. They were **not run on an Android device** by the maintainers. See [TEST_REPORT.md](TEST_REPORT.md) for the exact status, including
+  checks that were failing at the time of writing.
+
+## Earlier: new in 0.14.x
 
 - **Update mode** for `nexdra update apply`: a progress screen, no new requests while files are replaced, an automatic health check that
   undoes a bad update, and a "what happens next" list with reminders that last until the runtime is rebuilt.
@@ -88,8 +101,9 @@ key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](do
 5. Windows and macOS: Not Tested. Linux ARM64: not run.
 6. Live-provider coverage is incomplete; MCP has only been tested against a mock server.
 7. No resource adapters; the network guard is not wired to anything.
-8. The `request_manager` crate is a library not connected to the host.
-9. The CI workflow in `.github` has never been executed.
+8. Of the `request_manager` crate only the lifecycle and journal are used by the host; admission control and the scheduler are not.
+9. The CI workflow in `.github` runs on every push, but its results are not all green (see [TEST_REPORT.md](TEST_REPORT.md)): the Windows job runs
+   without the Rust host, so the tests that need the host fail there by design, and it is informational.
 10. First start builds `nexdra-host` from source (needs Rust and takes time, especially on phones).
 11. The build board and menu fix were verified on pseudo-terminals with a stand-in Cargo (including a 45-column screen), not on a real Termux ARM32 device.
 12. Termux: build in Termux's home, not shared storage (noexec); keyboard handling in the interactive interface had limited

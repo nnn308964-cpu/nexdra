@@ -27,7 +27,8 @@ Nexdra is a modular, event-driven, model-agnostic agent runtime. It lets a langu
 | Permissions | Three modes per agent: **ACS** (scoped, temporary, revocable capabilities), **Traditional** (dynamic / ask / read) and **Hybrid**; rules with mandatory reasons; risk tiers GREEN/YELLOW/RED/CRITICAL |
 | Tools | Read, write, shell, artifacts, memory, task/todo, discovery; extension tools over a documented process protocol; MCP adapter |
 | Extensibility | Skills, workflows, agent cards, feature packages and local signed registries, hooks, extensions, MCP servers (`/mcp`, [guide](docs/CREATING_EXTENSIONS.md)), resources (RAL) |
-| Updates | `nexdra update`: a git-like updater for the harness itself. Compares what was installed, what is on disk and what a GitHub repository (yours, if you fork) now contains; adds, changes and deletes system files only, never your own files; refuses to run if you changed a system file; update mode with a progress screen; backup, rollback and self-updating updater ([guide](docs/UPDATES.md)) |
+| Updates | `nexdra update`: a git-like updater for the harness itself. Compares what was installed, what is on disk and what a GitHub repository (yours, if you fork) now contains; adds, changes and deletes system files only, never your own files; refuses to run if you changed a system file; update mode with a progress screen; backup, rollback and self-updating updater; when GitHub rate-limits requests it tells you how long to wait and sends nothing until then ([guide](docs/UPDATES.md)) |
+| Context | Token budgeting per request; `/compact` shrinks a long conversation (local, no model call) and Nexdra does it by itself at 95% of the selected model's context window (adjustable with `/compact auto`) |
 | Interface | Full-screen workspace (default on a terminal) and a classic line interface; JSON-Lines machine interface (`nexdra-host`) |
 | State | Checksummed event log, snapshots, conversations, rollback journal and diff viewer, memory, crash recovery tool |
 | Platform | Portable and installed modes, Bootstrap and Bootloader scripts (POSIX shell), Termux-aware storage handling |
@@ -140,7 +141,8 @@ nexdra run "add a unit test for parse()" --workspace . --permission-mode acs
 
 ## Current limitations
 
-- Only Linux and Android 32-bit/Termux have been exercised; Windows and macOS have not been tested.
+- Only Linux and Android 32-bit/Termux have been exercised; Windows and macOS have not been tested (the updater and the command-line interface were run on Windows during development, which is not a platform verification).
+- The most recent releases (0.15.x) were compiled for Linux and, as a compile check, for ARM by GitHub's automated checks; they were not run on an Android device by the maintainers. See [TEST_REPORT.md](TEST_REPORT.md) for exactly what was and was not run.
 - Nexdra is not a sandbox. Approved commands and extensions run with your user's rights.
 - Only some providers have been run against the live service by the maintainers; the others are tested against local
   mock servers. See [docs/FEATURES.md](docs/FEATURES.md).

@@ -9,6 +9,12 @@ state = os.path.join(work, "state")
 home = os.path.join(work, "home"); os.makedirs(home)
 env = dict(os.environ, HOME=home, TERM="xterm", NEXDRA_NO_HISTORY="1", NEXDRA_START_DIRECT="1", NEXDRA_UI="0")
 env.pop("NEXDRA_RUNTIME", None)
+# HOME is replaced by an empty directory so no real settings are touched; the Rust toolchain (rustup's cargo shim) lives under the REAL home, so it
+# must still be found when the Bootloader decides to build the host.
+_real_home = os.environ.get("HOME") or os.path.expanduser("~")
+for _var, _dir in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
+    if _var not in env and os.path.isdir(os.path.join(_real_home, _dir)):
+        env[_var] = os.path.join(_real_home, _dir)
 fails = []
 def check(name, ok, detail=""):
     print(("ok   " if ok else "FAIL ") + name + ("" if ok else "\n     " + detail));
