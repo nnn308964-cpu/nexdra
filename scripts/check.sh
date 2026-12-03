@@ -32,6 +32,7 @@ step "python unit tests"     bash -c 'cd intelligence && PYTHONPATH=. python3 -m
 step "update system tests"  python3 update/tests/test_update.py
 step "update strict-integrity tests" python3 update/tests/test_strict.py
 step "update mode and self-update tests" python3 update/tests/test_mode.py
+step "update after-update tests" python3 update/tests/test_after.py
 step "python conformance"    python3 tests/contracts/run_conformance.py
 step "typescript conformance" node tests/contracts/run_conformance.ts
 step "cli tests (node)"      node --test interfaces/cli_typescript/test/cli.test.ts interfaces/cli_typescript/test/tui.test.ts interfaces/cli_typescript/test/repl.test.ts interfaces/cli_typescript/test/history.test.ts interfaces/cli_typescript/test/e2e.test.ts interfaces/cli_typescript/test/status.test.ts interfaces/cli_typescript/test/wrapper.test.ts interfaces/cli_typescript/test/depsui.test.ts interfaces/cli_typescript/test/activity.test.ts interfaces/cli_typescript/test/protocolv2.test.ts interfaces/cli_typescript/test/serveclient.test.ts interfaces/cli_typescript/test/ui.test.ts interfaces/cli_typescript/test/workspace.test.ts

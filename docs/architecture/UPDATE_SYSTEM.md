@@ -120,6 +120,19 @@ new updater's self-test when the updater changed). A failure calls the same rest
 `pending.json` (`rebuild` when a file matched `rebuild_triggers`, `restart`), which `pending --ack` (called at every start of the CLI) uses to
 remind the person; a rebuild reminder clears when `target/release/nexdra-host` is newer than the update, a restart reminder at the next start.
 
+## After the update
+
+`finish_after_update` runs inside update mode, after the health check. It is skipped unless the command line asked for it
+(`args.auto_after`), so library use and tests never build or launch anything. Settings: `after_update_settings` (flags, then
+`update.json`, default on). On POSIX it only records `rebuild.by = bootloader` and `open_nexdra` runs the launcher, because the
+Bootloader owns build fingerprints and last-known-good state: a build made behind its back would be repeated at the next start. On Windows
+`build_runtime` runs `cargo build --release -p nexdra-host`, streams the lines (a live "compiling X" status, the marker refreshed so it
+never goes stale during a long build) and returns `{ok, why, tail}`; a failed build does not roll back the update and blocks the automatic
+start. `open_nexdra` runs after update mode has ended and the summary is printed. `UpdateMode` writes `done` / `total` into the marker
+(throttled), which `updateModeStatus` / `updateScreenLines` (TypeScript) turn into the overlay of any other full-screen workspace.
+Inside Nexdra, `/update apply` runs the updater with `--no-start`, checks the updater's history for a new full update, and hands over to
+`relaunchNexdra`.
+
 ## Updating the updater
 
 `apply` first runs `prepare` (signature, downgrade, any changed system file). If the snapshot changes `update/nexdra_update.py`, the update

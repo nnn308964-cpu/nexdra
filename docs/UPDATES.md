@@ -213,6 +213,32 @@ python ~/nexdra-new/update/nexdra_update.py --root /path/to/your/nexdra apply --
 If it says system files were changed, add `--discard-changes` (your changes are backed up first). Your configuration, data, `local/` and
 projects are never touched, whichever updater runs.
 
+## After the update: rebuild, then open Nexdra
+
+By default `nexdra update apply` finishes the job instead of leaving you with a to-do list:
+
+1. **Rebuild what changed.** On Linux, macOS and Termux the update does not run `cargo` itself: it opens Nexdra through the package launcher
+   (`sh nexdra`), and the **Bootloader** notices that the sources changed, rebuilds with its own progress board, keeps its build record
+   consistent, and then starts Nexdra. On Windows (no Bootloader) the updater runs `cargo build --release -p nexdra-host` itself inside
+   update mode, showing what is compiling. If `cargo` is missing or the build fails, the update **stays installed**, Nexdra is **not**
+   opened, and you are told exactly what failed and what to run; the reminder stays until the runtime is rebuilt.
+2. **Open Nexdra** in the same terminal, when the update ran on a terminal. The update-mode screen ends first, then
+   `Opening the updated Nexdra...`. When you type `/update apply` *inside* Nexdra, this window hands over to the new one (the old process
+   exits when the new Nexdra exits).
+3. Nothing is opened for `--json`, in scripts, without a terminal, during a hand-over between two updaters, or after a failed build.
+
+Turn either off for one run with `--no-rebuild` or `--no-start`, or for good in your configuration directory's `update.json`:
+
+```json
+{ "after_update": { "rebuild": false, "start": false } }
+```
+
+### The progress bar in other windows
+
+The marker file that defines update mode also carries the phase and the progress (`done` / `total`). A **full-screen workspace** that is open
+in another window while an update runs shows an "UPDATE MODE" box with the phase and a bar, and tells you when it has ended, so no window
+sits silently refusing requests. (A request that was already running is not interrupted.)
+
 ## Updating without the network
 
 Download the snapshot yourself (for example **Code → Download ZIP** on GitHub, or a release archive) and apply it from the file:

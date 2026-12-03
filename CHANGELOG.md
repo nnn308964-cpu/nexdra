@@ -14,6 +14,9 @@ development and are kept as history; statements in them describe the state at th
   (`update selftest`), then does the rest in a separate process; a failure at either step restores the previous updater. Break-glass
   procedure documented. Old record formats are upgraded on read.
 - 68 tests for the update system (`update/tests/`), including a real hand-over to a new updater and a sabotaged one.
+- After an update: the runtime is rebuilt (Bootloader on Linux/macOS/Termux when Nexdra is opened; `cargo` inside update mode on Windows) and Nexdra is opened automatically in the same terminal; `--no-rebuild`, `--no-start` and `update.json` turn that off. Another open full-screen workspace shows the update's phase and progress bar. Verified once against the real GitHub repository (a real two-stage hand-over between two updater versions).
+- README: the three ways to clone the repository (HTTPS, SSH, `gh repo clone`) and how they differ.
+- The Python SDK's oversize guard can be switched off for the one test fixture that must send an oversized line; update tests no longer assume the executable bit.
 - Version raised to 0.15.0 everywhere.
 
 ## 0.14.0 Alpha
