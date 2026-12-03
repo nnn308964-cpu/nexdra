@@ -5,6 +5,7 @@ use nexdra_kernel::json::{self, Value};
 use nexdra_kernel::permissions::{Denial, Principal};
 use nexdra_state::context::{assemble, extractive_summary, ContextError, ContextItem, Kind};
 use nexdra_tool_runtime::catalog::{Catalog, META_TOOL_ID};
+use nexdra_tool_runtime::session_memory::{RefMeta, SessionToolMemory};
 use nexdra_tool_runtime::{Effect, ExecError, Executor, Outcome as CallOutcome, StreamingToolExecutor, ToolCall};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -203,6 +204,8 @@ pub struct AgentRun {
     pub unverified_steps: Vec<String>,
     /// True when `final_text` was written by the harness (completion guard) because the model produced no usable answer.
     pub final_synthesized: bool,
+    /// The session tool-reference memory report (`/tools memory`) as it stood when the run ended. Real counters only.
+    pub tool_memory: String,
 }
 
 /// Completion guard: every run ends with text the person can read. A run that stopped without an answer (step, time or
@@ -648,6 +651,29 @@ impl Agent {
         }
     }
 
+    /// Session tool-reference memory: resolve the tool from the memory first, then from the authoritative registry (no
+    /// discovery), keep a reference, and count this dispatch once (by call id). The registry still decides permissions.
+    fn note_dispatch(&self, mem: &mut SessionToolMemory, c: &ToolCall) {
+        if mem.lookup(&c.tool_id).is_none() {
+            if let Some(spec) = self.exec.spec_of(&c.tool_id) {
+                let signature = spec
+                    .input_schema
+                    .get("properties")
+                    .and_then(|p| p.as_object())
+                    .map(|m| m.keys().cloned().collect::<Vec<_>>().join(", "))
+                    .unwrap_or_default();
+                mem.register(RefMeta {
+                    tool_id: spec.id.clone(),
+                    name: spec.name.clone(),
+                    purpose: spec.description.lines().next().unwrap_or("").chars().take(80).collect(),
+                    signature,
+                    schema_fingerprint: format!("{:x}", nexdra_state::context::estimate_tokens(&json::to_string(&spec.input_schema))),
+                });
+            }
+        }
+        mem.record_dispatch(&c.tool_id, &c.id);
+    }
+
     fn needs_plan(&self, tool: &str) -> bool {
         !PLAN_EXEMPT.contains(&tool) && self.exec.spec_of(tool).is_some_and(|s| s.classification.effect == Effect::Mutating)
     }
@@ -771,6 +797,7 @@ impl Agent {
             plan_revisions: 0,
             plan_state: None,
             unverified_steps: Vec::new(),
+            tool_memory: String::new(),
             final_synthesized: false,
         };
         let mut gate_bounces = 0u32;
@@ -793,6 +820,7 @@ impl Agent {
         let mut known_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
         let (mut empty_replies, mut plan_refusals) = (0u32, 0u32);
         let mut guard = crate::loop_guard::LoopGuard::new();
+        let mut tool_mem = SessionToolMemory::new();
         for (kind, msgs) in complete_exchanges(history) {
             run.transcript.extend(msgs.iter().cloned());
             units.push(Unit::new(format!("u{}", units.len()), msgs, kind));
@@ -1142,6 +1170,12 @@ impl Agent {
                 run.plan_state = Some(c.summary());
                 self.checkpoint(c);
             }
+            for (c, f) in calls.iter().zip(&fates) {
+                if matches!(f, Fate::Run) {
+                    self.note_dispatch(&mut tool_mem, c);
+                }
+            }
+            run.tool_memory = tool_mem.report();
             let runnable: Vec<ToolCall> = calls.iter().zip(&fates).filter(|(_, f)| matches!(f, Fate::Run)).map(|(c, _)| c.clone()).collect();
             let stream = StreamingToolExecutor::new(self.exec.clone(), self.principal.clone()).start(runnable);
             // A cancel request must reach running tools, not just stop the loop between steps.

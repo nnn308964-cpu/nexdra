@@ -13,5 +13,6 @@ pub mod lifecycle;
 pub mod shards;
 pub mod store;
 pub mod tokens;
+pub mod user_memory;
 pub mod util;
 pub mod vector;

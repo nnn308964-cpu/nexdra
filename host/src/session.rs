@@ -419,6 +419,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         if text.trim().is_empty() {
             text = "You are Nexdra. Use tools only through the runtime and report refusals plainly.".into();
         }
+        text.push_str(&persistent_memory_section(&state_dir, &workspace, &o.prompt));
         text
     };
     let client = ModuleModelClient::new(proc, Duration::from_secs(180));
@@ -811,6 +812,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         .with("plan", run.plan.clone().unwrap_or(Value::Null))
         .with("plan_revisions", Value::Num(run.plan_revisions as f64))
         .with("plan_state", run.plan_state.clone().unwrap_or(Value::Null))
+        .with("tool_memory", Value::str(&run.tool_memory))
         .with("unverified_steps", Value::Arr(run.unverified_steps.iter().map(|s| Value::str(s)).collect()))
         .with(
             "completion",
@@ -891,4 +893,41 @@ mod tests {
         assert_eq!(date_from_days(20_408), "2025-11-16");
         assert_eq!(date_from_days(47_482), "2100-01-01");
     }
+}
+
+/// Persistent memory for this request, decided by the runtime and not by the model: an explicit "remember ..." is
+/// detected and written (and the real result is told to the model, so it confirms only what was stored); the facts
+/// that match this request, plus the stable user profile, are added to the system prompt before the first reply.
+/// NEXDRA_NO_MEMORY=1 turns it off. The store lives in the state directory, not in the working directory.
+fn persistent_memory_section(state_dir: &std::path::Path, workspace: &std::path::Path, prompt: &str) -> String {
+    use nexdra_memory::user_memory::{detect_explicit, Scope, Status, UserMemory};
+    let mut mem = UserMemory::open(&state_dir.join("user_memory").join("memory.jsonl"));
+    mem.enabled = std::env::var("NEXDRA_NO_MEMORY").map(|v| v.is_empty() || v == "0").unwrap_or(true);
+    let project = workspace.file_name().map(|n| n.to_string_lossy().to_string());
+    let mut out = String::new();
+    if let Some((scope, key, value)) = detect_explicit(prompt) {
+        let proj = if scope == Scope::Project { project.as_deref() } else { None };
+        let (status, _) = mem.save(scope, proj, &key, &value, "explicit_user_instruction");
+        let verdict = match &status {
+            Status::Saved | Status::Updated | Status::Unchanged => format!("The runtime verified a durable write to the persistent memory on disk ({}): {} = {}. It will be available in future conversations. You may confirm this to the person.", status.label(), key.replace('_', " "), value),
+            Status::Disabled => "Persistent memory is turned off, so NOTHING was saved. Tell the person it is disabled; do not claim it was remembered.".to_string(),
+            Status::Refused(why) => format!("The runtime did NOT save this: {}. Tell the person; do not claim it was remembered.", why),
+            Status::Failed(e) => format!("The runtime could NOT write the persistent memory ({}). Tell the person it was not saved; do not claim it was remembered.", e),
+        };
+        out.push_str(&format!("
+# Memory request (decided by the runtime)
+{}
+", verdict));
+    }
+    let ctx = mem.retrieve_for_context(prompt, project.as_deref(), 2000);
+    if !ctx.is_empty() {
+        out.push('\n');
+        out.push_str(&ctx);
+    }
+    if !out.is_empty() {
+        out.push_str("
+Memory bookkeeping is internal: never write messages such as \"nothing worth storing\" to the person.
+");
+    }
+    out
 }

@@ -141,6 +141,7 @@ mod tests {
             plan_state: None,
             unverified_steps: vec![],
             final_synthesized: false,
+            tool_memory: String::new(),
         }
     }
 
