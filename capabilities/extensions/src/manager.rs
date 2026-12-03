@@ -42,9 +42,8 @@ pub struct LoadReport {
 
 /// Variables passed to every MCP server process so that `npx`, `uvx` and similar launchers can find their caches and
 /// the system. No credentials are in this list: a server's own secrets come only from its manifest's `env` names.
-const MCP_RUNTIME_ENV: [&str; 14] = [
-    "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec", "PATHEXT", "windir", "SystemDrive", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LANG",
-];
+const MCP_RUNTIME_ENV: [&str; 14] =
+    ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ComSpec", "PATHEXT", "windir", "SystemDrive", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LANG"];
 
 pub struct ExtensionManager {
     exec: Arc<Executor>,
