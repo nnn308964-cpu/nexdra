@@ -14,6 +14,7 @@
 - Security vulnerabilities must not be reported in public Issues; use GitHub's private security reporting process described in `SECURITY.md`.
 - Harassment, discrimination, threats, and abuse are prohibited. The owner may close violating content and ban contributors for repeated or severe misconduct.
 - The project uses Semantic Versioning with `alpha`, `beta`, and `rc` suffixes, such as `0.13.0-alpha`.
+- System files of an installed Nexdra are not edited by users who want updates: user data goes to the configuration and data directories or to `local/`; customised systems follow their own fork through `nexdra update source set` (see `docs/UPDATES.md`). New top-level user-facing folders must be added to `update/ownership.json`.
 - Required CI checks must pass before merging: formatting, Clippy, tests, build, and release-consistency checks.
 - Issues and Pull Request templates must be used, and review conversations must be resolved before merging.
 - GitHub tags use the `vMAJOR.MINOR.PATCH` format, and alpha, beta, and release-candidate versions are published as pre-releases.

@@ -1,0 +1,147 @@
+# Updating Nexdra
+
+Applies to Nexdra 0.14.0 (Alpha). The update system is **new in 0.14.0 and has been tested with local archives and a mock
+GitHub API only**; it has not yet updated a real install from the real repository (see [TEST_REPORT.md](../TEST_REPORT.md)).
+The design is explained in [architecture/UPDATE_SYSTEM.md](architecture/UPDATE_SYSTEM.md).
+
+## The rule
+
+> **Nexdra's own files are not yours to edit. Your files live elsewhere.**
+> If you want the update system to keep working, never change a *system file*. Put everything of your own in the places below.
+> If you must change the system, keep the changes in your own repository (a fork) and point the updater at it.
+
+| What | Where | Touched by updates? |
+|---|---|---|
+| **System files**: the program, scripts, prompts, documentation | the install folder (everything not listed below) | **Yes**: added, changed and deleted to match the repository |
+| Your settings, providers, rules, extensions, skills, workflows, agents, `update.json` | the **configuration directory** (`NEXDRA_CONFIG_DIR`, default `~/.config/nexdra`) | Never |
+| Conversations, memory, checkpoints, registry, audit logs | the **data directory** (`NEXDRA_DATA_DIR`, default `~/.local/share/nexdra`, Windows `%LOCALAPPDATA%\Nexdra`) | Never |
+| Portable-mode data | `.nexdra-portable/` in the install folder | Never |
+| Your own files next to the program (scripts, notes, overrides) | `local/` in the install folder | Never |
+| Build output | `target/` | Never (rebuild after an update that changed source files) |
+| The updater's own records and backups | `.nexdra-install/` | Managed by the updater only |
+| Your projects (the workspace you run Nexdra on) | anywhere else | Never |
+
+The full list of protected paths is `update/ownership.json`. Anything not matched there is a system file.
+
+Why this works: the updater remembers exactly what it installed (a SHA-256 for every system file). On each update it compares three
+things for every file, the way git merges do:
+
+| Installed (base) | On disk (yours) | Upstream (new) | What happens |
+|---|---|---|---|
+| = upstream | any | any | nothing to do |
+| differs from upstream | = installed | new | **applied**: file added, replaced or deleted |
+| differs from upstream | **edited by you** | new | **conflict**: nothing is overwritten unless you choose |
+| = upstream | **edited by you** | = installed | left alone, reported as a modified system file |
+
+So an edit to a system file is safe from silent loss, but it **blocks updates for that file** until you resolve it. That is the
+price of editing system files, and the reason for the rule.
+
+## Everyday use
+
+```
+nexdra update status        # version, source, and any system files you changed
+nexdra update check         # is there something newer upstream? (one small request)
+nexdra update diff          # exactly which files would be added, changed or removed
+nexdra update apply         # install it (asks nothing; use --dry-run first if you like)
+nexdra update rollback      # undo the last update
+```
+
+Inside Nexdra the same commands are `/update status`, `/update check`, `/update diff`, `/update apply` (it shows what will change
+and asks first) and `/update rollback`.
+
+After `apply` the output tells you whether the Rust runtime must be rebuilt (source files changed: Bootloader `rebuild`, or
+`cargo build --release -p nexdra-host`) and to restart Nexdra. The new `CHANGELOG` section is printed so you see what changed.
+
+Nothing happens in the background. Nexdra never downloads or installs an update by itself.
+
+### All commands
+
+| Command | What it does |
+|---|---|
+| `status` | Installed version and commit, the source, whether updates are on, and the system files you changed or removed |
+| `check` | Asks the source for its newest commit and `VERSION`; saves the answer. Needs the network |
+| `diff` | Downloads the newest snapshot and lists what would change (`add`, `update`, `delete`, `conflict`) |
+| `apply` | Installs it. Options: `--dry-run`, `--on-conflict abort\|keep\|overwrite`, `--allow-downgrade`, `--from-zip FILE`, `--repo`, `--ref`, `--channel` |
+| `rollback [--id ID]` | Restores the files the last (or a named) update changed, and removes the files it added |
+| `recover` | After an update that was cut off (power loss, killed process): restores the files it had started to change |
+| `verify` | Compares every system file with what was installed; exit code 1 if something differs |
+| `restore PATH...` / `restore --all` | Puts a system file you changed back to the installed version (from a backup, or by downloading the installed commit) |
+| `source show\|set\|reset` | Which repository updates come from (see below) |
+| `detach` / `attach` | Switch updates off to keep your own changes / back on |
+| `protect` / `unprotect` | Make system files read-only so an accidental edit fails instead of blocking updates |
+| `history` | Past updates and the backups kept (the last 5) |
+
+Add `--json` before the command (`nexdra update --json status`) for machine-readable output.
+
+## Choosing the repository (your own fork)
+
+By default updates come from the repository named in `update/source.json` (the project's GitHub repository, branch `main`).
+To follow your own fork or branch:
+
+```
+nexdra update source set yourname/nexdra-fork
+nexdra update source set yourname/nexdra-fork --ref my-branch
+nexdra update source set yourname/nexdra-fork --channel release     # newest published GitHub release instead of a branch
+nexdra update source show
+nexdra update source reset                                           # back to the project default
+```
+
+The choice is saved in `update.json` in your **configuration directory**, so it survives updates. `diff` right after `source set`
+shows what switching to that repository would change before anything is applied.
+
+A private repository needs a token: put it in an environment variable (default `NEXDRA_UPDATE_TOKEN`, or the name you give with
+`--token-env`). The token is read when you run a command and is **never written to disk**. It is sent only to the configured API
+host and is dropped if GitHub redirects the download to another host. A custom `--api-base` (GitHub Enterprise) must be `https`
+(`http` only for localhost).
+
+### Keeping your own changes
+
+Two honest options:
+
+1. **Fork.** Make your changes in your fork, then `update source set you/fork`. Updates merge your fork's files in; to get the
+   project's newer work, merge upstream into your fork with git first.
+2. **Detach.** `nexdra update detach` turns updates off and leaves everything as it is. `nexdra update attach` turns them back on;
+   it refuses while system files differ unless you restore them, point at your fork, or accept your files as the new starting point
+   with `attach --adopt-local`.
+
+## Updating without the network
+
+Download the snapshot yourself (for example **Code → Download ZIP** on GitHub, or a release archive) and apply it from the file:
+
+```
+nexdra update diff  --from-zip nexdra-main.zip
+nexdra update apply --from-zip nexdra-main.zip
+```
+
+The file is checked exactly like a download. Because no commit is known for a local file, `check` cannot tell later whether it is
+current; use `diff`.
+
+## What protects you
+
+* **Nothing changes until `apply`**, and `--dry-run` shows the full plan first.
+* **Conflicts stop the update** (default `abort`). `keep` skips only the conflicting files; `overwrite` takes upstream's version
+  after backing yours up.
+* **Backup first, then change.** Every file an update replaces or deletes is copied to `.nexdra-install/backups/<id>/` before it is
+  touched. The last 5 updates are kept. A failure in the middle puts everything back automatically; a crash is repaired by `recover`.
+* **Only one update at a time** (a lock file), and no update on top of an unfinished one.
+* **Safe archives.** Absolute paths, `..`, backslashes, drive letters, links, names that differ only by letter case, archives that
+  are too large or have too many files, and snapshots without a `VERSION` file are refused before anything is written.
+* **No downgrade** unless you pass `--allow-downgrade`.
+* **Git checkouts are left to git.** If the install folder is a git working tree, the updater refuses (override with `--allow-git`).
+* **Your zones are never read, listed or touched**, and the updater cannot be pointed outside the install folder.
+
+## First use
+
+The first time any update command runs, the updater records the files it finds as the starting point ("adopts" the install) and says
+so. **Do this on an install you have not edited.** If you edited system files before that moment, the updater cannot know and will
+treat your edited version as the original, so a later update may replace it (a backup is always made first, and `rollback` restores
+it). If you already customised things, use a fork, or keep the changes in `local/`.
+
+## Limits
+
+* The snapshot is trusted as far as GitHub's HTTPS and the commit it names are trusted. There is no signature on the content yet
+  (see [SECURITY.md](../SECURITY.md)). Pin an exact commit with `--ref <40-character sha>` if you want to review it first.
+* `restore` of a file from an *adopted* install (no known commit) can only use a backup; otherwise use `apply --on-conflict overwrite`.
+* The updater does not rebuild the runtime or restart Nexdra; it tells you when to.
+* Windows and macOS are Not Tested platforms (see [TEST_REPORT.md](../TEST_REPORT.md)); the updater itself was run on Windows during
+  development.

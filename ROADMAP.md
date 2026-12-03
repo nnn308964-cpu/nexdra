@@ -1,6 +1,6 @@
 # Roadmap
 
-Only **Planned** items are listed; nothing here exists in 0.13.0. There are no dates. Priorities may change.
+Only **Planned** items are listed; nothing here exists in 0.14.0. There are no dates. Priorities may change.
 Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Before a public release
@@ -20,6 +20,7 @@ Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.
 - Model-based summarisation and a real tokenizer for context budgeting (budgeting exists, estimated).
 
 ## Security
+- Signed release manifests for the update system (verify an Ed25519 signature on the snapshot before applying it), reusing the feature registry's key handling.
 - OS-level isolation for approved commands and extensions (no sandbox exists today).
 - Encryption of stored credentials and of state/snapshots; retention policy.
 - Wire the network guard (`netguard.rs`) into real adapters.

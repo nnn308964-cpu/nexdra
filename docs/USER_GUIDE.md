@@ -1,6 +1,6 @@
 # Nexdra User Guide
 
-Applies to Nexdra 0.13.0 (Alpha). Command details are in [COMMANDS.md](COMMANDS.md); permission modes in [MODES.md](MODES.md);
+Applies to Nexdra 0.14.0 (Alpha). Command details are in [COMMANDS.md](COMMANDS.md); permission modes in [MODES.md](MODES.md);
 settings and file locations in [CONFIGURATION.md](CONFIGURATION.md). Alpha software: keep your work under version control.
 
 ## 1. The idea in one minute

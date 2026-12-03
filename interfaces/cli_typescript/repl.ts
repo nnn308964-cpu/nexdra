@@ -15,6 +15,7 @@ import { ActivityMonitor } from "./activity.ts";
 import { VIEWS, loadPrefs, savePrefs, type Prefs, type View } from "./prefs.ts";
 import { appendHistory } from "./history.ts";
 import { extensionsCommand, mcpCommand, skillsCommand } from "./extmgr.ts";
+import { runUpdate } from "./updater.ts";
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -42,6 +43,7 @@ export const COMMANDS: Command[] = [
   { name: "/activity", description: "What the agent is doing: /activity, /activity on|off, /activity clear", takesArgs: true },
   { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
   { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
+  { name: "/update", description: "Update Nexdra from GitHub: /update, check, diff, apply, rollback, verify, source, detach (system files only)", takesArgs: true },
   { name: "/mcp", description: "MCP servers: /mcp, /mcp catalog, /mcp suggest <task>, /mcp add <id>, /mcp remove <id>, /mcp new <id> <purpose>", takesArgs: true },
   { name: "/extensions", description: "Installed extensions, MCP servers and skills; /extensions apps lists the applications on this device", takesArgs: true },
   { name: "/skills", description: "Skills (guidance text): /skills, /skills new <name> <description> -- <text>", takesArgs: true },
@@ -538,6 +540,22 @@ export function memoryCommand(s: ReplState, d: Deps, arg: string): void {
   if (sub === "import") return say(s, `Imported ${String(l.added)} fact(s); ${String(l.skipped)} skipped (duplicates, malformed or secret).`);
   const why = l.reason ? ` (${String(l.reason)})` : "";
   say(s, `${String(l.status)}${why}${l.id ? ` id ${String(l.id)}` : ""}`);
+}
+
+/** /update: runs the updater. `apply` first shows what would change and asks, so nothing is installed by a stray command. */
+export async function updateCommand(s: ReplState, arg: string): Promise<void> {
+  const words = splitWords(arg);
+  const sub = words[0] || "status";
+  const show = (t: string) => say(s, t);
+  if (sub === "apply" && !words.includes("--dry-run") && !words.includes("--yes")) {
+    const preview = runUpdate(["apply", "--dry-run", ...words.slice(1).filter((w) => w !== "--yes")]);
+    show(preview.text);
+    if (preview.code !== 0) return;
+    const ok = await pick(s.term, "Install this update?", [{ label: "No, not now", value: false }, { label: "Yes, install it", value: true }]);
+    if (!ok) return show("Nothing was changed.");
+  }
+  const r = runUpdate([sub, ...words.slice(1).filter((w) => w !== "--yes")]);
+  show(r.text || "(no output)");
 }
 
 export function activityCommand(s: ReplState, arg: string): void {
@@ -1090,6 +1108,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/context": contextCommand(s, d, arg); break;
     case "/memory": memoryCommand(s, d, arg); break;
     case "/tokens": tokensCommand(s, arg); break;
+    case "/update": await updateCommand(s, arg); break;
     case "/mcp": mcpCommand((t) => say(s, t), arg); break;
     case "/extensions": extensionsCommand((t) => say(s, t), arg); break;
     case "/skills": skillsCommand((t) => say(s, t), arg); break;

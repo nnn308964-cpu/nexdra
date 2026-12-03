@@ -5,3 +5,8 @@ __pycache__/
 node_modules/
 state/model_registry.json
 dist/
+
+# Nexdra updater: records of what was installed, and your own folders (never committed or updated)
+.nexdra-install/
+.nexdra-portable/
+local/

@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Nexdra 0.13.0 (Alpha) is built. The approved baseline specification is
+This document describes how Nexdra 0.14.0 (Alpha) is built. The approved baseline specification is
 [docs/architecture/NEXDRA_SPEC_V1.md](docs/architecture/NEXDRA_SPEC_V1.md); design decisions are recorded in
 [DECISIONS.md](DECISIONS.md). Feature status is in [docs/FEATURES.md](docs/FEATURES.md).
 
@@ -239,3 +239,14 @@ resolve candidates from existing subsystems: RAL resources, the capability catal
 administration commands. An optional model interpreter (`NEXDRA_INTENT_MODEL=1`) may only *propose*; a proposal is validated
 and resolved by the handlers, and any failure falls back to deterministic routing. Decisions are logged without request text
 (`/intent`).
+
+## 14. Update system
+
+`update/nexdra_update.py` updates the harness from a GitHub repository without git. It records a SHA-256 for every *system* file it
+installed and, on each update, compares three versions of every file: installed (base), on disk (local) and upstream (remote). A file
+changed only upstream is added, replaced or deleted; a file changed here and upstream is a **conflict** that blocks the update unless
+the user chooses `keep` or `overwrite`. Ownership is explicit (`update/ownership.json`): system files are managed, while user zones
+(`local/`, `.nexdra-portable/`, `target/`) and everything outside the install folder (configuration and data directories, workspaces)
+are never touched. Updates are staged, backed up before any change, journaled, and reversible (`rollback`, `recover`). The source
+repository is a user setting (`update.json` in the configuration directory), so a fork can be followed. Details:
+[docs/architecture/UPDATE_SYSTEM.md](docs/architecture/UPDATE_SYSTEM.md); user guide: [docs/UPDATES.md](docs/UPDATES.md).

@@ -149,7 +149,7 @@ class Policy:
                     if v not in merged[k]:
                         merged[k].append(v)
         if not merged["user_zones"]:
-            merged["user_zones"] = ["local/**", ".nexdra-portable/**", ".nexdra-install/**", ".nexdra/**", "target/**", ".git/**", "node_modules/**"]
+            merged["user_zones"] = ["local/**", ".nexdra-portable/**", ".nexdra-install/**", ".nexdra/**", "target/**", ".git/**", "**/node_modules/**", "**/__pycache__/**", "*.pyc", "*.local", ".env"]
         return cls(merged)
 
     def is_user(self, rel: str) -> bool:
@@ -376,3 +376,662 @@ def load_source(root: str, cfg: str, overrides: dict = None) -> Source:
     data.update({k: v for k, v in (read_json(os.path.join(cfg, "update.json"), {}) or {}).items() if k in ("repo", "ref", "channel", "api_base", "token_env")})
     data.update({k: v for k, v in (overrides or {}).items() if v})
     return Source(data.get("repo", ""), data.get("ref", "main"), data.get("channel", "branch"), data.get("api_base", "https://api.github.com"), data.get("token_env", ""))
+
+
+# ---- an install --------------------------------------------------------------------------------------------------
+
+class Install:
+    """The installed folder and the record of what the updater put there (`.nexdra-install/`)."""
+
+    def __init__(self, root: str, cfg: str = None):
+        self.root = os.path.abspath(root)
+        self.cfg = cfg or config_dir()
+        self.dir = os.path.join(self.root, STATE_NAME)
+        self.state_file = os.path.join(self.dir, "state.json")
+        self.policy = Policy.load(os.path.join(self.root, "update", "ownership.json"))
+
+    # -- paths and state
+    def path(self, rel: str) -> str:
+        return os.path.join(self.root, *rel.split("/"))
+
+    def version(self) -> str:
+        try:
+            with open(os.path.join(self.root, "VERSION"), encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def load_state(self):
+        st = read_json(self.state_file)
+        if st is not None and st.get("format") != FORMAT:
+            raise UpdateError("the update record in %s was written by a different format; run `update recover` or remove the folder to adopt again" % self.dir)
+        return st
+
+    def save_state(self, st: dict) -> None:
+        write_json(self.state_file, st)
+
+    def adopt(self, note: str = "first use") -> dict:
+        """Records what is on disk now as the base. Done once, the first time an update command runs: the install is trusted to
+        be unmodified at that moment. Anything changed before then is not known to be yours and could be overwritten by an
+        update (it is always backed up first)."""
+        tree = walk_tree(self.root, self.policy)
+        st = {"format": FORMAT, "adopted": True, "adopted_note": note, "detached": False, "protected": False,
+              "installed": {"version": self.version(), "sha": "", "ref": "", "repo": "", "at": now()},
+              "files": tree, "history": []}
+        self.save_state(st)
+        return st
+
+    def state(self, adopt: bool = True) -> dict:
+        st = self.load_state()
+        if st is None:
+            if not adopt:
+                raise UpdateError("this install has no update record yet; run `update status` once to adopt it")
+            st = self.adopt()
+        return st
+
+    # -- lock and journal
+    def lock(self):
+        os.makedirs(self.dir, exist_ok=True)
+        lock = os.path.join(self.dir, "lock")
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            info = read_json(lock, {}) or {}
+            age = now() - int(info.get("at", 0) or 0)
+            if age > 3600 or not _pid_alive(int(info.get("pid", 0) or 0)):
+                os.remove(lock)  # a crashed update left it behind
+                return self.lock()
+            raise UpdateError("another update is running (process %s). Wait for it to finish." % info.get("pid"))
+        with os.fdopen(fd, "w") as f:
+            json.dump({"pid": os.getpid(), "at": now()}, f)
+        return lock
+
+    def unlock(self, lock: str) -> None:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+    def pending_journal(self):
+        j = read_json(os.path.join(self.dir, "journal.json"))
+        return j if j and j.get("status") == "applying" else None
+
+    # -- looking at the disk
+    def local_tree(self) -> dict:
+        return walk_tree(self.root, self.policy)
+
+    def is_git_checkout(self) -> bool:
+        return os.path.isdir(os.path.join(self.root, ".git"))
+
+    def status(self) -> dict:
+        st = self.state()
+        local = self.local_tree()
+        base = st["files"]
+        modified = sorted(p for p in base if p in local and local[p][0] != base[p][0])
+        missing = sorted(p for p in base if p not in local)
+        extra = sorted(p for p in local if p not in base)
+        return {"installed": st["installed"], "version": self.version(), "detached": st.get("detached", False), "protected": st.get("protected", False),
+                "git_checkout": self.is_git_checkout(), "tracked": len(base), "modified": modified, "missing": missing, "extra": extra,
+                "pending_recovery": bool(self.pending_journal()), "history": st.get("history", [])[-5:], "root": self.root,
+                "last_check": read_json(os.path.join(self.dir, "last_check.json"))}
+
+    # -- fetching
+    def fetch(self, source: Source, sha: str, local_zip: str = None) -> str:
+        """The archive for `sha`: from `local_zip` (offline update), the cache, or a download."""
+        if local_zip:
+            if not os.path.isfile(local_zip):
+                raise UpdateError("no such file: %s" % local_zip)
+            return local_zip
+        cache = os.path.join(self.dir, "cache", sha + ".zip")
+        if os.path.isfile(cache):
+            return cache
+        source.download(sha, cache)
+        return cache
+
+    def plan_for(self, st: dict, archive: Archive):
+        remote = archive.tree()
+        if "VERSION" not in remote:
+            raise UpdateError("the download has no VERSION file; it is not a Nexdra snapshot. Nothing was changed.")
+        policy = Policy.load(os.path.join(self.root, "update", "ownership.json"))
+        if "update/ownership.json" in archive.entries:
+            with tempfile.NamedTemporaryFile("wb", suffix=".json", delete=False) as t:
+                t.write(archive.read("update/ownership.json"))
+            try:
+                policy = Policy.load(os.path.join(self.root, "update", "ownership.json"), t.name)  # union: new protections apply, none are lost
+            finally:
+                os.remove(t.name)
+        self.policy = policy
+        remote = {p: v for p, v in remote.items() if policy.is_managed(p)}
+        local = self.local_tree()
+        return make_plan(st["files"], local, remote), remote, local
+
+    # -- the update itself
+    def apply(self, archive: Archive, st: dict, meta: dict, on_conflict: str = "abort", dry_run: bool = False, allow_downgrade: bool = False) -> dict:
+        plan, remote, local = self.plan_for(st, archive)
+        new_version = archive.read("VERSION").decode("utf-8", "replace").strip()
+        old_v, new_v = parse_version(self.version()), parse_version(new_version)
+        if old_v and new_v and new_v < old_v and not allow_downgrade:
+            raise UpdateError("the source has version %s, older than the installed %s. Use --allow-downgrade if you really mean it." % (new_version, self.version()))
+        result = {"plan": {k: v for k, v in plan.items()}, "summary": summarize(plan), "from": self.version(), "to": new_version, "applied": False, "dry_run": dry_run}
+        if plan["conflict"] and on_conflict == "abort":
+            raise UpdateError(
+                "%d system file(s) were changed here AND upstream, so nothing was updated:\n  %s\n"
+                "These are system files; changes belong in local/ or in your own repository. Choose one:\n"
+                "  update apply --on-conflict overwrite   take upstream's version (yours is backed up and can be restored)\n"
+                "  update apply --on-conflict keep        keep yours for those files, update the rest\n"
+                "  update restore <file>                  drop your change to a file first\n"
+                "  update detach                          keep your changes and stop updating, or point `update source` at your own fork"
+                % (len(plan["conflict"]), "\n  ".join(plan["conflict"][:15]) + ("\n  ..." if len(plan["conflict"]) > 15 else "")))
+        todo = {"add": list(plan["add"]), "update": list(plan["update"]), "delete": list(plan["delete"])}
+        if on_conflict == "overwrite":
+            todo["update"] += [p for p in plan["conflict"] if p in remote]
+            todo["delete"] += [p for p in plan["conflict"] if p not in remote]
+        kept = list(plan["conflict"]) if on_conflict == "keep" else []
+        result["kept_local"] = kept
+        if dry_run:
+            return result
+        uid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + (meta.get("sha") or "local")[:7]
+        bdir = os.path.join(self.dir, "backups", uid)
+        files_dir = os.path.join(bdir, "files")
+        os.makedirs(files_dir, exist_ok=True)
+        journal = {"id": uid, "status": "applying", "todo": todo, "started": now()}
+        write_json(os.path.join(self.dir, "journal.json"), journal)
+        write_json(os.path.join(bdir, "state-before.json"), st)
+        added_dirs = set()
+        try:
+            for rel in todo["update"] + todo["delete"]:
+                src = self.path(rel)
+                if os.path.isfile(src):  # backup FIRST, then change
+                    dst = os.path.join(files_dir, *rel.split("/"))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+            for rel in todo["add"] + todo["update"]:
+                self._write_file(rel, archive.read(rel), remote[rel][1], st.get("protected", False))
+            for rel in todo["delete"]:
+                p = self.path(rel)
+                if os.path.isfile(p):
+                    os.chmod(p, os.stat(p).st_mode | 0o200)
+                    os.remove(p)
+                    added_dirs.add(os.path.dirname(p))
+        except Exception:
+            self._rollback_dir(bdir, st)  # a failure half-way puts everything back
+            raise
+        for d in sorted(added_dirs, key=len, reverse=True):  # remove folders the delete left empty (never user zones, never the root)
+            try:
+                while d != self.root and d.startswith(self.root) and not os.listdir(d):
+                    os.rmdir(d)
+                    d = os.path.dirname(d)
+            except OSError:
+                pass
+        new_files = {p: v for p, v in remote.items()}
+        for p in kept:
+            if p in st["files"]:
+                new_files[p] = st["files"][p]  # keep the old base so the next update still sees the difference
+            else:
+                new_files.pop(p, None)
+        st_new = dict(st)
+        st_new["files"] = new_files
+        st_new["installed"] = {"version": new_version, "sha": meta.get("sha", ""), "ref": meta.get("ref", ""), "repo": meta.get("repo", ""), "at": now()}
+        st_new["history"] = (st.get("history", []) + [{"id": uid, "from": result["from"], "to": new_version, "sha": meta.get("sha", ""), "at": now(),
+                                                       "changed": len(todo["add"]) + len(todo["update"]) + len(todo["delete"])}])[-50:]
+        write_json(os.path.join(bdir, "meta.json"), {"id": uid, "todo": todo, "from": result["from"], "to": new_version, "added": todo["add"]})
+        self.save_state(st_new)
+        journal["status"] = "done"
+        write_json(os.path.join(self.dir, "journal.json"), journal)
+        self._prune_backups()
+        changed = todo["add"] + todo["update"] + todo["delete"]
+        result.update({"applied": True, "backup": uid, "changed": len(changed), "needs_rebuild": any(matches(p, self.policy.rebuild) for p in changed),
+                       "needs_restart": True, "changelog": _changelog_top(archive)})
+        return result
+
+    def _write_file(self, rel: str, data: bytes, executable: bool, protect: bool) -> None:
+        p = self.path(rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.exists(p):
+            os.chmod(p, os.stat(p).st_mode | 0o200)
+        tmp = p + ".nx-new"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        mode = 0o755 if executable else 0o644
+        os.chmod(tmp, mode & (~0o222 if protect else 0o777))
+        os.replace(tmp, p)
+
+    def _prune_backups(self) -> None:
+        root = os.path.join(self.dir, "backups")
+        if os.path.isdir(root):
+            for old in sorted(os.listdir(root))[:-KEEP_BACKUPS]:
+                shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+
+    def backups(self) -> list:
+        root = os.path.join(self.dir, "backups")
+        return sorted(os.listdir(root)) if os.path.isdir(root) else []
+
+    def _rollback_dir(self, bdir: str, st_before: dict) -> dict:
+        journal = read_json(os.path.join(self.dir, "journal.json"), {}) or {}
+        meta = read_json(os.path.join(bdir, "meta.json"))
+        todo = (meta or journal).get("todo") or {}
+        files_dir = os.path.join(bdir, "files")
+        restored, removed = 0, 0
+        for rel in todo.get("update", []) + todo.get("delete", []):
+            b = os.path.join(files_dir, *rel.split("/"))
+            if os.path.isfile(b):
+                dst = self.path(rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if os.path.exists(dst):
+                    os.chmod(dst, os.stat(dst).st_mode | 0o200)
+                shutil.copy2(b, dst)
+                restored += 1
+        for rel in todo.get("add", []):
+            p = self.path(rel)
+            if os.path.isfile(p):
+                os.chmod(p, os.stat(p).st_mode | 0o200)
+                os.remove(p)
+                removed += 1
+        self.save_state(st_before)
+        journal["status"] = "rolled_back"
+        write_json(os.path.join(self.dir, "journal.json"), journal)
+        return {"restored": restored, "removed": removed}
+
+    def rollback(self, backup_id: str = "") -> dict:
+        ids = self.backups()
+        if not ids:
+            raise UpdateError("there is no backup to roll back to")
+        uid = backup_id or ids[-1]
+        if uid not in ids:
+            raise UpdateError("no backup named %s (have: %s)" % (uid, ", ".join(ids)))
+        bdir = os.path.join(self.dir, "backups", uid)
+        before = read_json(os.path.join(bdir, "state-before.json"))
+        if before is None:
+            raise UpdateError("the backup %s is incomplete" % uid)
+        out = self._rollback_dir(bdir, before)
+        out["backup"] = uid
+        return out
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _changelog_top(archive: Archive) -> str:
+    """The newest section of the new CHANGELOG, so the person sees what changed without leaving the terminal."""
+    if "CHANGELOG.md" not in archive.entries:
+        return ""
+    text = archive.read("CHANGELOG.md").decode("utf-8", "replace")
+    parts = re.split(r"^## ", text, flags=re.M)
+    return ("## " + parts[1]).strip()[:2500] if len(parts) > 1 else ""
+
+
+# ---- commands ----------------------------------------------------------------------------------------------------
+
+def _overrides(args) -> dict:
+    return {"repo": getattr(args, "repo", None), "ref": getattr(args, "ref", None), "channel": getattr(args, "channel", None)}
+
+
+def _source(inst: Install, args) -> Source:
+    return load_source(inst.root, inst.cfg, _overrides(args))
+
+
+def _refuse_if_blocked(inst: Install, st: dict, allow_git: bool = False) -> None:
+    if inst.pending_journal():
+        raise UpdateError("an earlier update stopped half-way. Run `update recover` first (it restores the files it had changed).")
+    if st.get("detached"):
+        raise UpdateError("updates are switched off for this install because you chose to keep your own changes (`update detach`).\n"
+                          "To update again: `update source set <your fork>` if your changes live in a fork, then `update attach`.")
+    if inst.is_git_checkout() and not allow_git:
+        raise UpdateError("this folder is a git checkout. Update it with git (git pull); the Nexdra updater is for installs that are not git checkouts.\n"
+                          "Use --allow-git only if you know the two will not fight over the same files.")
+
+
+def cmd_status(inst: Install, args) -> dict:
+    out = inst.status()
+    out["source"] = _source(inst, args).describe()
+    return out
+
+
+def cmd_check(inst: Install, args) -> dict:
+    st = inst.state()
+    src = _source(inst, args)
+    info = src.resolve()
+    remote_version = src.remote_version(info["sha"])
+    installed_sha = st["installed"].get("sha", "")
+    rv, iv = parse_version(remote_version), parse_version(inst.version())
+    if installed_sha:
+        available = installed_sha != info["sha"]
+    else:
+        available = None  # adopted install: the commit it came from is unknown; `diff` says exactly what differs
+    out = {"available": available, "installed_version": inst.version(), "installed_sha": installed_sha, "remote_version": remote_version, "remote_sha": info["sha"],
+           "ref": info["ref"], "tag": info["tag"], "source": src.describe(), "newer_version": bool(rv and iv and rv > iv), "checked_at": now()}
+    write_json(os.path.join(inst.dir, "last_check.json"), out)
+    return out
+
+
+def _with_archive(inst: Install, args, st: dict, fn):
+    """Resolves the source, fetches and opens the snapshot, runs `fn(archive, meta)`, and always closes it."""
+    zp = getattr(args, "from_zip", None)
+    src = None if zp else _source(inst, args)  # an offline update needs no repository settings at all
+    if zp:
+        meta = {"sha": "", "ref": "file:" + os.path.basename(zp), "repo": ""}
+        path = inst.fetch(src, "", zp)
+    else:
+        info = src.resolve()
+        meta = {"sha": info["sha"], "ref": info["ref"], "repo": src.repo}
+        path = inst.fetch(src, info["sha"])
+    archive = Archive(path, Policy.load(os.path.join(inst.root, "update", "ownership.json")))
+    try:
+        return fn(archive, meta)
+    finally:
+        archive.close()
+
+
+def cmd_diff(inst: Install, args) -> dict:
+    st = inst.state()
+    if inst.pending_journal():
+        raise UpdateError("an earlier update stopped half-way. Run `update recover` first.")
+
+    def run(archive, meta):
+        plan, remote, local = inst.plan_for(st, archive)
+        v = archive.read("VERSION").decode("utf-8", "replace").strip() if "VERSION" in archive.entries else ""
+        return {"plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"]}
+    return _with_archive(inst, args, st, run)
+
+
+def cmd_apply(inst: Install, args) -> dict:
+    st = inst.state()
+    _refuse_if_blocked(inst, st, getattr(args, "allow_git", False))
+    lock = inst.lock()
+    try:
+        def run(archive, meta):
+            res = inst.apply(archive, st, meta, args.on_conflict, args.dry_run, args.allow_downgrade)
+            return res
+        res = _with_archive(inst, args, st, run)
+        if res.get("applied"):
+            cache = os.path.join(inst.dir, "cache")
+            if os.path.isdir(cache):
+                shutil.rmtree(cache, ignore_errors=True)  # the snapshot is not needed any more
+        return res
+    finally:
+        inst.unlock(lock)
+
+
+def cmd_rollback(inst: Install, args) -> dict:
+    inst.state()
+    lock = inst.lock()
+    try:
+        return inst.rollback(args.id or "")
+    finally:
+        inst.unlock(lock)
+
+
+def cmd_recover(inst: Install, args) -> dict:
+    j = inst.pending_journal()
+    if not j:
+        return {"recovered": False, "note": "nothing to recover: no update was interrupted"}
+    lock = inst.lock()
+    try:
+        bdir = os.path.join(inst.dir, "backups", j["id"])
+        before = read_json(os.path.join(bdir, "state-before.json"))
+        if before is None:
+            raise UpdateError("the interrupted update left no backup record (%s). Files may be mixed; reinstall or run `update apply --on-conflict overwrite`." % j["id"])
+        out = inst._rollback_dir(bdir, before)
+        out["recovered"] = True
+        return out
+    finally:
+        inst.unlock(lock)
+
+
+def cmd_verify(inst: Install, args) -> dict:
+    s = inst.status()
+    s["clean"] = not s["modified"] and not s["missing"]
+    return s
+
+
+def cmd_restore(inst: Install, args) -> dict:
+    st = inst.state()
+    lock = inst.lock()
+    try:
+        local = inst.local_tree()
+        base = st["files"]
+        wanted = sorted(p for p in base if (p not in local or local[p][0] != base[p][0])) if args.all else [p.replace("\\", "/") for p in args.paths]
+        for p in wanted:
+            if p not in base:
+                raise UpdateError("%s is not a system file that the updater tracks" % p)
+        if not wanted:
+            return {"restored": [], "note": "nothing to restore: every system file matches what was installed"}
+        got, left = [], []
+        sha = st["installed"].get("sha", "")
+        archive = None
+        try:
+            for p in wanted:
+                data = None
+                for b in reversed(inst.backups()):  # a backup holds the file as it was before an update
+                    bp = os.path.join(inst.dir, "backups", b, "files", *p.split("/"))
+                    if os.path.isfile(bp) and sha256_file(bp) == base[p][0]:
+                        data = open(bp, "rb").read()
+                        break
+                if data is None and sha:
+                    if archive is None:
+                        archive = Archive(inst.fetch(_source(inst, args), sha), inst.policy)
+                    if p in archive.entries and hashlib.sha256(archive.read(p)).hexdigest() == base[p][0]:
+                        data = archive.read(p)
+                if data is None:
+                    left.append(p)
+                    continue
+                inst._write_file(p, data, base[p][1], st.get("protected", False))
+                got.append(p)
+        finally:
+            if archive is not None:
+                archive.close()
+        out = {"restored": got, "not_restorable": left}
+        if left:
+            out["note"] = "no copy of the original was available for some files (this install was adopted without a known commit). `update apply --on-conflict overwrite` replaces them with upstream's."
+        return out
+    finally:
+        inst.unlock(lock)
+
+
+def cmd_source(inst: Install, args) -> dict:
+    user_file = os.path.join(inst.cfg, "update.json")
+    if args.action == "show":
+        eff = load_source(inst.root, inst.cfg).describe()
+        return {"effective": eff, "your_override": read_json(user_file, {}) or {}, "default": read_json(os.path.join(inst.root, "update", "source.json"), {}), "file": user_file}
+    if args.action == "reset":
+        if os.path.exists(user_file):
+            os.remove(user_file)
+        return {"reset": True, "effective": load_source(inst.root, inst.cfg).describe()}
+    if args.action == "set":
+        if not args.value:
+            raise UpdateError("usage: update source set <owner/name> [--ref BRANCH] [--channel branch|release] [--api-base URL] [--token-env NAME]")
+        cur = read_json(user_file, {}) or {}
+        cur.update({"repo": args.value})
+        for k, v in (("ref", args.ref), ("channel", args.channel), ("api_base", args.api_base), ("token_env", args.token_env)):
+            if v:
+                cur[k] = v
+        load_source(inst.root, inst.cfg, cur)  # validates every field before anything is written
+        write_json(user_file, cur)
+        return {"set": True, "effective": load_source(inst.root, inst.cfg).describe(), "file": user_file,
+                "next": "Run `update diff` to see what this repository would change before applying anything."}
+    raise UpdateError("usage: update source show|set|reset")
+
+
+def cmd_detach(inst: Install, args) -> dict:
+    st = inst.state()
+    st["detached"] = True
+    inst.save_state(st)
+    return {"detached": True, "note": "Updates are off. Your changes stay as they are. `update attach` turns them on again."}
+
+
+def cmd_attach(inst: Install, args) -> dict:
+    st = inst.state()
+    s = inst.status()
+    if (s["modified"] or s["missing"]) and not args.adopt_local:
+        raise UpdateError("%d system file(s) differ from what was installed (%s). Restore them (`update restore --all`), point `update source` at the fork that contains them, "
+                          "or accept them as the new starting point with `update attach --adopt-local`." % (len(s["modified"]) + len(s["missing"]), ", ".join((s["modified"] + s["missing"])[:5])))
+    if args.adopt_local:
+        st["files"] = inst.local_tree()
+        st["installed"]["version"] = inst.version()
+        st["installed"]["sha"] = ""
+    st["detached"] = False
+    inst.save_state(st)
+    return {"attached": True, "adopted_local": bool(args.adopt_local)}
+
+
+def cmd_protect(inst: Install, args) -> dict:
+    st = inst.state()
+    on = args.cmd == "protect"
+    n = 0
+    for p in st["files"]:
+        fp = inst.path(p)
+        if os.path.isfile(fp):
+            mode = os.stat(fp).st_mode
+            os.chmod(fp, mode & ~0o222 if on else mode | 0o200)
+            n += 1
+    st["protected"] = on
+    inst.save_state(st)
+    return {"protected": on, "files": n, "note": "System files are read-only now; edits fail instead of silently blocking updates." if on else "System files are writable again."}
+
+
+def cmd_history(inst: Install, args) -> dict:
+    return {"history": inst.state()["history"], "backups": inst.backups()}
+
+
+COMMANDS = {"status": cmd_status, "check": cmd_check, "diff": cmd_diff, "apply": cmd_apply, "rollback": cmd_rollback, "recover": cmd_recover, "verify": cmd_verify,
+            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history}
+
+
+def render(cmd: str, d: dict) -> str:
+    L = []
+    if cmd == "status":
+        i = d["installed"]
+        L.append("Nexdra %s   source %s (%s)" % (d["version"], d["source"]["repo"], d["source"]["ref"] if d["source"]["channel"] == "branch" else "latest release"))
+        L.append("installed from commit %s" % (i["sha"][:10] if i.get("sha") else "unknown (adopted as found)"))
+        L.append("system files tracked: %d   updates: %s   read-only protection: %s" % (d["tracked"], "OFF (detached)" if d["detached"] else "on", "on" if d["protected"] else "off"))
+        if d["git_checkout"]:
+            L.append("NOTE: this is a git checkout; update it with git.")
+        if d["pending_recovery"]:
+            L.append("An update stopped half-way: run `update recover`.")
+        if d["modified"] or d["missing"]:
+            L.append("SYSTEM FILES CHANGED HERE (%d modified, %d missing); updates will stop on these:" % (len(d["modified"]), len(d["missing"])))
+            L += ["  modified  " + p for p in d["modified"][:20]] + ["  missing   " + p for p in d["missing"][:20]]
+            L.append("  Keep your changes in local/ instead, or `update restore --all`, or `update detach`.")
+        else:
+            L.append("System files match what was installed.")
+        if d["extra"]:
+            L.append("%d extra file(s) outside your zones (not touched): %s%s" % (len(d["extra"]), ", ".join(d["extra"][:4]), " ..." if len(d["extra"]) > 4 else ""))
+        c = d.get("last_check")
+        if c:
+            L.append("last check: %s" % ("update available" if c.get("available") else "up to date" if c.get("available") is False else "run `update diff` to compare"))
+    elif cmd == "check":
+        L.append("installed: %s   upstream: %s (commit %s)" % (d["installed_version"], d["remote_version"] or "?", d["remote_sha"][:10]))
+        L.append("UPDATE AVAILABLE. `update diff` shows what changes; `update apply` installs it." if d["available"] else
+                 "Up to date." if d["available"] is False else "The commit this install came from is unknown, so `update diff` is the way to see what differs.")
+    elif cmd == "diff":
+        p = d["plan"]
+        L.append("%s  ->  %s   (%s)" % (d["from"], d["to"], d["summary"]))
+        for k, label in (("add", "new      "), ("update", "changed  "), ("delete", "removed  "), ("conflict", "CONFLICT "), ("modified", "yours (upstream unchanged) ")):
+            for f in p[k][:25]:
+                L.append("  %s%s" % (label, f))
+            if len(p[k]) > 25:
+                L.append("  ... %d more %s" % (len(p[k]) - 25, k))
+        if not any(p[k] for k in ("add", "update", "delete", "conflict")):
+            L.append("Nothing to update.")
+    elif cmd == "apply":
+        if d.get("dry_run"):
+            L.append("Dry run: %s -> %s, %s. Nothing was changed." % (d["from"], d["to"], d["summary"]))
+        elif d.get("applied"):
+            L.append("Updated %s -> %s (%d file(s) changed). Backup: %s (`update rollback` undoes it)." % (d["from"], d["to"], d["changed"], d["backup"]))
+            if d.get("kept_local"):
+                L.append("Kept your version of %d file(s): %s" % (len(d["kept_local"]), ", ".join(d["kept_local"][:5])))
+            if d.get("needs_rebuild"):
+                L.append("Source files changed: rebuild the runtime before using it (Bootloader: `rebuild`; or cargo build --release -p nexdra-host).")
+            L.append("Restart Nexdra to use the new version.")
+            if d.get("changelog"):
+                L.append("\nWhat's new:\n" + d["changelog"])
+    elif cmd == "rollback":
+        L.append("Rolled back %s: %d file(s) restored, %d added file(s) removed." % (d["backup"], d["restored"], d["removed"]))
+    elif cmd == "recover":
+        L.append(d.get("note") or "Recovered: %d file(s) restored, %d removed." % (d["restored"], d["removed"]))
+    elif cmd == "verify":
+        L.append("All %d system files match." % d["tracked"] if d["clean"] else "%d modified, %d missing system file(s): %s" % (len(d["modified"]), len(d["missing"]), ", ".join((d["modified"] + d["missing"])[:8])))
+    elif cmd == "restore":
+        L.append("Restored %d file(s)." % len(d["restored"]))
+        if d.get("note"):
+            L.append(d["note"])
+    elif cmd == "source":
+        if "effective" in d:
+            e = d["effective"]
+            L.append("Updates come from %s  ref %s  channel %s" % (e["repo"], e["ref"], e["channel"]))
+            if d.get("your_override"):
+                L.append("(your override in %s)" % d["file"])
+            if d.get("next"):
+                L.append(d["next"])
+    elif cmd == "history":
+        L += ["%s  %s -> %s  (%d file(s))" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(h["at"])), h["from"], h["to"], h["changed"]) for h in d["history"]] or ["No updates installed yet."]
+    else:
+        L.append(d.get("note") or json.dumps(d))
+    return "\n".join(L)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="nexdra update", description="Update the Nexdra harness from GitHub without git. System files only; your files are never touched.")
+    ap.add_argument("--root", default=os.path.abspath(os.path.join(HERE, "..")), help="the Nexdra install folder")
+    ap.add_argument("--json", action="store_true", help="print the result as JSON")
+    sub = ap.add_subparsers(dest="cmd")
+    for name in COMMANDS:
+        sp = sub.add_parser(name)
+        if name in ("status", "check", "diff", "apply", "restore"):
+            sp.add_argument("--repo")
+            sp.add_argument("--ref")
+            sp.add_argument("--channel", choices=["branch", "release"])
+        if name in ("diff", "apply"):
+            sp.add_argument("--from-zip", help="update from a downloaded zip file instead of the network")
+        if name == "apply":
+            sp.add_argument("--on-conflict", choices=["abort", "keep", "overwrite"], default="abort")
+            sp.add_argument("--dry-run", action="store_true")
+            sp.add_argument("--allow-downgrade", action="store_true")
+            sp.add_argument("--allow-git", action="store_true")
+        if name == "rollback":
+            sp.add_argument("--id")
+        if name == "restore":
+            sp.add_argument("paths", nargs="*")
+            sp.add_argument("--all", action="store_true")
+        if name == "source":
+            sp.add_argument("action", nargs="?", default="show", choices=["show", "set", "reset"])
+            sp.add_argument("value", nargs="?")
+            sp.add_argument("--ref")
+            sp.add_argument("--channel", choices=["branch", "release"])
+            sp.add_argument("--api-base")
+            sp.add_argument("--token-env")
+        if name == "attach":
+            sp.add_argument("--adopt-local", action="store_true")
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    if not args.cmd:
+        print(__doc__)
+        return 0
+    inst = Install(args.root)
+    try:
+        res = COMMANDS[args.cmd](inst, args)
+        code = 1 if args.cmd == "verify" and not res.get("clean") else 0
+    except UpdateError as e:
+        print(json.dumps({"error": str(e)}) if args.json else "error: " + str(e))
+        return 2
+    except zipfile.BadZipFile as e:
+        print("error: the download is not a valid archive (%s)" % e)
+        return 2
+    print(json.dumps(res) if args.json else render(args.cmd, res))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 # Nexdra
 
-> **Release channel: Alpha (public Alpha, version 0.13.0).** Nexdra is experimental software. Interfaces, file formats and
+> **Release channel: Alpha (public Alpha, version 0.14.0).** Nexdra is experimental software. Interfaces, file formats and
 > behaviour may change between releases. Do not use it for work whose loss or exposure you cannot accept.
 > See [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) for the verified capabilities and the known limitations.
 
@@ -26,7 +26,8 @@ Nexdra is a modular, event-driven, model-agnostic agent runtime. It lets a langu
 | Agent loop | Plan-before-acting gate, step/deadline/token limits, context budgeting, retries, cancellation, sub-agent delegation |
 | Permissions | Three modes per agent: **ACS** (scoped, temporary, revocable capabilities), **Traditional** (dynamic / ask / read) and **Hybrid**; rules with mandatory reasons; risk tiers GREEN/YELLOW/RED/CRITICAL |
 | Tools | Read, write, shell, artifacts, memory, task/todo, discovery; extension tools over a documented process protocol; MCP adapter |
-| Extensibility | Skills, workflows, agent cards, feature packages and local signed registries, hooks, extensions, resources (RAL) |
+| Extensibility | Skills, workflows, agent cards, feature packages and local signed registries, hooks, extensions, MCP servers (`/mcp`, [guide](docs/CREATING_EXTENSIONS.md)), resources (RAL) |
+| Updates | `nexdra update`: a git-like updater for the harness itself. Compares what was installed, what is on disk and what a GitHub repository (yours, if you fork) now contains; adds, changes and deletes system files only, never your own files, with backup and rollback ([guide](docs/UPDATES.md)) |
 | Interface | Full-screen workspace (default on a terminal) and a classic line interface; JSON-Lines machine interface (`nexdra-host`) |
 | State | Checksummed event log, snapshots, conversations, rollback journal and diff viewer, memory, crash recovery tool |
 | Platform | Portable and installed modes, Bootstrap and Bootloader scripts (POSIX shell), Termux-aware storage handling |
@@ -75,7 +76,7 @@ environments and what each status rests on are in [TEST_REPORT.md](TEST_REPORT.m
 Full instructions, including Android/Termux: [docs/INSTALLATION.md](docs/INSTALLATION.md). In short:
 
 ```sh
-unzip nexdra-0.13.0-alpha.zip && cd nexdra-0.13.0
+unzip nexdra-0.14.0-alpha.zip && cd nexdra-0.14.0
 sh START-NEXDRA-UNIX.sh        # or: sh nexdra   (builds on first use, then starts)
 ```
 
@@ -108,7 +109,7 @@ nexdra run "add a unit test for parse()" --workspace . --permission-mode acs
 
 | For users | For developers |
 |---|---|
-| [Installation](docs/INSTALLATION.md) · [User guide](docs/USER_GUIDE.md) · [Learning guide](docs/LEARNING_GUIDE.md) | [Architecture](ARCHITECTURE.md) · [Extending Nexdra](docs/EXTENDING_NEXDRA.md) · [Contributing](CONTRIBUTING.md) |
+| [Installation](docs/INSTALLATION.md) · [User guide](docs/USER_GUIDE.md) · [Learning guide](docs/LEARNING_GUIDE.md) | [Architecture](ARCHITECTURE.md) · [Extending Nexdra](docs/EXTENDING_NEXDRA.md) · [MCP, skills, tools, hooks](docs/CREATING_EXTENSIONS.md) · [Updating](docs/UPDATES.md) · [Contributing](CONTRIBUTING.md) |
 | [Commands](docs/COMMANDS.md) · [Modes](docs/MODES.md) · [Configuration](docs/CONFIGURATION.md) | [Decisions](DECISIONS.md) · [Contracts](docs/contracts/README.md) · [Coding standards](docs/development/CODING_STANDARDS.md) |
 | [Features and status](docs/FEATURES.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) | [Security model](SECURITY.md) · [Test report](TEST_REPORT.md) · [Roadmap](ROADMAP.md) |
 

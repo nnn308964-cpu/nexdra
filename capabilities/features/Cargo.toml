@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-features"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "Layer 5: data-only feature packages (skills, workflows, agent cards): dependency graph, transactional install, upgrade, rollback, removal; discovery sources for skills, workflows, features and MCP servers"
 publish = false

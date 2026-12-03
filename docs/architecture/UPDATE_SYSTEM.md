@@ -1,0 +1,120 @@
+# Update system architecture
+
+Status: Alpha 0.14.0. Implemented in `update/nexdra_update.py` (Python standard library only), configured by `update/ownership.json`
+and `update/source.json`. User guide: [../UPDATES.md](../UPDATES.md).
+
+## Goals and decisions
+
+| Goal | Decision |
+|---|---|
+| Update the harness without git (git is not installed on Termux by default) | Download GitHub's snapshot (`zipball`) of an exact commit and compare file contents |
+| See what changed and apply exactly that | A three-way comparison of SHA-256 hashes: base, local, remote (the same idea as a git merge, without history) |
+| Never lose a user's files | Strict separation of ownership: system files vs user zones (below); everything the updater replaces is backed up first |
+| Stop users editing system files by accident | A written rule, `status`/`verify` that name modified files, conflicts that block, optional read-only protection |
+| Let a user follow their own fork | `source set`, stored in the user's configuration directory, validated before saving |
+| Be safe on a flaky phone | Staging, backup-then-change, a journal, rollback, automatic restore on failure, `recover` after a crash |
+| Not depend on the software being updated | The updater is one Python file with no imports from Nexdra; it can update itself (it is replaced last in the same pass; the running copy is already loaded) |
+
+Not chosen, on purpose: automatic background updates (the user decides when code on their machine changes); in-place `git pull`
+(needs git, overwrites silently); a binary diff format (a snapshot per commit is simple and verifiable, and the project is small);
+signature verification (no signing key exists yet; recorded as a limit and a future item in the roadmap).
+
+## Ownership: who may change what
+
+```
+Install folder  (the system)                        Outside the folder  (the user)
+  kernel/, runtime/, host/, interfaces/ ...  ->      configuration directory   providers, rules, update.json, extensions, skills
+  prompts/, docs/, scripts/, update/         ->      data directory            conversations, memory, checkpoints, audit
+  VERSION, CHANGELOG.md ...                           workspaces                the user's projects
+  -- user zones inside the folder (never touched) --
+  local/   .nexdra-portable/   target/   .nexdra-install/   .nexdra/   node_modules/   __pycache__/   *.local   .env*
+```
+
+`update/ownership.json` defines `user_zones` (never read or changed), `not_installed` (repository metadata such as `.github/`),
+and `rebuild_triggers` (changes that need a rebuild). When an update ships a newer policy, the union of old and new user zones is
+used, so a protection can be added but is never lost. Nexdra itself already keeps user data outside the install folder; this document
+makes that a rule, and `local/` gives users a place inside it.
+
+## State
+
+`.nexdra-install/` (inside the install folder, in the zone the updater alone manages):
+
+| File | Content |
+|---|---|
+| `state.json` | `files`: for every system file `[sha256, executable]` as installed; `installed`: version, commit, repository, time; flags `detached`, `protected`; the last 50 updates |
+| `journal.json` | The plan being applied and its status (`applying`, `done`, `rolled_back`) |
+| `backups/<id>/` | `files/` (originals of every replaced or deleted file), `state-before.json`, `meta.json` (what was added) |
+| `cache/<sha>.zip` | The snapshot of the commit being applied; removed after success |
+| `last_check.json` | The newest answer of `check` |
+| `lock` | A lock file (process id and time); stale locks from dead processes are cleared |
+
+The user's own setting (`update.json`) is in the configuration directory, not here, so reinstalling the system does not forget it.
+
+## The algorithm
+
+For each path `p`, with `b` = installed hash, `l` = hash on disk, `r` = hash upstream (a missing file is `None`):
+
+```
+r == b                       no upstream change; if l != b it is reported as modified / missing
+r != b and l == b            apply:  b None -> add,  r None -> delete,  else update
+r != b and l == r            already the new content: record only
+r != b and l != b and l != r conflict
+```
+
+`make_plan` is a pure function over three dictionaries, so these rules are unit-tested without a disk.
+
+`apply` then runs: refuse if detached, a git checkout, or an unfinished journal -> take the lock -> resolve the source to an exact
+commit -> download (or use `--from-zip`) -> open the archive safely -> compute the plan against the **current** disk -> refuse downgrades
+-> handle conflicts per `--on-conflict` -> write the journal -> copy the originals of every file to be replaced or deleted into
+the backup -> write each new file to a temporary name and `os.replace` it into place (executable bit from the archive, read-only
+when protection is on) -> delete removed files and the folders they leave empty -> write the new state -> mark the journal `done` ->
+prune to the last 5 backups -> report what changed, whether a rebuild is needed, and the new CHANGELOG section.
+
+Any exception after the journal is written calls the same code as `rollback`: restore from the backup, remove added files, restore
+`state-before.json`. A hard crash leaves the journal `applying`; every later `apply` refuses until `recover` runs the same rollback.
+
+## Source
+
+`Source` talks to the GitHub REST API (or a compatible one):
+
+* `GET /repos/{repo}/commits/{ref}` resolves a branch, tag or commit to an exact 40-character commit. With channel `release`, the ref is
+  first the tag of `GET /repos/{repo}/releases/latest`.
+* `GET /repos/{repo}/contents/VERSION?ref={sha}` gives the version cheaply for `check`.
+* `GET /repos/{repo}/zipball/{sha}` downloads that exact commit, streamed with a size limit.
+
+Settings merge in this order, strongest last: `update/source.json` (system default), `<config>/update.json` (the user's choice),
+command-line flags. All fields are validated (`owner/name` shape, no `..` in refs, `https` API or localhost, the token variable *name*
+shape) before use or before being saved. The token comes from an environment variable only; the redirect handler drops the
+`Authorization` header when GitHub redirects to another host.
+
+## Safety properties (each has a test in `update/tests/test_update.py`)
+
+* Files in user zones are never in any plan and are never deleted, even if absent from the new snapshot.
+* A locally edited file is never overwritten unless `--on-conflict overwrite`, and then a backup exists.
+* Unsafe archive paths, case collisions, links, oversize archives and snapshots without `VERSION` are refused before any write.
+* A write failure half-way restores every file; a killed process is repaired by `recover`.
+* One update at a time; no downgrade without the flag; git checkouts refused by default.
+* The token is never stored; a wrong repository, a missing repository, a private repository without a token, rate limiting and an
+  unreachable network each produce a specific message and change nothing.
+
+## Interfaces
+
+* `nexdra update ...` -> `interfaces/cli_typescript/updater.ts` runs `update/nexdra_update.py` with the install folder as `--root`.
+* `/update` in the REPL and the workspace; `/update apply` previews and asks before installing.
+* The Python file is also directly runnable (`python update/nexdra_update.py --root DIR status`), which is how the tests drive it.
+
+## Interaction with the rest of Nexdra
+
+* **Bootstrap / Bootloader**: they verify the distribution against `manifests/files.sha256`. That list is regenerated by
+  `scripts/gen_manifests.sh` at release time; after an update that changed those files, `--verify` compares against the new list that
+  came with the update.
+* **Rebuild**: `rebuild_triggers` mark source and build files. The updater reports `needs_rebuild`; it does not run `cargo`.
+* **Extensions, skills, memory, conversations**: all live outside the install folder, so updates cannot reach them.
+* **Release process**: `RELEASE.md` now includes keeping `update/ownership.json` correct when new top-level user-facing folders are added.
+
+## Open items (not implemented)
+
+* Content signatures (an Ed25519-signed release manifest, as the feature registry already does for packages).
+* A scheduled `check` with a start-up notice (opt-in); today `check` and `status` are manual.
+* Delta downloads; today a full snapshot is downloaded per update (a few MB).
+* Rebuilding and restarting automatically after an update.

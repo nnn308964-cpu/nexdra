@@ -11,7 +11,8 @@ Examples include `v0.13.0-alpha.1`, `v0.13.0-beta.1`, `v0.13.0-rc.1`, and `v1.0.
 3. Run the release consistency checks and review the complete diff.
 4. Create an annotated tag in the form `vMAJOR.MINOR.PATCH` with the pre-release suffix when applicable.
 5. Create a GitHub pre-release for alpha, beta, and release-candidate versions. Mark only stable releases as latest.
-6. Record known limitations, tested platforms, and verification results in the release notes.
+6. Check `update/ownership.json`: a new top-level folder that holds user data must be listed as a user zone, and a new generated or build folder must be too. Run `python update/tests/test_update.py`.
+7. Record known limitations, tested platforms, and verification results in the release notes.
 
 Release branches are created only when maintenance is needed. New features continue on `main`; maintenance branches receive only approved fixes and security updates. Any backport must be recorded in the changelog.
 

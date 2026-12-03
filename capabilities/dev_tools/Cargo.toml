@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-dev-tools"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "Layer 4: Glob, Grep, Edit, NotebookEdit and task-list tools"
 publish = false

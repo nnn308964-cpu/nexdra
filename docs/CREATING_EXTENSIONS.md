@@ -1,6 +1,6 @@
 # Creating MCP servers, skills, tools and hooks
 
-Status: Alpha 0.13.0. This guide is the step-by-step companion to [EXTENDING_NEXDRA.md](EXTENDING_NEXDRA.md) (which lists every
+Status: Alpha 0.14.0. This guide is the step-by-step companion to [EXTENDING_NEXDRA.md](EXTENDING_NEXDRA.md) (which lists every
 schema). Everything here was written from the code; each section says what was tested and what was not.
 
 Nothing an extension ships can grant permissions. Every call, from any source, passes the permission engine

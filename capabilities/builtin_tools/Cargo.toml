@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-builtin-tools"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "Layer 4: built-in Read, Write and Shell tools"
 publish = false

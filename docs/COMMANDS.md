@@ -19,6 +19,7 @@ JSON; errors use the layout `error: <what> [CODE]` with optional `why:` and `nex
 | `nexdra ui` | Force the full-screen workspace (falls back to the classic interface, with the reason, when the terminal cannot support it) |
 | `nexdra classic` / `nexdra --classic` | The classic line interface. Also `NEXDRA_UI=0` or `NEXDRA_CLASSIC=1` |
 | `nexdra version` | Print the version (source: the `VERSION` file) |
+| `nexdra update status\|check\|diff\|apply\|rollback\|recover\|verify\|restore\|source\|detach\|attach\|protect\|history` | Update the harness from GitHub (system files only; your files are never touched). `update source set owner/name` follows your own fork. Full guide: [UPDATES.md](UPDATES.md) |
 | `nexdra help` | Usage text |
 
 Global flags: `--developer` (add engine lines to the output; same as `NEXDRA_VIEW=developer`) and `--standard`.
@@ -143,6 +144,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/context [all\|usage\|breakdown\|driver\|limits\|cloud\|history\|optimize]` | Where the context budget goes (local, read-only, no model call) |
 | `/memory [stats\|search <q>\|recent\|retrieved\|inspect <id>\|sources\|health]` | What Nexdra remembers (local, read-only) |
 | `/memory status\|list [scope]\|add <fact>\|update <id> <text>\|forget <id>\|clear confirm\|export [file]\|import <file> [overwrite]\|on\|off` | The persistent memory of facts you asked Nexdra to keep (user, project, episodic). Saved in the state directory, not the working directory. "Remember my name is ..." in a request is saved by the runtime, which reports the real result. `NEXDRA_NO_MEMORY=1` disables it for a run. Passwords, keys and tokens are refused |
+| `/update [status\|check\|diff\|apply\|rollback\|source ...]` | The same as `nexdra update`; `/update apply` shows what will change and asks first |
 | `/mcp [list\|catalog\|suggest <task>\|add <id>\|remove <id>\|new <id> <purpose>]` | MCP servers: list yours, browse the catalog, find one for a task, configure one, create a custom one ([CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md)) |
 | `/extensions [list\|remove <id>\|apps [running] [text]]` | Installed extensions, MCP servers and skills; applications installed on or running on this device (read-only) |
 | `/skills [new <name> <description> -- <text>]` | List or create skills |

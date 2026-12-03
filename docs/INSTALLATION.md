@@ -1,6 +1,6 @@
 # Installation
 
-Applies to Nexdra 0.13.0 (Alpha). Only the procedures below are supported. Platform status: Linux and Android 32-bit/Termux
+Applies to Nexdra 0.14.0 (Alpha). Only the procedures below are supported. Platform status: Linux and Android 32-bit/Termux
 are reported tested; Windows and macOS are **Not Tested** (see [TEST_REPORT.md](../TEST_REPORT.md)).
 
 ## 1. Requirements
@@ -16,15 +16,17 @@ are reported tested; Windows and macOS are **Not Tested** (see [TEST_REPORT.md](
 | `git` | *Optional*: the `worktree_*` tools | |
 | A provider API key | Talking to a model | Or a local OpenAI-compatible server |
 
-No Nexdra component downloads anything. See [DEPENDENCIES.md](../DEPENDENCIES.md).
+No Nexdra component downloads anything on its own. The one exception is the update command, which downloads only when you run it (see [UPDATES.md](UPDATES.md)). See [DEPENDENCIES.md](../DEPENDENCIES.md).
+
+**Keeping it up to date:** `nexdra update check`, then `nexdra update apply`. Do not edit the installed system files (put your own files in `local/`); see [UPDATES.md](UPDATES.md) for the rule, forks and rollback.
 
 ## 2. Linux
 
 ### 2.1 Run from the package (portable or installed)
 
 ```sh
-unzip nexdra-0.13.0-alpha.zip
-cd nexdra-0.13.0
+unzip nexdra-0.14.0-alpha.zip
+cd nexdra-0.14.0
 sh START-NEXDRA-UNIX.sh          # equivalent shorter form: sh nexdra
 ```
 
@@ -45,7 +47,7 @@ created for your user). The first start also builds `nexdra-host` with `cargo` (
 ### 2.2 Install from a source tree
 
 ```sh
-cd nexdra-0.13.0
+cd nexdra-0.14.0
 scripts/install.sh --prefix ~/.local         # builds, then copies to PREFIX/bin and PREFIX/share/nexdra
 export PATH="$HOME/.local/bin:$PATH"         # if it is not already on PATH
 nexdra-host version
@@ -78,7 +80,7 @@ Android's shared storage (`/sdcard`, `/storage/emulated/0`, `~/storage/...`) is 
 and no file locks. Prefer unpacking into Termux's private home:
 
 ```sh
-cd ~ && unzip /sdcard/Download/nexdra-0.13.0-alpha.zip && cd nexdra-0.13.0
+cd ~ && unzip /sdcard/Download/nexdra-0.14.0-alpha.zip && cd nexdra-0.14.0
 sh nexdra
 ```
 
@@ -94,8 +96,8 @@ If you do start it from shared storage, Nexdra detects the limited location and:
 
 Notes:
 
-- The archive unpacks into a folder named `nexdra-0.13.0`. If you extract into a folder that already has that name you get
-  `nexdra-0.13.0/nexdra-0.13.0`; `cd` into the inner one that contains `START-NEXDRA-UNIX.sh`.
+- The archive unpacks into a folder named `nexdra-0.14.0`. If you extract into a folder that already has that name you get
+  `nexdra-0.14.0/nexdra-0.14.0`; `cd` into the inner one that contains `START-NEXDRA-UNIX.sh`.
 - Before installation no bare `nexdra` command exists; use `sh nexdra` from the package folder.
 - Compiling on a phone is slow. Stop and resume is safe; the Bootloader records the build state.
 - `NEXDRA_QUIET=1` hides progress notes; `touch ~/.hushlogin` hides Termux's own login banner (Nexdra never edits your Termux
@@ -129,7 +131,7 @@ nexdra model select --provider gem --model gemini-2.5-flash
 ## 6. Verifying the installation
 
 ```sh
-nexdra version                          # prints 0.13.0
+nexdra version                          # prints 0.14.0
 sh START-NEXDRA-UNIX.sh --verify        # [OK] every listed file matches manifests/files.sha256
 sh START-NEXDRA-UNIX.sh --diagnose      # detected platform, storage, build state
 sh START-NEXDRA-UNIX.sh --command status   # build-state: ok after a successful build

@@ -1,11 +1,25 @@
-# Nexdra 0.13.0 — Alpha Release Notes
+# Nexdra 0.14.0 — Alpha Release Notes
 
-**Release:** Nexdra 0.13.0, channel **Alpha** (archive `nexdra-0.13.0-alpha.zip`). The authoritative version is the `VERSION`
+**Release:** Nexdra 0.14.0, channel **Alpha** (archive `nexdra-0.14.0-alpha.zip`). The authoritative version is the `VERSION`
 file; `nexdra version` prints it. Internal component versions (crate manifests, protocol and contract versions) are
 independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.md).
 
 > Alpha means: experimental, interfaces and file formats may change, no support or security-fix timeline, no independent
 > security review. Keep your work under version control and do not use it where loss or exposure is unacceptable.
+
+## New in 0.14.0
+
+- **Update system** (`nexdra update`, `/update`): updates the harness from a GitHub repository without git, changing only system files, never
+  yours; backup, rollback and crash recovery; follow your own fork with `update source set`. Guide: [docs/UPDATES.md](docs/UPDATES.md).
+  *Tested with local archives and a mock GitHub API; not yet run against the real repository.*
+- **MCP and extensions you can manage**: `/mcp`, `/extensions`, `/skills`, a catalog that includes GitHub, model tools to suggest or scaffold an
+  MCP server, read-only listing of the applications on the device. Guide: [docs/CREATING_EXTENSIONS.md](docs/CREATING_EXTENSIONS.md).
+  *Catalog entries and real third-party servers are unverified.*
+- **Runtime reliability**: output continuation after cut-off replies, a soft step budget that extends while work progresses, a no-progress
+  guard, tool-argument repair for weaker models, output-size limits that adapt to the model, model discovery that cannot damage known
+  models or be broken by large catalogues, persistent memory with explicit save, session tool memory, per-model token reporting.
+- **Known limitations of this release**: the update system has no content signatures; Windows, macOS and Termux/ARM32 for the new
+  features were not verified by the maintainers (`scripts/termux_verify.sh` is provided to check a device); see [CHANGELOG.md](CHANGELOG.md).
 
 ## What Nexdra is
 

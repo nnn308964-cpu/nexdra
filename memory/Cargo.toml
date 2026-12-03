@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-memory"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "Memory & Context Intelligence: file-based journal, catalog, lexical/vector/graph retrieval, hybrid ranking, memory lifecycle, context manager and the model-facing control plane"
 publish = false

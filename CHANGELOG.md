@@ -5,7 +5,18 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
-## 0.13.0 Alpha (update in progress: runtime intelligence)
+## 0.14.0 Alpha
+- **Update system.** `nexdra update` (and `/update`): a git-like updater for the harness. It compares the installed, on-disk and upstream
+  versions of every system file by SHA-256 and adds, changes and deletes exactly what changed upstream. User files (configuration and data
+  directories, `local/`, `.nexdra-portable/`, `target/`, workspaces) are never touched; edited system files are reported and block the update
+  until resolved. Staging, backup before change, journal, `rollback`, `recover`, downgrade and git-checkout refusal, safe archive checks,
+  read-only protection, offline update from a zip, and a user-selectable source repository (`update source set owner/name`, stored in the
+  configuration directory) so a fork can be followed. Documentation: `docs/UPDATES.md`, `docs/architecture/UPDATE_SYSTEM.md`.
+  Tested with local archives and a mock GitHub API only.
+- Version raised to 0.14.0 everywhere (`VERSION`, crates, lock file, SBOM, distribution manifest, user agent).
+- Everything listed under "runtime intelligence" below is part of this release.
+
+## 0.14.0 Alpha (runtime intelligence, MCP and provider hardening; entries written during development)
 Written without a Rust toolchain on the author's machine: the Rust changes below have not been compiled or run by the author
 (see TEST_REPORT.md for what was actually executed). The TypeScript changes were run.
 - Slash menu: four visible rows, window scrolls, first Enter inserts the command and the second submits it.
