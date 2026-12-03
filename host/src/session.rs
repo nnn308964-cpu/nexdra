@@ -932,6 +932,7 @@ fn auto_checkpoint(file: &std::path::Path) -> Option<Value> {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)] // persistent_memory_section follows; moving the tests is a pure reorder
 mod tests {
     use super::date_from_days;
 

@@ -1166,15 +1166,16 @@ impl Agent {
                     // A tool that is already loaded is available: it is used, not discovered again.
                     self.emit(&run_id, "agent.discovery.avoided", Value::obj().with("step", Value::Num(step as f64)));
                     Fate::Refused(CallOutcome::Skipped(note))
-                } else if let Some(why) = guard.check(&c.tool_id, &call_key(c)) {
-                    self.emit(&run_id, "agent.loop.no_progress", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
-                    Fate::Refused(CallOutcome::Skipped(why))
                 } else if failures.get(&call_key(c)).copied().unwrap_or(0) >= MAX_SAME_FAILURES {
                     self.emit(&run_id, "agent.tool.repeat_blocked", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
                     Fate::Refused(CallOutcome::Skipped(format!("this exact call has already failed {} times; repeating it cannot succeed. Change the approach (different arguments or a different tool), or tell the person what is blocking you.", MAX_SAME_FAILURES)))
                 } else if similar.get(&c.tool_id).is_some_and(|(_, n)| *n >= MAX_SIMILAR_FAILURES) {
                     self.emit(&run_id, "agent.tool.repeat_blocked", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)).with("kind", Value::str("similar")));
                     Fate::Refused(CallOutcome::Skipped(format!("'{}' has failed {} times in a row for the same reason, even with changed arguments. Changing a character will not help. next: address the cause named in the errors, use a different tool, or tell the person what is blocking you.", c.tool_id, MAX_SIMILAR_FAILURES)))
+                } else if let Some(why) = guard.check(&c.tool_id, &call_key(c)) {
+                    // Identical call, identical result, nothing changed since: failures are handled by the limits above.
+                    self.emit(&run_id, "agent.loop.no_progress", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
+                    Fate::Refused(CallOutcome::Skipped(why))
                 } else if let Some(why) = causal_refusal(c, &known_paths) {
                     self.emit(&run_id, "agent.causality.refused", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
                     // A refusal counts as a failure, so repeating the refused call is caught by the same limits.
