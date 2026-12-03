@@ -84,7 +84,7 @@ impl MemoryTool {
     }
 
     pub fn with_autonomy(dir: &std::path::Path, scopes: Scopes, context_tokens: usize, autonomous: bool) -> Result<MemoryTool, String> {
-        let engine = Arc::new(Engine::open(dir, nexdra_memory::engine::EngineConfig::default()).map_err(|e| e.to_string())?);
+        let engine = Engine::open_shared(dir, nexdra_memory::engine::EngineConfig::default()).map_err(|e| e.to_string())?;
         let schema = |t: &str| json::parse(t).expect("static schema");
         let spec = ToolSpec {
             id: "memory".into(),

@@ -616,3 +616,34 @@ test("typing / lists the commands four at a time in a window that scrolls throug
   await s.type("\x1b"); await wait(100);
   assert.equal(await stop(s), 0);
 });
+
+test("repeated waiting notices and repeated cancellation are shown once with a count, and a cancelled request is never shown as completed", async () => {
+  const onInt = () => {};
+  process.on("SIGINT", onInt);
+  let release: () => void = () => {};
+  const t = rig({ run: (p) => new Promise((r) => (release = () => (p.onLine?.({ type: "result", outcome: "cancelled", steps: 0, final_text: "" } as HostLine), r({ code: 3, result: { type: "result", outcome: "cancelled", steps: 0 } as HostLine })))) });
+  try {
+    await t.type("work");
+    await t.type("\r");
+    await wait(30);
+    for (let i = 0; i < 3; i++) {
+      await t.type("again");
+      await t.type("\r");
+      await wait(20);
+    }
+    const text = t.grid.flat();
+    assert.equal(text.split("Nothing is queued").length - 1, 1, "the waiting notice appears once");
+    assert.ok(text.includes("(x3)"), "with how many times it was repeated");
+    await t.type("\x03");
+    await t.type("\x03");
+    await wait(20);
+    assert.equal(t.grid.flat().split("Cancelling...").length - 1, 1, "cancellation is announced once");
+    release();
+    await wait(60);
+    const after = t.grid.flat();
+    assert.ok(after.includes("cancelled") && !/finished/i.test(after), "a cancelled request is not shown as completed");
+  } finally {
+    process.off("SIGINT", onInt);
+  }
+  assert.equal(await stop(t), 0);
+});

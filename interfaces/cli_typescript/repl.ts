@@ -44,7 +44,7 @@ export const COMMANDS: Command[] = [
   { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
   { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
   { name: "/update-mode", description: "Enter update mode: shows what would change, asks, then installs on the update screen (explanation, progress)" },
-  { name: "/update", description: "Update Nexdra from GitHub: /update, check, diff, apply, rollback, verify, source, detach (system files only)", takesArgs: true },
+  { name: "/update", description: "Update Nexdra in one step: /update checks, shows what is new and asks; also check, status, diff, apply, rollback, verify, source, detach", takesArgs: true },
   { name: "/mcp", description: "MCP servers: /mcp, /mcp catalog, /mcp suggest <task>, /mcp add <id>, /mcp remove <id>, /mcp new <id> <purpose>", takesArgs: true },
   { name: "/extensions", description: "Installed extensions, MCP servers and skills; /extensions apps lists the applications on this device", takesArgs: true },
   { name: "/skills", description: "Skills (guidance text): /skills, /skills new <name> <description> -- <text>", takesArgs: true },
@@ -546,10 +546,12 @@ export function memoryCommand(s: ReplState, d: Deps, arg: string): void {
 /** /update: runs the updater. `apply` first shows what would change and asks, so nothing is installed by a stray command. */
 export async function updateCommand(s: ReplState, arg: string): Promise<void> {
   const words = splitWords(arg);
-  const sub = words[0] || "status";
+  const sub = words[0] || "guide";
   const show = (t: string) => say(s, t);
-  if (sub === "apply" && !words.includes("--dry-run") && !words.includes("--yes")) {
-    const preview = runUpdate(["apply", "--dry-run", ...words.slice(1).filter((w) => w !== "--yes")]);
+  const rest = words.slice(1).filter((w) => w !== "--yes");
+  /** Preview what would change, ask, install on the update-mode screen (download, install, verify and rebuild are shown there), then continue in the new version. */
+  const applyFlow = async (extra: string[]): Promise<void> => {
+    const preview = runUpdate(["apply", "--dry-run", ...extra]);
     show(preview.text);
     if (preview.code !== 0) return;
     const ok = await pick(s.term, "Install this update?", [{ label: "No, not now", value: false }, { label: "Yes, install it", value: true }]);
@@ -557,15 +559,31 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
     // The update-mode screen draws its own progress bar, so the terminal is handed over for it.
     const started = Math.floor(Date.now() / 1000) - 1;
     // `--no-start`: the updater must not open a second Nexdra inside this one; this session hands over below instead.
-    const code = runUpdateInteractive(["apply", "--no-start", ...words.slice(1).filter((w) => w !== "--yes")]);
-    if (code !== 0) return show("The update did not complete (see above).");
+    const code = runUpdateInteractive(["apply", "--no-start", ...extra]);
+    if (code !== 0) return show("The update did not complete (see above). Nothing was lost: `/update status` says where things stand, `/update rollback` undoes it.");
     if (updateAppliedSince(started) && autoStartEnabled(configDir())) {
       show("Opening the updated Nexdra (this window continues as the new one)...");
       process.exit(relaunchNexdra());
     }
     return show("Update finished. Restart Nexdra to use it.");
+  };
+  if (sub === "guide") {
+    // One action: check, say what is available, and offer to install it. Nothing is installed without the person's yes.
+    const c = runUpdate(["--json", "check"]);
+    let j: Record<string, unknown> | null = null;
+    try {
+      j = JSON.parse(c.text.trim().split(String.fromCharCode(10)).pop() ?? "") as Record<string, unknown>;
+    } catch {
+      /* not JSON: show what the updater said */
+    }
+    if (c.code !== 0 || !j) return show(c.text || "The update check failed.");
+    show(`Installed: ${String(j.installed_version)}   Available: ${String(j.remote_version ?? "?")}`);
+    if (j.blocked) return show(`${String(j.local_changes)} of Nexdra's own files were changed here, so an update would refuse to overwrite them. /update status lists them; /update apply --discard-changes replaces them (backed up first).`);
+    if (j.available === false) return show("Nexdra is up to date.");
+    return applyFlow(rest);
   }
-  const r = runUpdate([sub, ...words.slice(1).filter((w) => w !== "--yes")]);
+  if (sub === "apply" && !words.includes("--dry-run") && !words.includes("--yes")) return applyFlow(rest);
+  const r = runUpdate([sub, ...rest]);
   show(r.text || "(no output)");
 }
 
@@ -911,6 +929,17 @@ function termStyle(s: ReplState): string[] {
   return ["--width", String(width), ...(s.term.color ? ["--color"] : []), ...(unicode ? ["--unicode"] : [])];
 }
 
+/** `--selected provider/model` for the model service, so a refresh or status can say what happened to the person's own model (it never changes it). */
+function selectedArg(s: ReplState, d: Deps): string[] {
+  try {
+    const r = d.hostCall(["model", "show", ...cfg(s)]);
+    const l = r.ok ? r.line : null;
+    return l && l.provider && l.model ? ["--selected", `${String(l.provider)}/${String(l.model)}`] : [];
+  } catch {
+    return [];
+  }
+}
+
 /** /models <sub>: model cards, comparison, discovery, filters, benchmarks. `/models` alone keeps the old picker.
  * Everything here is local except `discover`/`refresh` (the provider catalogs) and `benchmark` (real requests, which
  * refuse unless you say `authorize`). */
@@ -941,7 +970,8 @@ export function modelsIntel(s: ReplState, d: Deps, arg: string): void {
       args = ["models", "compare", "--ids", rest.join(","), ...base];
       break;
     case "discover": args = ["models", "refresh", ...(rest[0] ? ["--provider", rest[0]] : []), ...cfg(s)]; break;
-    case "refresh": args = ["models", "refresh", "--force", ...(rest[0] ? ["--provider", rest[0]] : []), ...cfg(s)]; break;
+    case "refresh": args = ["models", "refresh", "--force", ...(rest[0] ? ["--provider", rest[0]] : []), ...selectedArg(s, d), ...cfg(s)]; break;
+    case "status": args = ["models", "status", ...(rest[0] ? ["--provider", rest[0]] : []), ...selectedArg(s, d), ...cfg(s)]; break;
     case "filter": {
       // /models filter provider=NAME ctx=32000 price=2 cap=tools,image
       const a: string[] = ["models", "cards"];
@@ -974,7 +1004,7 @@ export function modelsIntel(s: ReplState, d: Deps, arg: string): void {
       return say(s, p ? `Plan: ${p.requests} requests, worst case ${p.cost_known ? "$" + p.worst_case_usd : "unknown cost"}. Add 'authorize' to run.` : "No result.");
     }
     default:
-      return say(s, `Unknown: /models ${sub}. Try /models list | card <id> | compare <a> <b> | discover | refresh | filter | free | economical | local | benchmark <id>.`);
+      return say(s, `Unknown: /models ${sub}. Try /models list | status | refresh [provider] | card <id> | compare <a> <b> | discover | filter | free | economical | local | benchmark <id>.`);
   }
   const r = d.hostCall(args);
   if (!r.ok) return say(s, renderCommandError(String(r.error)));
@@ -983,7 +1013,9 @@ export function modelsIntel(s: ReplState, d: Deps, arg: string): void {
   if (Array.isArray(l.providers)) {
     const rows = (l.providers as Array<{ provider: string; cached?: boolean; listed?: number; added?: number; error?: string | null }>).map((p) =>
       `${p.provider}: ${p.error ? "error: " + p.error : p.cached ? "cached (fresh)" : `${p.listed ?? 0} listed, ${p.added ?? 0} new`}`);
-    return say(s, rows.join("\n"));
+    const sel = l.selection as { id?: string; state?: string; note?: string } | undefined;
+    const removed = (l.providers as Array<{ provider: string; removed_models?: string[] }>).flatMap((p) => (p.removed_models ?? []).map((m) => `${p.provider}: no longer listed: ${m}`));
+    return say(s, [...rows, ...removed, ...(l.busy ? ["Another refresh is already running; its result will be in the registry."] : []), ...(sel && sel.state === "unavailable" ? [`Your model ${sel.id} is no longer listed. ${sel.note ?? ""}`] : [])].join("\n"));
   }
   say(s, typeof l.found === "number" ? `Local: ${l.found} found, ${l.added} new${(l.problems as string[])?.length ? "; " + (l.problems as string[]).join("; ") : ""}.` : "Done.");
 }

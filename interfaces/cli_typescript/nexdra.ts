@@ -14,6 +14,7 @@ import { realDeps, repl } from "./repl.ts";
 import { runWorkspace } from "./ui/app.ts";
 import { fullScreenSupported } from "./ui/screen.ts";
 import { configDir, loadHistory } from "./history.ts";
+import { refreshNotice, startBackgroundRefresh } from "./modelsync.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "./offers.ts";
 import { runSession, statusAfterSeconds } from "./session.ts";
 import { Terminal } from "./tui.ts";
@@ -219,6 +220,19 @@ async function main(): Promise<number> {
         if (note) process.stdout.write(note + "\n");
         // After an update: update mode in progress, or work the update left (a rebuild). A restart reminder ends with this very start.
         for (const n of [updateModeNotice(), pendingNotice()]) if (n) process.stdout.write(n + "\n");
+        // The model registry is read from disk as it is (offline works). What an earlier background refresh found is announced once; a new
+        // refresh starts in the background when the interval has passed. It never waits for a provider and never changes the selected model.
+        try {
+          const ms = dir ? refreshNotice(dir) : null;
+          if (ms) process.stdout.write(ms + "\n");
+          if (dir) {
+            const cur = hostCall(["model", "show", "--config", dir]);
+            const sel = cur.ok && cur.line?.provider && cur.line?.model ? `${String(cur.line.provider)}/${String(cur.line.model)}` : null;
+            startBackgroundRefresh(dir, hostBinary(), sel, dir);
+          }
+        } catch {
+          /* no host yet, or no config folder: nothing to refresh in the background */
+        }
         // An unfinished task saved by an earlier run (even before a restart) is announced once, never resumed on its own.
         try {
           const sus = hostCall(["suspended"]);

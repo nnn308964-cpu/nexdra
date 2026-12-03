@@ -985,14 +985,14 @@ fn manage(cmd: &str, sub: &str, args: &Args) -> Result<(), String> {
             out(&Value::obj().with("type", Value::str("provider_removed")).with("name", Value::str(name)).with("removed", Value::Bool(removed)));
             Ok(())
         }
-        ("models", "cards" | "card" | "compare" | "refresh" | "local" | "benchmark") => {
+        ("models", "cards" | "card" | "compare" | "refresh" | "local" | "benchmark" | "status") => {
             let g = |k: &str| args.get(k).map(String::from);
             let list = |k: &str| args.get(k).map(|v| v.split(',').filter(|x| !x.is_empty()).map(Value::str).collect::<Vec<_>>());
             let mut p = Value::obj()
                 .with("width", Value::Num(args.get("width").and_then(|w| w.parse::<f64>().ok()).unwrap_or(60.0)))
                 .with("color", Value::Bool(args.flag("color")))
                 .with("unicode", Value::Bool(args.flag("unicode")));
-            for k in ["id", "provider", "view", "manifest"] {
+            for k in ["id", "provider", "view", "manifest", "selected"] {
                 if let Some(v) = g(k) {
                     p = p.with(k, Value::str(&v));
                 }
@@ -1020,6 +1020,7 @@ fn manage(cmd: &str, sub: &str, args: &Args) -> Result<(), String> {
                 "card" => ("models.card", 30),
                 "compare" => ("models.compare", 30),
                 "refresh" => ("models.refresh", 180),
+                "status" => ("models.status", 20),
                 "local" => ("models.local", 60),
                 _ => ("models.benchmark", 900),
             };

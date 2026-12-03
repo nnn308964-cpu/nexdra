@@ -88,7 +88,16 @@ export class Workspace {
     return m;
   }
 
+  /** A notice that repeats the previous one (a second "still running", a second Ctrl-C) is not added again: it is shown once, and says how many times it was repeated. */
   private system(text: string, level: ChatMessage["level"] = "info"): void {
+    const last = this.view.messages[this.view.messages.length - 1];
+    const base = last && last.role === "system" ? last.content.replace(/ \(x\d+\)$/, "") : "";
+    if (last && last.role === "system" && base === text) {
+      const n = Number(/ \(x(\d+)\)$/.exec(last.content)?.[1] ?? 1) + 1;
+      last.content = `${text} (x${n})`;
+      this.requestDraw();
+      return;
+    }
     this.add("system", text, "completed", level);
   }
 
