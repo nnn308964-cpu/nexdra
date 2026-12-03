@@ -14,6 +14,7 @@ pub mod introspect;
 pub mod lock;
 pub mod models;
 pub mod persist;
+pub mod pyfind;
 pub mod resourcecmd;
 pub mod route_handlers;
 pub mod rules_admin;

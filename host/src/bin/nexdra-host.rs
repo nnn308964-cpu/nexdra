@@ -605,7 +605,7 @@ fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {
         agents_dir: args.get("agents").map(PathBuf::from),
         skills_dir: args.get("skills").map(PathBuf::from),
         register_models: args.all("register"),
-        python: args.get("python").unwrap_or("python3").to_string(),
+        python: nexdra_host::pyfind::find_python(args.get("python")),
         allow_test_providers: args.flag("allow-test-providers"),
     };
     Ok(opts)
@@ -940,7 +940,7 @@ fn read_key_line() -> Result<String, String> {
 /// Provider, model-listing and model-selection commands. Output is one JSON line; a key is never printed.
 fn manage(cmd: &str, sub: &str, args: &Args) -> Result<(), String> {
     let cfg = UserConfig::locate(args.get("config"))?;
-    let python = args.get("python").unwrap_or("python3").to_string();
+    let python = nexdra_host::pyfind::find_python(args.get("python"));
     let repo = || args.get("repo-root").map(PathBuf::from).or_else(find_repo_root).ok_or("cannot locate the Nexdra installation (set NEXDRA_HOME or --repo-root)".to_string());
     match (cmd, sub) {
         ("provider", "add") => {
