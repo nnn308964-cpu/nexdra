@@ -1,6 +1,6 @@
 # Nexdra
 
-> **Release channel: Alpha (public Alpha, version 0.14.0).** Nexdra is experimental software. Interfaces, file formats and
+> **Release channel: Alpha (public Alpha, version 0.15.0).** Nexdra is experimental software. Interfaces, file formats and
 > behaviour may change between releases. Do not use it for work whose loss or exposure you cannot accept.
 > See [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) for the verified capabilities and the known limitations.
 
@@ -27,7 +27,7 @@ Nexdra is a modular, event-driven, model-agnostic agent runtime. It lets a langu
 | Permissions | Three modes per agent: **ACS** (scoped, temporary, revocable capabilities), **Traditional** (dynamic / ask / read) and **Hybrid**; rules with mandatory reasons; risk tiers GREEN/YELLOW/RED/CRITICAL |
 | Tools | Read, write, shell, artifacts, memory, task/todo, discovery; extension tools over a documented process protocol; MCP adapter |
 | Extensibility | Skills, workflows, agent cards, feature packages and local signed registries, hooks, extensions, MCP servers (`/mcp`, [guide](docs/CREATING_EXTENSIONS.md)), resources (RAL) |
-| Updates | `nexdra update`: a git-like updater for the harness itself. Compares what was installed, what is on disk and what a GitHub repository (yours, if you fork) now contains; adds, changes and deletes system files only, never your own files, with backup and rollback ([guide](docs/UPDATES.md)) |
+| Updates | `nexdra update`: a git-like updater for the harness itself. Compares what was installed, what is on disk and what a GitHub repository (yours, if you fork) now contains; adds, changes and deletes system files only, never your own files; refuses to run if you changed a system file; update mode with a progress screen; backup, rollback and self-updating updater ([guide](docs/UPDATES.md)) |
 | Interface | Full-screen workspace (default on a terminal) and a classic line interface; JSON-Lines machine interface (`nexdra-host`) |
 | State | Checksummed event log, snapshots, conversations, rollback journal and diff viewer, memory, crash recovery tool |
 | Platform | Portable and installed modes, Bootstrap and Bootloader scripts (POSIX shell), Termux-aware storage handling |
@@ -76,7 +76,7 @@ environments and what each status rests on are in [TEST_REPORT.md](TEST_REPORT.m
 Full instructions, including Android/Termux: [docs/INSTALLATION.md](docs/INSTALLATION.md). In short:
 
 ```sh
-unzip nexdra-0.14.0-alpha.zip && cd nexdra-0.14.0
+unzip nexdra-0.15.0-alpha.zip && cd nexdra-0.15.0
 sh START-NEXDRA-UNIX.sh        # or: sh nexdra   (builds on first use, then starts)
 ```
 

@@ -48,7 +48,7 @@ def parse_retry_after(value) -> Optional[float]:
 
 
 USER_AGENT_PRODUCT = "Nexdra"
-USER_AGENT_VERSION = "0.14.0"  # kept equal to the VERSION file by a test
+USER_AGENT_VERSION = "0.15.0"  # kept equal to the VERSION file by a test
 
 
 def user_agent() -> str:

@@ -10,6 +10,7 @@ import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderDiff, renderEvent, renderPlan, type HostLine } from "../render.ts";
+import { updateModeNotice } from "../updater.ts";
 import { COMMANDS, capabilityPlanText, chatHostArgs, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
@@ -466,6 +467,8 @@ export class Workspace {
 
   // ---- requests ------------------------------------------------------------------------------------------------
   private async request(prompt: string): Promise<void> {
+    const updating = updateModeNotice();
+    if (updating) return this.system(updating, "warn");
     if (!(await hasModel(this.s, this.d))) return this.system(NO_MODEL, "warn");
     this.add("user", prompt);
     this.current = null;

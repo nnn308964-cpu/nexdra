@@ -1,11 +1,19 @@
-# Nexdra 0.14.0 — Alpha Release Notes
+# Nexdra 0.15.0 — Alpha Release Notes
 
-**Release:** Nexdra 0.14.0, channel **Alpha** (archive `nexdra-0.14.0-alpha.zip`). The authoritative version is the `VERSION`
+**Release:** Nexdra 0.15.0, channel **Alpha** (archive `nexdra-0.15.0-alpha.zip`). The authoritative version is the `VERSION`
 file; `nexdra version` prints it. Internal component versions (crate manifests, protocol and contract versions) are
 independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.md).
 
 > Alpha means: experimental, interfaces and file formats may change, no support or security-fix timeline, no independent
 > security review. Keep your work under version control and do not use it where loss or exposure is unacceptable.
+
+## New in 0.15.0
+
+- **Update mode** for `nexdra update apply`: a progress screen, no new requests while files are replaced, an automatic health check that
+  undoes a bad update, and a "what happens next" list with reminders that last until the runtime is rebuilt.
+- **The update system can update itself safely**: the new updater is installed first, tested, and only then used; a failure restores the old
+  one. See [docs/UPDATES.md](docs/UPDATES.md). *Tested with local archives, a mock GitHub API and a real hand-over between two updater
+  versions; not run on Termux or Linux.*
 
 ## New in 0.14.0
 

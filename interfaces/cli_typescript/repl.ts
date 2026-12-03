@@ -15,7 +15,7 @@ import { ActivityMonitor } from "./activity.ts";
 import { VIEWS, loadPrefs, savePrefs, type Prefs, type View } from "./prefs.ts";
 import { appendHistory } from "./history.ts";
 import { extensionsCommand, mcpCommand, skillsCommand } from "./extmgr.ts";
-import { runUpdate } from "./updater.ts";
+import { runUpdate, runUpdateInteractive, updateModeNotice } from "./updater.ts";
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -553,6 +553,9 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
     if (preview.code !== 0) return;
     const ok = await pick(s.term, "Install this update?", [{ label: "No, not now", value: false }, { label: "Yes, install it", value: true }]);
     if (!ok) return show("Nothing was changed.");
+    // The update-mode screen draws its own progress bar, so the terminal is handed over for it.
+    const code = runUpdateInteractive(["apply", ...words.slice(1).filter((w) => w !== "--yes")]);
+    return show(code === 0 ? "Update finished. Restart Nexdra to use it." : "The update did not complete (see above).");
   }
   const r = runUpdate([sub, ...words.slice(1).filter((w) => w !== "--yes")]);
   show(r.text || "(no output)");
@@ -607,6 +610,8 @@ export function chatHostArgs(s: ReplState, prompt: string): string[] {
 }
 
 export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void> {
+  const updating = updateModeNotice();
+  if (updating) return say(s, updating);
   if (!(await hasModel(s, d))) return say(s, "No model is selected yet. Add a provider with /provider, then choose a model with /models (or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL).");
   // Without an explicit /allow or /mode the host applies the agent's own permission mode (ACS for a new agent).
   const hostArgs = chatHostArgs(s, prompt);

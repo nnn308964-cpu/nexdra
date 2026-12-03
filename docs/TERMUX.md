@@ -22,7 +22,7 @@ to choose the file. Look at it with `cat` from another session.
 
 
 ## Package unpacked into Android's shared folders (Downloads, /sdcard)
-- Start it with `sh nexdra` from the package folder (the zip unpacks to a folder named `nexdra-0.14.0`; if you extract into a folder of the same name you get `nexdra-0.14.0/nexdra-0.14.0`: `cd` into the inner one that contains `START-NEXDRA-UNIX.sh`).
+- Start it with `sh nexdra` from the package folder (the zip unpacks to a folder named `nexdra-0.15.0`; if you extract into a folder of the same name you get `nexdra-0.15.0/nexdra-0.15.0`: `cd` into the inner one that contains `START-NEXDRA-UNIX.sh`).
 - Shared storage cannot run programs or lock files, so Nexdra builds into `$HOME/.nexdra/build/<project-id>` and keeps chats/memory in your home directory. Choose "Install on this device"; afterwards plain `nexdra` works (the command is created in `$PREFIX/bin`).
 - `nexdra --diagnose` (or `sh nexdra --diagnose` before installing) shows `location` and `dist-storage`.
 - Status: simulated tests only; not run on a real device by me.

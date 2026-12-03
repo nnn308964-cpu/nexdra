@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Nexdra 0.14.0 (Alpha) is built. The approved baseline specification is
+This document describes how Nexdra 0.15.0 (Alpha) is built. The approved baseline specification is
 [docs/architecture/NEXDRA_SPEC_V1.md](docs/architecture/NEXDRA_SPEC_V1.md); design decisions are recorded in
 [DECISIONS.md](DECISIONS.md). Feature status is in [docs/FEATURES.md](docs/FEATURES.md).
 

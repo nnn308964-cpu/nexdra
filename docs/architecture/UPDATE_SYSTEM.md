@@ -1,6 +1,6 @@
 # Update system architecture
 
-Status: Alpha 0.14.0. Implemented in `update/nexdra_update.py` (Python standard library only), configured by `update/ownership.json`
+Status: Alpha 0.15.0. Implemented in `update/nexdra_update.py` (Python standard library only), configured by `update/ownership.json`
 and `update/source.json`. User guide: [../UPDATES.md](../UPDATES.md).
 
 ## Goals and decisions
@@ -101,8 +101,34 @@ shape) before use or before being saved. The token comes from an environment var
 * Unsafe archive paths, case collisions, links, oversize archives and snapshots without `VERSION` are refused before any write.
 * A write failure half-way restores every file; a killed process is repaired by `recover`.
 * One update at a time; no downgrade without the flag; git checkouts refused by default.
+* New requests cannot start while an update replaces files (update mode), and a failed post-update check undoes the update.
+* An updater that fails its self-test, or whose hand-over fails, is rolled back; the old updater stays in charge.
 * The token is never stored; a wrong repository, a missing repository, a private repository without a token, rate limiting and an
   unreachable network each produce a specific message and change nothing.
+
+## Update mode
+
+`UpdateMode` (in `nexdra_update.py`) wraps `apply`: it writes `.nexdra-install/update-mode.json` (pid, time, phase), refreshes it at every
+phase, draws the screen (plain ASCII, one progress line redrawn in place on a terminal, one line per phase otherwise), and removes the marker
+on exit, on error and on Ctrl-C. Consumers: `host/src/session.rs::update_mode_message` (refuses `run_session`; a marker over 30 minutes old is
+ignored), `interfaces/cli_typescript/updater.ts::updateModeNotice` (used by the line REPL, the workspace and the start-up banner).
+`update_mode_active` (Python) additionally ignores a marker whose process is gone and which is older than two minutes. `recover` removes a
+stale marker and refuses while a live update owns it.
+
+After the files are written, and before the journal is closed, `health_check` runs (files equal the new record, `VERSION`, policy JSON, and the
+new updater's self-test when the updater changed). A failure calls the same restore as `rollback`. On success the updater writes
+`pending.json` (`rebuild` when a file matched `rebuild_triggers`, `restart`), which `pending --ack` (called at every start of the CLI) uses to
+remind the person; a rebuild reminder clears when `target/release/nexdra-host` is newer than the update, a restart reminder at the next start.
+
+## Updating the updater
+
+`apply` first runs `prepare` (signature, downgrade, any changed system file). If the snapshot changes `update/nexdra_update.py`, the update
+becomes two-stage (`_two_stage`): stage 1 applies only paths under `update/` (`only_prefix`) and leaves the installed version and commit
+unchanged (so a failure cannot leave a half-version recorded); the new code must pass `selftest` as a separate process; then the new code is
+started as `apply --handoff --from-zip <the same archive>` and does the rest (it does not take the lock or enter update mode again: the parent
+holds both). Failure of the self-test or of the child restores stage 1 from its own backup. History records `stage: updater` and `stage: full`.
+`migrate_state` upgrades old record formats on read. Break-glass: run the updater from a fresh copy with `--root` pointing at the install (see
+[UPDATES.md](../UPDATES.md)).
 
 ## Signatures
 

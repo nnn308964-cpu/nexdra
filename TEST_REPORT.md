@@ -55,7 +55,7 @@ No step of the gate was skipped. One Rust test is marked `#[ignore]` by its auth
 
 ## 4a. Update system (0.14.0; Windows development machine, Python 3.12, not part of the Linux run above)
 
-`python update/tests/test_update.py`: 27 tests, all passing (1 skipped: the executable bit does not exist on Windows). They use local
+`python update/tests/test_update.py`, `test_strict.py` and `test_mode.py` (update mode, post-update checks, a real two-stage hand-over): 68 tests in total, all passing (2 skipped: the executable bit does not exist on Windows). They use local
 zip archives and a local mock of the GitHub API. In addition the author ran, by hand on Windows, `status`, `check`, `diff`, `apply` and
 `rollback` against the real public repository and the error for a repository that does not exist (this found that CRLF checkouts looked
 edited; fixed by line-ending tolerant hashing). **A real private repository, Linux and Termux were not exercised**. The

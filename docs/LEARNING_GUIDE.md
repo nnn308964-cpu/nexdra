@@ -1,6 +1,6 @@
 # Nexdra Learning Guide
 
-Seven levels, each with a goal, prerequisites, steps you can run, what you should see, and limits. Applies to 0.14.0 (Alpha).
+Seven levels, each with a goal, prerequisites, steps you can run, what you should see, and limits. Applies to 0.15.0 (Alpha).
 Use a throw-away folder for practice.
 
 ## Level 1 — Getting Started
@@ -9,7 +9,7 @@ Use a throw-away folder for practice.
 (or a local OpenAI-compatible server).
 
 1. `mkdir practice && cd practice && echo "hello nexdra" > notes.txt`
-2. `nexdra version` prints the version (0.14.0).
+2. `nexdra version` prints the version (0.15.0).
 3. `nexdra`, then `/provider`, `/models`.
 4. Request: `Read notes.txt and tell me what it says.`
 

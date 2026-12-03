@@ -130,6 +130,10 @@ fn warn(ui: &Arc<dyn Ui>, msg: &str) {
 }
 
 pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
+    // UPDATE MODE: while `nexdra update apply` is replacing files, no new request starts (it would run half-old, half-new code).
+    if let Some(msg) = update_mode_message(&o.repo_root) {
+        return Err(msg);
+    }
     let session = o.session_id.clone().unwrap_or_else(|| {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         format!("s{}-{}", t, std::process::id())
@@ -1029,4 +1033,15 @@ Memory bookkeeping is internal: never write messages such as \"nothing worth sto
         );
     }
     out
+}
+
+/// The message to show when the harness is in update mode, or None. The marker is written by `update/nexdra_update.py` and refreshed at
+/// every step; one older than half an hour is the leftover of a crash and is ignored (`nexdra update recover` removes it).
+fn update_mode_message(install_root: &std::path::Path) -> Option<String> {
+    let marker = install_root.join(".nexdra-install").join("update-mode.json");
+    let age = std::fs::metadata(&marker).ok()?.modified().ok().and_then(|m| std::time::SystemTime::now().duration_since(m).ok())?;
+    if age > std::time::Duration::from_secs(30 * 60) {
+        return None;
+    }
+    Some("Nexdra is in UPDATE MODE: files are being replaced, so no new request can start. Wait for the update to finish (it prints UPDATE MODE ENDED). If no update is running, run: nexdra update recover".to_string())
 }

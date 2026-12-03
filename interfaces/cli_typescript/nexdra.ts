@@ -17,7 +17,7 @@ import { configDir, loadHistory } from "./history.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "./offers.ts";
 import { runSession, statusAfterSeconds } from "./session.ts";
 import { Terminal } from "./tui.ts";
-import { runUpdateCli, startupNotice } from "./updater.ts";
+import { pendingNotice, runUpdateCli, startupNotice, updateModeNotice } from "./updater.ts";
 
 const USAGE = `usage:
   nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME] [--mode dynamic|ask|read] [--allow READ,WRITE,...] [--workspace DIR] [--state DIR] [--session ID]
@@ -217,6 +217,8 @@ async function main(): Promise<number> {
         // Opt-in (`update notify on`): one line when a newer Nexdra exists. Never installs.
         const note = dir ? startupNotice(dir) : null;
         if (note) process.stdout.write(note + "\n");
+        // After an update: update mode in progress, or work the update left (a rebuild). A restart reminder ends with this very start.
+        for (const n of [updateModeNotice(), pendingNotice()]) if (n) process.stdout.write(n + "\n");
         // An unfinished task saved by an earlier run (even before a restart) is announced once, never resumed on its own.
         try {
           const sus = hostCall(["suspended"]);

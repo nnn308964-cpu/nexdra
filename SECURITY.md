@@ -1,6 +1,6 @@
 # Security
 
-This document describes the security model of Nexdra 0.14.0 (Alpha), what it does and does not protect against, and how to
+This document describes the security model of Nexdra 0.15.0 (Alpha), what it does and does not protect against, and how to
 report a vulnerability. Nexdra has **not** had an independent security review.
 
 ## 1. Reporting a vulnerability

@@ -1,0 +1,38 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { updateModeNotice } from "../updater.ts";
+import { COMMANDS } from "../repl.ts";
+
+function root(): string {
+  const r = mkdtempSync(join(tmpdir(), "nx-um-"));
+  mkdirSync(join(r, ".nexdra-install"));
+  return r;
+}
+
+test("no marker: requests may start", () => {
+  assert.equal(updateModeNotice(root()), null);
+});
+
+test("a fresh update-mode marker stops new requests and says what to do", () => {
+  const r = root();
+  writeFileSync(join(r, ".nexdra-install", "update-mode.json"), "{}");
+  const m = updateModeNotice(r)!;
+  assert.match(m, /UPDATE MODE/);
+  assert.match(m, /nexdra update recover/);
+});
+
+test("a marker older than half an hour is a crash leftover and is ignored", () => {
+  const r = root();
+  const f = join(r, ".nexdra-install", "update-mode.json");
+  writeFileSync(f, "{}");
+  const old = new Date(Date.now() - 40 * 60_000);
+  utimesSync(f, old, old);
+  assert.equal(updateModeNotice(r), null);
+});
+
+test("/update is in the command menu", () => {
+  assert.ok(COMMANDS.some((c) => c.name === "/update"));
+});

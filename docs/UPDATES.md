@@ -1,6 +1,6 @@
 # Updating Nexdra
 
-Applies to Nexdra 0.14.0 (Alpha). The update system is **new in 0.14.0**. It is tested with local archives and a mock GitHub API, and the author ran
+Applies to Nexdra 0.15.0 (Alpha). The update system is **new in 0.14.0**. It is tested with local archives and a mock GitHub API, and the author ran
 `check`, `diff`, `apply`, `rollback` and a wrong-repository error once against the real public repository on a Windows machine. It has not
 been run on Termux or Linux (see [TEST_REPORT.md](../TEST_REPORT.md)).
 The design is explained in [architecture/UPDATE_SYSTEM.md](architecture/UPDATE_SYSTEM.md).
@@ -93,6 +93,8 @@ Nothing happens in the background. Nexdra never downloads or installs an update 
 | `detach` / `attach` | Switch updates off to keep your own changes / back on |
 | `protect` / `unprotect` | Make system files read-only so an accidental edit fails instead of blocking updates |
 | `history` | Past updates and the backups kept (the last 5) |
+| `selftest` | Runs the update system's own checks (used automatically before a new updater is trusted) |
+| `pending` / `done` | What the last update still asks of you (rebuild, restart) / clear that reminder |
 | `notify on\|off` | Opt in to one small check when Nexdra starts (at most every 12 hours); it prints a line if a newer version exists and never installs |
 | `keygen --out PREFIX` / `sign --key FILE` | For maintainers: create an Ed25519 key pair and sign a release (see Signatures) |
 
@@ -128,6 +130,88 @@ Two honest options:
 2. **Detach.** `nexdra update detach` turns updates off and leaves everything as it is. `nexdra update attach` turns them back on;
    it refuses while system files differ unless you restore them, point at your fork, or accept your files as the new starting point
    with `attach --adopt-local`.
+
+## Update mode
+
+While an update replaces files, Nexdra is in **update mode**. It exists because an update that is half done is half old code and half new
+code, and nothing should run on that.
+
+What you see (`nexdra update apply`, or `/update apply` inside Nexdra):
+
+```
+====================================================================
+ NEXDRA UPDATE MODE
+ Do not close this window or turn the device off.
+ Nexdra accepts no new requests until this ends.
+====================================================================
+  [ok] Checking what changes
+  [ok] Backing up the files that will change
+  [..] Installing the new files
+       [##########----------]  52%  118/226
+  [..] Checking that everything is in place
+====================================================================
+ UPDATE MODE ENDED  (14s)
+====================================================================
+```
+
+What it does:
+
+* **Starts** by writing a marker (`.nexdra-install/update-mode.json`) and refreshing it at every step.
+* **While active**, the host (`nexdra-host`), the line interface and the full-screen workspace refuse to start a request and say why. A
+  request that was already running is not interrupted by the marker (it only blocks new ones); finish or cancel it before updating.
+* **Ends** when the update finishes, fails, is cancelled with Ctrl-C, or is refused. A marker left behind by a crash is ignored once it is
+  older than half an hour, and `nexdra update recover` removes it at once (and refuses if an update really is running).
+* `update apply --dry-run`, `check`, `diff` and `status` do **not** enter update mode: they change nothing.
+* `--json` prints one JSON line instead of the screen.
+
+### What happens when it finishes
+
+1. **A health check runs first.** Every system file must be exactly what the new record says, `VERSION` must be the new version, the
+   policy files must parse, and, if the update system itself changed, the new updater must pass its own self-test. If anything fails, the
+   **whole update is undone automatically** and you are told; you are never left with a half-working install.
+2. **Update mode ends** and Nexdra accepts requests again.
+3. **You get a "WHAT HAPPENS NEXT" list**: restart every open Nexdra window (they still run the old code); rebuild the runtime if source
+   files changed (the screen says so and gives the command); how to undo (`nexdra update rollback`); and what is new (the top section of
+   the new `CHANGELOG`).
+4. **Reminders survive.** The updater writes `.nexdra-install/pending.json`. Next time Nexdra starts it says so if a rebuild is still
+   needed: the reminder clears itself once `target/release/nexdra-host` is newer than the update. A plain "restart" reminder ends with the
+   start that you made after updating. `nexdra update status` shows what is waiting; `nexdra update done` clears it by hand.
+5. **Cleanup.** The downloaded snapshot is deleted; the last 5 backups are kept for `rollback`.
+
+Nexdra does not rebuild or restart itself: a rebuild takes minutes (on a phone, more than ten) and a restart would close your session, so
+both stay your decision.
+
+## Updating the update system itself
+
+The updater is a system file like the others, so a release can change it. The risk is that an **old updater applies a new release with old
+rules**, or that a **broken new updater leaves you unable to update again**. Nexdra handles this with a two-stage update, automatically:
+
+1. The old updater notices that the snapshot contains a new `update/nexdra_update.py`. It first checks everything it normally checks
+   (signature, downgrade, changed system files). If any of that refuses, nothing is touched.
+2. **Stage 1:** it installs only the files under `update/` (with a backup).
+3. The **new** updater must pass its **self-test** (`nexdra update selftest`: line-ending hashing, safe paths, the three-way rules, zones,
+   and a whole mini update with rollback in a temporary folder). If it fails, stage 1 is undone and the old updater stays. Nothing else
+   was changed.
+4. **Hand-over:** the new updater, in a separate process, performs the rest of the update with its own rules.
+5. If the hand-over fails for any reason, stage 1 is undone as well: the previous updater is back and the install is as it was.
+
+You will see "Updating the update system itself first" and "Handing over to the new update system" on the update-mode screen. `update
+rollback` undoes the last stage; run it twice to undo both.
+
+The record format is versioned (`format`), and the updater upgrades an older record when it reads it, so a new updater can always read what
+an old one wrote.
+
+**If the installed updater is broken** (it cannot even start, or it refuses a fix that repairs it), use the new updater from a fresh copy
+instead of the installed one. This always works because it needs nothing from the broken one:
+
+```
+# 1. Download the repository as a zip (GitHub: Code -> Download ZIP) and unzip it somewhere else, e.g. ~/nexdra-new
+# 2. Run THAT updater against your install:
+python ~/nexdra-new/update/nexdra_update.py --root /path/to/your/nexdra apply --from-zip ~/nexdra-main.zip
+```
+
+If it says system files were changed, add `--discard-changes` (your changes are backed up first). Your configuration, data, `local/` and
+projects are never touched, whichever updater runs.
 
 ## Updating without the network
 

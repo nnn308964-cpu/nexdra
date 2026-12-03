@@ -166,6 +166,8 @@ class Policy:
                 for v in d.get(k, []):
                     if v not in merged[k]:
                         merged[k].append(v)
+        if not merged["rebuild_triggers"]:
+            merged["rebuild_triggers"] = ["*.rs", "Cargo.toml", "Cargo.lock"]
         if not merged["user_zones"]:
             merged["user_zones"] = ["local/**", ".nexdra-portable/**", ".nexdra-install/**", ".nexdra/**", "target/**", ".git/**", "**/node_modules/**", "**/__pycache__/**", "*.pyc", "*.local", ".env"]
         return cls(merged)
@@ -532,6 +534,202 @@ def cmd_sign(inst, args) -> dict:
     return {"signed": SIGNATURE_FILE, "tree_sha256": digest, "files": len(tree), "note": "Commit update/signature.json together with the files it covers; any later change to a system file invalidates it."}
 
 
+# ---- update mode -------------------------------------------------------------------------------------------------
+
+UPDATER_VERSION = 3
+MODE_FILE = "update-mode.json"
+MODE_FRESH_SECONDS = 1800  # a marker older than this is stale: its process is gone
+
+
+class NullUI:
+    def phase(self, name: str) -> None:
+        pass
+
+    def progress(self, done: int, total: int) -> None:
+        pass
+
+
+class UpdateMode:
+    """The harness is in UPDATE MODE from the first step of an update until the last. A marker file tells every other part of Nexdra
+    (the host, the terminal interface) not to start new requests; this class also draws the update screen. Leaving the mode (normally,
+    on an error, or on Ctrl-C) removes the marker."""
+
+    def __init__(self, inst: "Install", ui_enabled: bool, title: str = "NEXDRA UPDATE MODE"):
+        self.inst, self.enabled, self.title = inst, ui_enabled, title
+        self.file = os.path.join(inst.dir, MODE_FILE)
+        self.phases, self.current, self.started = [], "", time.time()
+        self.tty = sys.stdout.isatty()
+        self.width = max(30, min(shutil.get_terminal_size((70, 20)).columns - 2, 70))
+        self.line_open = False
+        self.failed = False
+
+    def __enter__(self):
+        os.makedirs(self.inst.dir, exist_ok=True)
+        write_json(self.file, {"pid": os.getpid(), "started": now(), "phase": "starting", "version": self.inst.version()})
+        if self.enabled:
+            bar = "=" * self.width
+            print("%s\n %s\n %s\n %s\n%s" % (bar, self.title, "Do not close this window or turn the device off.", "Nexdra accepts no new requests until this ends.", bar))
+        return self
+
+    def __exit__(self, *exc):
+        self._close_line()
+        try:
+            os.remove(self.file)
+        except OSError:
+            pass
+        if self.failed and self.enabled:
+            bar = "=" * self.width
+            print("%s\n %s\n %s\n%s" % (bar, "UPDATE MODE ENDED: the update did NOT complete.", "Your files are as they were. Nexdra accepts requests again.", bar))
+        return False
+
+    def _close_line(self):
+        if self.line_open:
+            print()
+            self.line_open = False
+
+    # the interface the updater uses
+    def phase(self, name: str) -> None:
+        self._close_line()
+        if self.current and self.enabled:
+            print("  [ok] %s" % self.current)
+        self.current = name
+        write_json(self.file, {"pid": os.getpid(), "started": now(), "phase": name, "version": self.inst.version()})  # also refreshes the marker's age
+        if self.enabled:
+            print("  [..] %s" % name)
+
+    def progress(self, done: int, total: int) -> None:
+        if not self.enabled or not self.tty:
+            return
+        n = max(self.width - 22, 10)
+        filled = int(n * done / max(total, 1))
+        sys.stdout.write("\r       [%s%s] %3d%%  %d/%d " % ("#" * filled, "-" * (n - filled), int(100 * done / max(total, 1)), done, total))
+        sys.stdout.flush()
+        self.line_open = True
+
+    def note(self, text: str) -> None:
+        if self.enabled:
+            self._close_line()
+            print("  " + text)
+
+    def finish(self, lines: list) -> None:
+        self._close_line()
+        if self.enabled:
+            if self.current:
+                print("  [ok] %s" % self.current)
+            bar = "=" * self.width
+            print("%s\n %s  (%.0fs)\n%s" % (bar, "UPDATE MODE ENDED", time.time() - self.started, bar))
+            for l in lines:
+                print(l)
+
+
+def update_mode_active(root: str) -> dict:
+    """The marker of a running update, or None. A marker counts only while it is fresh (it is refreshed at every step) and either its
+    process is alive or it was written in the last two minutes; otherwise it is the leftover of a crash and is ignored."""
+    f = os.path.join(root, STATE_NAME, MODE_FILE)
+    m = read_json(f)
+    if not m:
+        return None
+    try:
+        age = time.time() - os.path.getmtime(f)
+    except OSError:
+        return None
+    if age > MODE_FRESH_SECONDS or (not _pid_alive(int(m.get("pid", 0) or 0)) and age > 120):
+        return None
+    return m
+
+
+# ---- the updater checks itself -----------------------------------------------------------------------------------
+
+def selftest() -> dict:
+    """Quick checks of the updater's own logic, including a whole mini update (adopt, apply, verify, rollback) in a temporary folder.
+    No network, nothing outside the temporary folder. Used before a new updater is allowed to do an update."""
+    import io
+    checks = []
+
+    def check(name, fn):
+        try:
+            ok = bool(fn())
+            checks.append({"name": name, "ok": ok})
+        except Exception as e:  # noqa: BLE001 - a failing check is a result, not a crash
+            checks.append({"name": name, "ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+
+    check("line endings do not change a hash", lambda: hash_bytes(b"a\r\nb") == hash_bytes(b"a\nb"))
+    check("unsafe paths are refused", lambda: _raises(lambda: safe_rel("../x")) and _raises(lambda: safe_rel("/x")))
+    check("the three-way rules", lambda: make_plan({"a": ["1", False]}, {"a": ["1", False]}, {"a": ["2", False]}, False)["update"] == ["a"])
+    check("an edited file blocks", lambda: make_plan({"a": ["1", False]}, {"a": ["9", False]}, {"a": ["1", False]}, False)["modified"] == ["a"])
+    check("zones", lambda: Policy.load().is_user("local/x") and Policy.load().is_managed("kernel/a.rs"))
+    check("versions", lambda: parse_version("0.2.0") > parse_version("0.1.0"))
+
+    def mini():
+        tmp = tempfile.mkdtemp(prefix="nx-selftest-")
+        try:
+            root = os.path.join(tmp, "i")
+            os.makedirs(root)
+            for name, data in (("VERSION", "0.1.0\n"), ("a.txt", "one\n")):
+                with open(os.path.join(root, name), "w", newline="") as f:
+                    f.write(data)
+            inst = Install(root, os.path.join(tmp, "cfg"))
+            st = inst.state()
+            zp = os.path.join(tmp, "u.zip")
+            with zipfile.ZipFile(zp, "w") as z:
+                z.writestr("p/VERSION", "0.2.0\n")
+                z.writestr("p/a.txt", "two\n")
+                z.writestr("p/b.txt", "new\n")
+            a = Archive(zp, inst.policy)
+            try:
+                res = inst.apply(a, st, {"sha": "", "ref": "selftest", "repo": ""})
+            finally:
+                a.close()
+            ok = res["applied"] and inst.version() == "0.2.0" and os.path.exists(os.path.join(root, "b.txt"))
+            inst.rollback()
+            return ok and inst.version() == "0.1.0" and not os.path.exists(os.path.join(root, "b.txt"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    check("a whole mini update and rollback", mini)
+    return {"ok": all(c["ok"] for c in checks), "updater_version": UPDATER_VERSION, "checks": checks}
+
+
+def _raises(fn) -> bool:
+    try:
+        fn()
+    except UpdateError:
+        return True
+    return False
+
+
+def run_selftest(root: str):
+    """Runs the self-test of the updater that is now in `root` (a separate process: the NEW code, not the one running). (ok, reason)"""
+    import subprocess
+    script = os.path.join(root, "update", "nexdra_update.py")
+    try:
+        r = subprocess.run([sys.executable, script, "--root", root, "--json", "selftest"], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, "cannot run it: %s" % e
+    try:
+        out = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    except ValueError:
+        return False, (r.stderr or r.stdout or "no answer").strip()[:200]
+    if r.returncode == 0 and out.get("ok"):
+        return True, ""
+    failed = [c["name"] for c in out.get("checks", []) if not c.get("ok")]
+    return False, "failed: " + ", ".join(failed or ["?"])
+
+
+# ---- reading old records -----------------------------------------------------------------------------------------
+
+def migrate_state(st: dict) -> dict:
+    """Brings a record written by an older updater up to the current format. Each step is small and only adds what the new code needs;
+    nothing is removed, so a newer record is never made unreadable for an older updater by accident."""
+    fmt = int(st.get("format", 0) or 0)
+    if fmt < 1:  # format 0 (before the update system was released): no flags, no scheme
+        st.setdefault("detached", False)
+        st.setdefault("protected", False)
+        st.setdefault("history", [])
+        st.setdefault("hash_scheme", HASH_SCHEME)
+        st["format"] = 1
+    return st
+
+
 # ---- an install --------------------------------------------------------------------------------------------------
 
 class Install:
@@ -557,6 +755,8 @@ class Install:
 
     def load_state(self):
         st = read_json(self.state_file)
+        if st is not None:
+            st = migrate_state(st)
         if st is not None and st.get("hash_scheme", HASH_SCHEME) != HASH_SCHEME:
             raise UpdateError("the update record in %s was made with a different hashing scheme (%s). Delete %s to adopt the install again; nothing else is affected." % (self.dir, st.get("hash_scheme"), self.state_file))
         if st is not None and st.get("seal") and st["seal"] != self.seal_of(st):
@@ -674,14 +874,15 @@ class Install:
         return make_plan(st["files"], local, remote), remote, local
 
     # -- the update itself
-    def apply(self, archive: Archive, st: dict, meta: dict, on_conflict: str = "abort", dry_run: bool = False, allow_downgrade: bool = False) -> dict:
+    def prepare(self, archive: Archive, st: dict, on_conflict: str = "abort", allow_downgrade: bool = False, only_prefix: str = None) -> dict:
+        """Every check that must pass before anything is written. Returns the plan and what would be applied; raises when the update
+        must not go ahead (bad signature, downgrade, or any system file changed here)."""
         plan, remote, local = self.plan_for(st, archive)
         sig = verify_signature(archive, remote, trusted_keys(self.root, self.cfg), self.require_signature())
         new_version = archive.read("VERSION").decode("utf-8", "replace").strip()
         old_v, new_v = parse_version(self.version()), parse_version(new_version)
         if old_v and new_v and new_v < old_v and not allow_downgrade:
             raise UpdateError("the source has version %s, older than the installed %s. Use --allow-downgrade if you really mean it." % (new_version, self.version()))
-        result = {"plan": {k: v for k, v in plan.items()}, "summary": summarize(plan), "from": self.version(), "to": new_version, "applied": False, "dry_run": dry_run, "signature": sig}
         if (plan["conflict"] or plan["modified"] or plan["missing"]) and on_conflict == "abort":
             raise UpdateError(blocked_message(plan))
         todo = {"add": list(plan["add"]), "update": list(plan["update"]), "delete": list(plan["delete"])}
@@ -689,11 +890,25 @@ class Install:
             todo["update"] += [p for p in plan["conflict"] + plan["modified"] if p in remote]
             todo["delete"] += [p for p in plan["conflict"] if p not in remote]
             todo["add"] += [p for p in plan["missing"] if p in remote]
-        kept = []
-        result["kept_local"] = kept
+        if only_prefix:
+            todo = {k: [p for p in v if p.startswith(only_prefix)] for k, v in todo.items()}
+        return {"plan": plan, "remote": remote, "sig": sig, "new_version": new_version, "todo": todo}
+
+    def apply(self, archive: Archive, st: dict, meta: dict, on_conflict: str = "abort", dry_run: bool = False, allow_downgrade: bool = False,
+              ui=None, only_prefix: str = None) -> dict:
+        """Applies the snapshot. `only_prefix` limits it to files under that folder (used to update the updater first); the installed
+        version and commit are then left as they were, because the update as a whole is not finished."""
+        ui = ui or NullUI()
+        ui.phase("Checking what changes")
+        prep = self.prepare(archive, st, on_conflict, allow_downgrade, only_prefix)
+        plan, remote, sig, new_version, todo = prep["plan"], prep["remote"], prep["sig"], prep["new_version"], prep["todo"]
+        stage = bool(only_prefix)
+        result = {"plan": {k: v for k, v in plan.items()}, "summary": summarize(plan), "from": self.version(), "to": new_version, "applied": False, "dry_run": dry_run,
+                  "signature": sig, "kept_local": [], "stage": "updater" if stage else "full",
+                  "updater_changes": any(p == UPDATER_CODE for k in ("add", "update", "delete") for p in plan[k])}
         if dry_run:
             return result
-        uid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + (meta.get("sha") or "local")[:7]
+        uid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + (meta.get("sha") or "local")[:7] + ("-updater" if stage else "")
         bdir = os.path.join(self.dir, "backups", uid)
         files_dir = os.path.join(bdir, "files")
         os.makedirs(files_dir, exist_ok=True)
@@ -701,21 +916,31 @@ class Install:
         write_json(os.path.join(self.dir, "journal.json"), journal)
         write_json(os.path.join(bdir, "state-before.json"), st)
         added_dirs = set()
+        total = len(todo["add"]) + len(todo["update"]) + len(todo["delete"])
         try:
-            for rel in todo["update"] + todo["delete"]:
+            ui.phase("Backing up the files that will change")
+            keep = todo["update"] + todo["delete"]
+            for i, rel in enumerate(keep, 1):
                 src = self.path(rel)
                 if os.path.isfile(src):  # backup FIRST, then change
                     dst = os.path.join(files_dir, *rel.split("/"))
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(src, dst)
+                ui.progress(i, max(len(keep), 1))
+            ui.phase("Installing the new files")
+            done = 0
             for rel in todo["add"] + todo["update"]:
                 self._write_file(rel, archive.read(rel), remote[rel][1], st.get("protected", False))
+                done += 1
+                ui.progress(done, max(total, 1))
             for rel in todo["delete"]:
                 p = self.path(rel)
                 if os.path.isfile(p):
                     os.chmod(p, os.stat(p).st_mode | 0o200)
                     os.remove(p)
                     added_dirs.add(os.path.dirname(p))
+                done += 1
+                ui.progress(done, max(total, 1))
         except Exception:
             self._rollback_dir(bdir, st)  # a failure half-way puts everything back
             raise
@@ -726,26 +951,67 @@ class Install:
                     d = os.path.dirname(d)
             except OSError:
                 pass
-        new_files = {p: v for p, v in remote.items()}
-        for p in kept:
-            if p in st["files"]:
-                new_files[p] = st["files"][p]  # keep the old base so the next update still sees the difference
-            else:
-                new_files.pop(p, None)
+        new_files = dict(st["files"])
+        for p in todo["add"] + todo["update"]:
+            new_files[p] = remote[p]
+        for p in todo["delete"]:
+            new_files.pop(p, None)
+        if not stage:
+            for p in plan["same"]:
+                new_files[p] = remote[p]
         st_new = dict(st)
         st_new["files"] = new_files
-        st_new["installed"] = {"version": new_version, "sha": meta.get("sha", ""), "ref": meta.get("ref", ""), "repo": meta.get("repo", ""), "at": now()}
-        st_new["history"] = (st.get("history", []) + [{"id": uid, "from": result["from"], "to": new_version, "sha": meta.get("sha", ""), "at": now(),
-                                                       "changed": len(todo["add"]) + len(todo["update"]) + len(todo["delete"])}])[-50:]
+        if not stage:
+            st_new["installed"] = {"version": new_version, "sha": meta.get("sha", ""), "ref": meta.get("ref", ""), "repo": meta.get("repo", ""), "at": now()}
+        st_new["history"] = (st.get("history", []) + [{"id": uid, "from": result["from"], "to": new_version if not stage else result["from"], "sha": meta.get("sha", ""), "at": now(),
+                                                       "changed": total, "stage": result["stage"]}])[-50:]
         write_json(os.path.join(bdir, "meta.json"), {"id": uid, "todo": todo, "from": result["from"], "to": new_version, "added": todo["add"]})
         self.save_state(st_new)
+        if not stage:
+            ui.phase("Checking that everything is in place")
+            problem = self.health_check(new_files, new_version, bool(result["updater_changes"]))
+            if problem:
+                self._rollback_dir(bdir, st)  # the new version does not hold together: it is undone, not left half-working
+                raise UpdateError("the update was UNDONE because the check afterwards failed: %s. Your files are as they were." % problem)
         journal["status"] = "done"
         write_json(os.path.join(self.dir, "journal.json"), journal)
         self._prune_backups()
         changed = todo["add"] + todo["update"] + todo["delete"]
-        result.update({"applied": True, "backup": uid, "changed": len(changed), "needs_rebuild": any(matches(p, self.policy.rebuild) for p in changed),
-                       "needs_restart": True, "changelog": _changelog_top(archive)})
+        needs_rebuild = any(matches(p, self.policy.rebuild) for p in changed)
+        result.update({"applied": True, "backup": uid, "changed": len(changed), "needs_rebuild": needs_rebuild, "needs_restart": True, "changelog": _changelog_top(archive)})
+        if not stage:
+            write_json(os.path.join(self.dir, "pending.json"), {"id": uid, "version": new_version, "rebuild": needs_rebuild, "restart": True, "at": now()})
         return result
+
+    def health_check(self, expected: dict, version: str, updater_changed: bool) -> str:
+        """After an update: every system file is what the record says, VERSION is the new one, the policy files parse, and (if the updater
+        itself changed) the new updater passes its own self-test. Returns the problem, or an empty string."""
+        local = self.local_tree()
+        bad = [p for p in expected if not same_entry(local.get(p), expected[p])]
+        if bad:
+            return "%d file(s) are not what was written (%s)" % (len(bad), ", ".join(bad[:3]))
+        if self.version() != version:
+            return "VERSION says %s, expected %s" % (self.version(), version)
+        for rel in ("update/ownership.json", "update/source.json"):
+            if os.path.exists(self.path(rel)) and read_json(self.path(rel)) is None:
+                return "%s is not valid JSON" % rel
+        if updater_changed and os.path.isfile(self.path(UPDATER_CODE)):
+            ok, why = run_selftest(self.root)
+            if not ok:
+                return "the new updater failed its self-test (%s)" % why
+        return ""
+
+    def pending(self):
+        """Work the last update left for the person (rebuild, restart), or None. `rebuild` clears by itself once the runtime binary is
+        newer than the update; the restart reminder is cleared the first time Nexdra starts afterwards (`pending --ack`) or by `update done`."""
+        p = read_json(os.path.join(self.dir, "pending.json"))
+        if not p:
+            return None
+        host = os.path.join(self.root, "target", "release", "nexdra-host")
+        for cand in (host, host + ".exe"):
+            if p.get("rebuild") and os.path.isfile(cand) and os.path.getmtime(cand) > p.get("at", 0):
+                p["rebuild"] = False  # the binary is newer than the update: it was rebuilt
+        return p
 
     def _write_file(self, rel: str, data: bytes, executable: bool, protect: bool) -> None:
         p = self.path(rel)
@@ -861,6 +1127,9 @@ def _refuse_if_blocked(inst: Install, st: dict, allow_git: bool = False) -> None
 def cmd_status(inst: Install, args) -> dict:
     out = inst.status()
     out["source"] = _source(inst, args).describe()
+    out["pending"] = inst.pending()
+    out["update_mode"] = update_mode_active(inst.root)
+    out["updater_version"] = UPDATER_VERSION
     return out
 
 
@@ -922,22 +1191,106 @@ def cmd_diff(inst: Install, args) -> dict:
     return _with_archive(inst, args, st, run)
 
 
+UPDATER_CODE = "update/nexdra_update.py"
+
+
+def _child_flags(args, on_conflict: str) -> list:
+    f = ["--on-conflict", on_conflict]
+    if args.allow_downgrade:
+        f.append("--allow-downgrade")
+    if getattr(args, "allow_git", False):
+        f.append("--allow-git")
+    return f
+
+
+def _two_stage(inst: Install, archive: Archive, st: dict, meta: dict, args, on_conflict: str, ui) -> dict:
+    """The snapshot contains a new updater. The OLD updater must not apply a new release with old rules, so it (1) installs only the
+    update system's own files, (2) lets the NEW code prove itself with its self-test, (3) hands the rest of the update to the new code in a
+    separate process. If step 2 or 3 fails, step 1 is undone: the old updater is back and nothing else was touched."""
+    import subprocess
+    ui.phase("Updating the update system itself first")
+    s1 = inst.apply(archive, st, meta, on_conflict, False, args.allow_downgrade, ui, only_prefix="update/")
+    ok, why = run_selftest(inst.root)
+    if not ok:
+        inst.rollback(s1["backup"])
+        raise UpdateError("the new update system failed its self-test (%s), so it was NOT used and the previous one is back. Nothing else was changed." % why)
+    ui.phase("Handing over to the new update system")
+    script = os.path.join(inst.root, "update", "nexdra_update.py")
+    cmd = [sys.executable, script, "--root", inst.root, "--json", "apply", "--handoff", "--from-zip", archive.path, "--meta-sha", meta.get("sha", ""), "--meta-ref", meta.get("ref", ""),
+           "--meta-repo", meta.get("repo", "")] + _child_flags(args, on_conflict)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+        out = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        out, r = {"error": "the new update system gave no usable answer (%s)" % e}, None
+    if (r is not None and r.returncode != 0) or out.get("error") or not out.get("applied"):
+        inst.rollback(s1["backup"])
+        raise UpdateError("the new update system could not finish the update (%s). The previous update system was restored and nothing else was changed." % (out.get("error") or "no result"))
+    out["updater_updated_first"] = True
+    return out
+
+
 def cmd_apply(inst: Install, args) -> dict:
     st = inst.state()
     _refuse_if_blocked(inst, st, getattr(args, "allow_git", False))
-    lock = inst.lock()
+    handoff = getattr(args, "handoff", False)
+    on_conflict = "overwrite" if getattr(args, "discard_changes", False) else args.on_conflict
+    lock = None if handoff else inst.lock()  # in a hand-over the parent process holds the lock and the update mode
+    mode = None
     try:
+        if not args.dry_run and not handoff:
+            mode = UpdateMode(inst, bool(getattr(args, "ui", False))).__enter__()
+        ui = mode or NullUI()
+
         def run(archive, meta):
-            res = inst.apply(archive, st, meta, "overwrite" if getattr(args, "discard_changes", False) else args.on_conflict, args.dry_run, args.allow_downgrade)
-            return res
+            if handoff:
+                meta = {"sha": getattr(args, "meta_sha", "") or "", "ref": getattr(args, "meta_ref", "") or "", "repo": getattr(args, "meta_repo", "") or ""}
+            if not args.dry_run and not handoff:
+                prep = inst.prepare(archive, st, on_conflict, args.allow_downgrade)  # every refusal happens here, before anything is written
+                if any(p == UPDATER_CODE for k in ("add", "update", "delete") for p in prep["todo"][k]):
+                    return _two_stage(inst, archive, st, meta, args, on_conflict, ui)
+            return inst.apply(archive, st, meta, on_conflict, args.dry_run, args.allow_downgrade, ui)
         res = _with_archive(inst, args, st, run)
-        if res.get("applied"):
+        if res.get("applied") and not handoff:
             cache = os.path.join(inst.dir, "cache")
             if os.path.isdir(cache):
                 shutil.rmtree(cache, ignore_errors=True)  # the snapshot is not needed any more
+        if mode:
+            mode.finish([])
         return res
+    except BaseException as e:
+        if mode:
+            mode.failed = True
+        raise e
     finally:
-        inst.unlock(lock)
+        if mode:
+            mode.__exit__(None, None, None)
+        if lock:
+            inst.unlock(lock)
+
+
+def cmd_selftest(inst: Install, args) -> dict:
+    return selftest()
+
+
+def cmd_pending(inst: Install, args) -> dict:
+    """What the last update still asks of the person. With --ack (used when Nexdra starts) a pure restart reminder is cleared, because
+    this start IS the restart."""
+    p = inst.pending()
+    if p and getattr(args, "ack", False) and not p.get("rebuild"):
+        try:
+            os.remove(os.path.join(inst.dir, "pending.json"))
+        except OSError:
+            pass
+    return {"pending": p}
+
+
+def cmd_done(inst: Install, args) -> dict:
+    try:
+        os.remove(os.path.join(inst.dir, "pending.json"))
+    except OSError:
+        pass
+    return {"done": True, "note": "The follow-up reminder was cleared."}
 
 
 def cmd_rollback(inst: Install, args) -> dict:
@@ -950,9 +1303,18 @@ def cmd_rollback(inst: Install, args) -> dict:
 
 
 def cmd_recover(inst: Install, args) -> dict:
+    marker = os.path.join(inst.dir, MODE_FILE)
+    cleared = False
+    if os.path.exists(marker):
+        info = read_json(marker, {}) or {}
+        pid = int(info.get("pid", 0) or 0)
+        if pid and pid != os.getpid() and _pid_alive(pid) and time.time() - os.path.getmtime(marker) < MODE_FRESH_SECONDS:
+            raise UpdateError("an update is running right now (process %d). Wait for it to end; do not interrupt it." % pid)
+        os.remove(marker)  # update mode left over from a crash
+        cleared = True
     j = inst.pending_journal()
     if not j:
-        return {"recovered": False, "note": "nothing to recover: no update was interrupted"}
+        return {"recovered": False, "mode_cleared": cleared, "note": "nothing to restore: no update was interrupted" + ("; the leftover update-mode marker was removed, so Nexdra accepts requests again" if cleared else "")}
     lock = inst.lock()
     try:
         bdir = os.path.join(inst.dir, "backups", j["id"])
@@ -1105,7 +1467,7 @@ def cmd_history(inst: Install, args) -> dict:
 
 
 COMMANDS = {"status": cmd_status, "check": cmd_check, "diff": cmd_diff, "apply": cmd_apply, "rollback": cmd_rollback, "recover": cmd_recover, "verify": cmd_verify,
-            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "notify": cmd_notify}
+            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done}
 
 
 def render(cmd: str, d: dict) -> str:
@@ -1115,6 +1477,11 @@ def render(cmd: str, d: dict) -> str:
         L.append("Nexdra %s   source %s (%s)" % (d["version"], d["source"]["repo"], d["source"]["ref"] if d["source"]["channel"] == "branch" else "latest release"))
         L.append("installed from commit %s" % (i["sha"][:10] if i.get("sha") else "unknown (adopted as found)"))
         L.append("system files tracked: %d   updates: %s   read-only protection: %s" % (d["tracked"], "OFF (detached)" if d["detached"] else "on", "on" if d["protected"] else "off"))
+        if d.get("update_mode"):
+            L.append("UPDATE MODE is active (an update is running; Nexdra accepts no requests until it ends). If none is running: `update recover`.")
+        pend = d.get("pending")
+        if pend:
+            L.append("AFTER THE LAST UPDATE (%s): %s%s" % (pend.get("version"), "rebuild the runtime (Bootloader: rebuild), then " if pend.get("rebuild") else "", "restart Nexdra. `update done` clears this reminder."))
         if d["git_checkout"]:
             L.append("NOTE: this is a git checkout; update it with git.")
         if d["pending_recovery"]:
@@ -1151,16 +1518,26 @@ def render(cmd: str, d: dict) -> str:
     elif cmd == "apply":
         if d.get("dry_run"):
             L.append("Dry run: %s -> %s, %s. Nothing was changed." % (d["from"], d["to"], d["summary"]))
+            if d.get("updater_changes"):
+                L.append("This update includes a new update system: it would be installed and tested first, then used for the rest.")
         elif d.get("applied"):
-            L.append("signature: %s" % (d.get("signature") or {}).get("status", "?"))
-            L.append("Updated %s -> %s (%d file(s) changed). Backup: %s (`update rollback` undoes it)." % (d["from"], d["to"], d["changed"], d["backup"]))
-            if d.get("kept_local"):
-                L.append("Kept your version of %d file(s): %s" % (len(d["kept_local"]), ", ".join(d["kept_local"][:5])))
+            L.append("")
+            L.append("Updated %s -> %s (%d file(s) changed). Signature: %s." % (d["from"], d["to"], d["changed"], (d.get("signature") or {}).get("status", "?")))
+            if d.get("updater_updated_first"):
+                L.append("The update system itself was updated first and passed its self-test before it did the rest.")
+            L.append("Backup: %s" % d["backup"])
+            L.append("")
+            L.append("WHAT HAPPENS NEXT")
+            L.append("  1. Update mode has ended: Nexdra accepts requests again.")
+            L.append("  2. Restart every Nexdra window that is open: they still run the old code.")
             if d.get("needs_rebuild"):
-                L.append("Source files changed: rebuild the runtime before using it (Bootloader: `rebuild`; or cargo build --release -p nexdra-host).")
-            L.append("Restart Nexdra to use the new version.")
+                L.append("  3. REBUILD the runtime first (source files changed): Bootloader `rebuild`, or: cargo build --release -p nexdra-host")
+                L.append("     Nexdra reminds you at start-up until it is rebuilt.")
+            L.append("  %d. To undo this update: nexdra update rollback" % (4 if d.get("needs_rebuild") else 3))
             if d.get("changelog"):
-                L.append("\nWhat's new:\n" + d["changelog"])
+                L.append("")
+                L.append("What's new:")
+                L.append(d["changelog"])
     elif cmd == "rollback":
         L.append("Rolled back %s: %d file(s) restored, %d added file(s) removed." % (d["backup"], d["restored"], d["removed"]))
     elif cmd == "recover":
@@ -1179,6 +1556,12 @@ def render(cmd: str, d: dict) -> str:
                 L.append("(your override in %s)" % d["file"])
             if d.get("next"):
                 L.append(d["next"])
+    elif cmd == "selftest":
+        L.append("self-test of the update system (version %d): %s" % (d["updater_version"], "all %d checks passed" % len(d["checks"]) if d["ok"] else "FAILED"))
+        L += ["  FAILED: %s %s" % (c["name"], c.get("error", "")) for c in d["checks"] if not c["ok"]]
+    elif cmd == "pending":
+        p = d.get("pending")
+        L.append("Nothing is waiting." if not p else "After the update to %s: %srestart Nexdra." % (p.get("version"), "rebuild the runtime, then " if p.get("rebuild") else ""))
     elif cmd == "notify":
         L.append("Update notice at start: %s. %s" % ("ON" if d["check_on_start"] else "off", d["note"]))
     elif cmd in ("keygen", "sign"):
@@ -1204,6 +1587,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--channel", choices=["branch", "release"])
         if name == "check":
             sp.add_argument("--max-age", type=int, help="reuse the last answer if it is younger than this many seconds (no network)")
+        if name == "pending":
+            sp.add_argument("--ack", action="store_true", help="used at start-up: a pure restart reminder is cleared")
         if name == "notify":
             sp.add_argument("action", nargs="?", default="show", choices=["show", "on", "off"])
         if name in ("diff", "apply"):
@@ -1214,6 +1599,10 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--dry-run", action="store_true")
             sp.add_argument("--allow-downgrade", action="store_true")
             sp.add_argument("--allow-git", action="store_true")
+            sp.add_argument("--handoff", action="store_true", help=argparse.SUPPRESS)
+            sp.add_argument("--meta-sha", default="", help=argparse.SUPPRESS)
+            sp.add_argument("--meta-ref", default="", help=argparse.SUPPRESS)
+            sp.add_argument("--meta-repo", default="", help=argparse.SUPPRESS)
         if name == "rollback":
             sp.add_argument("--id")
         if name == "restore":
@@ -1242,9 +1631,10 @@ def main(argv=None) -> int:
         print(__doc__)
         return 0
     inst = Install(args.root)
+    args.ui = not args.json  # the update-mode screen is for people; --json callers get one JSON line
     try:
         res = COMMANDS[args.cmd](inst, args)
-        code = 1 if args.cmd == "verify" and not res.get("clean") else 0
+        code = 1 if (args.cmd == "verify" and not res.get("clean")) or (args.cmd == "selftest" and not res.get("ok")) else 0
     except UpdateError as e:
         print(json.dumps({"error": str(e)}) if args.json else "error: " + str(e))
         return 2
@@ -1252,6 +1642,11 @@ def main(argv=None) -> int:
         print("error: the download is not a valid archive (%s)" % e)
         return 2
     print(json.dumps(res) if args.json else render(args.cmd, res))
+    if args.cmd == "apply" and res.get("applied") and not args.json and not getattr(args, "handoff", False) and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            input("Press Enter to return. ")
+        except (EOFError, KeyboardInterrupt):
+            pass
     return code
 
 

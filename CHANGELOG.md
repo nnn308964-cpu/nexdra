@@ -5,6 +5,17 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.0 Alpha
+- **Update mode.** While `nexdra update apply` replaces files, Nexdra is in update mode: a clear screen (phases, progress bar, "do not close this
+  window"), and the host, the line interface and the workspace refuse new requests until it ends. When it ends: an automatic health check
+  (any failure undoes the whole update), a "what happens next" list (restart, rebuild if source files changed, how to undo, what is new), and
+  reminders that survive until the runtime is rebuilt (`update status`, `update done`). `update recover` clears a crash-stale marker.
+- **Updating the updater itself** is two-stage and automatic: the new update system is installed first, must pass its own self-test
+  (`update selftest`), then does the rest in a separate process; a failure at either step restores the previous updater. Break-glass
+  procedure documented. Old record formats are upgraded on read.
+- 68 tests for the update system (`update/tests/`), including a real hand-over to a new updater and a sabotaged one.
+- Version raised to 0.15.0 everywhere.
+
 ## 0.14.0 Alpha
 - **Update system.** `nexdra update` (and `/update`): a git-like updater for the harness. It compares the installed, on-disk and upstream
   versions of every system file by SHA-256 and adds, changes and deletes exactly what changed upstream. User files (configuration and data
