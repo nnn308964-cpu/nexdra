@@ -191,7 +191,45 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Engines that are open in this process, by canonical directory. A weak reference: the registry never keeps an engine alive, so the store
+/// (and its lock file) is released as soon as the last user lets go.
+fn shared_engines() -> &'static Mutex<std::collections::HashMap<PathBuf, std::sync::Weak<Engine>>> {
+    static R: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, std::sync::Weak<Engine>>>> = std::sync::OnceLock::new();
+    R.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
 impl Engine {
+    /// The ONE engine of a directory in this process. A second caller (the next request of a long-lived host, a sub-agent, a request whose
+    /// predecessor is still winding down after a cancel) gets the same engine instead of the error "store is already open"; the engine is
+    /// internally synchronised for that. When the last user lets go the store is closed and the directory can be opened again. A genuinely
+    /// foreign holder (another process) is still reported as such.
+    pub fn open_shared(dir: &Path, cfg: EngineConfig) -> Result<Arc<Engine>, EngineError> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let key = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+        let mut last = None;
+        // A previous owner that is being dropped right now still holds the directory for a moment: wait for it instead of failing.
+        for _ in 0..50 {
+            {
+                let mut reg = shared_engines().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(e) = reg.get(&key).and_then(|w| w.upgrade()) {
+                    return Ok(e);
+                }
+                match Engine::open(&key, cfg.clone()) {
+                    Ok(e) => {
+                        let e = Arc::new(e);
+                        reg.retain(|_, w| w.strong_count() > 0);
+                        reg.insert(key.clone(), Arc::downgrade(&e));
+                        return Ok(e);
+                    }
+                    Err(e) if e.to_string().contains("already open in this process") => last = Some(e),
+                    Err(e) => return Err(e),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Err(last.unwrap_or_else(|| EngineError::Storage("the memory store stayed busy".into())))
+    }
+
     pub fn open(dir: &Path, cfg: EngineConfig) -> Result<Engine, EngineError> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let dir = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;

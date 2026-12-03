@@ -17,7 +17,7 @@ pub fn is_small_talk(prompt: &str) -> bool {
     if words.is_empty() || words.len() > 6 || prompt.chars().count() > 60 {
         return false;
     }
-    if prompt.chars().any(|c| c.is_ascii_digit() || matches!(c, '/' | '\' | '`' | '{' | '}' | '(' | ')' | '<' | '>' | '=' | '$' | '#' | '@')) {
+    if prompt.chars().any(|c| c.is_ascii_digit() || matches!(c, '/' | '\u{5c}' | '`' | '{' | '}' | '(' | ')' | '<' | '>' | '=' | '$' | '#' | '@')) {
         return false;
     }
     words.iter().all(|w| WORDS.contains(&w.replace('\u{0}', "").as_str()))
