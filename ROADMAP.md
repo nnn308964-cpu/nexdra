@@ -29,4 +29,4 @@ Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.
 ## Extensibility
 - Real resource adapters (mail, repositories, APIs) on top of RAL.
 - Verification against real MCP servers.
-- Wire the rest of the `request_manager` crate (admission control and the scheduler) into the host; the lifecycle and journal are wired since 0.15.5.
+- Wire admission control of the `request_manager` crate into the host; the lifecycle and journal (0.15.5) and the scheduler in `serve` are wired.

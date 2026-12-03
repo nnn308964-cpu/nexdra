@@ -1,6 +1,6 @@
 // Locating and calling the nexdra-host binary. Management commands print one JSON line; sessions stream lines.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,10 +28,40 @@ export type HostReply = { ok: boolean; line: HostLine | null; error: string };
  * a key without putting it on a command line. Errors come back as text, never thrown. */
 export function hostCall(args: string[], stdin?: string): HostReply {
   const r = spawnSync(hostBinary(), args, { encoding: "utf8", input: stdin, env: process.env, timeout: 120_000 });
-  const lines = (r.stdout ?? "").split("\n").map(parseLine).filter((x): x is HostLine => x !== null);
+  return toReply(r.status, r.stdout ?? "", r.stderr ?? "", r.error?.message);
+}
+
+function toReply(status: number | null, stdout: string, stderrText: string, spawnError?: string): HostReply {
+  const lines = stdout.split("\n").map(parseLine).filter((x): x is HostLine => x !== null);
   const err = lines.find((l) => l.type === "error");
-  const stderr = (r.stderr ?? "").trim();
-  const error = err ? String(err.message) : stderr || (r.error ? String(r.error.message) : "");
+  const stderr = stderrText.trim();
+  const error = err ? String(err.message) : stderr || spawnError || "";
   const line = lines.find((l) => l.type !== "error") ?? null;
-  return { ok: r.status === 0 && line !== null, line, error: r.status === 0 && line ? "" : error || `nexdra-host exited with status ${r.status}` };
+  return { ok: status === 0 && line !== null, line, error: status === 0 && line ? "" : error || `nexdra-host exited with status ${status}` };
+}
+
+/** Like `hostCall`, but does not block the interface while the host works (a model request can take minutes). Never throws. */
+export function hostCallAsync(args: string[], timeoutMs: number = 600_000): Promise<HostReply> {
+  return new Promise((resolve) => {
+    let bin: string;
+    try {
+      bin = hostBinary();
+    } catch (e) {
+      return resolve({ ok: false, line: null, error: String((e as Error).message) });
+    }
+    const child = spawn(bin, args, { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.stdout.on("data", (d) => (out += String(d)));
+    child.stderr.on("data", (d) => (err += String(d)));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ ok: false, line: null, error: String(e.message) });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(toReply(code, out, err));
+    });
+  });
 }

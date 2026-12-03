@@ -65,8 +65,9 @@ Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The conversation answers slowly or the model complains about length | The saved conversation has grown large | `/compact` shrinks it now. Nexdra also does it by itself at 95% of the model's context window; change that with `/compact auto <1-100>` or turn it off with `/compact auto off` |
-| "Conversation compacted ..." appeared | The automatic step ran | Older messages are now a short summary (the last two exchanges are unchanged). Memory and files were not touched. To keep full history, turn the automatic step off and use `/new` yourself |
+| The conversation answers slowly or the model complains about length | The saved conversation has grown large | `/compact` shrinks it now (the model writes a summary in a separate request). Nexdra also does it by itself at 95% of the model's context window; change that with `/compact auto <1-100>` or turn it off with `/compact auto off` |
+| "Conversation compacted ... summarized mechanically because the model could not do it" | The model's summary request failed (network, limit, model error); the reason is in the message | The conversation was still shrunk, with shortened questions and answers. A later `/compact` would summarise that mechanical text, so the older detail is already gone |
+| "Conversation compacted ..." appeared | The automatic step ran | Older messages are now a summary (the last two exchanges are unchanged). Memory and files were not touched. To keep full history, turn the automatic step off and use `/new` yourself |
 | `/compact` says "Nothing to compact" | The conversation has no more than two exchanges, or a summary would not be smaller | Nothing to do |
 
 ## Runs and results

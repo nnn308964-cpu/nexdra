@@ -3,7 +3,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { hostCall, type HostReply } from "./host.ts";
+import { hostCall, hostCallAsync, type HostReply } from "./host.ts";
 import { autoCommand, compactNow, type CompactTarget } from "./compact.ts";
 import { renderCommandError, renderDiff } from "./render.ts";
 import { MAX_RERUNS, nextArgs, offerFor, type Choice } from "./offers.ts";
@@ -591,11 +591,11 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
 
 /** The conversation to compact and the settings that decide when (shared by the classic prompt and the full-screen UI). */
 export function compactTarget(s: ReplState): CompactTarget {
-  return { resume: s.resume, state: s.state, config: s.config, prefs: prefsOf(s) };
+  return { resume: s.resume, state: s.state, config: s.config, prefs: prefsOf(s), setResume: (id) => void (s.resume = id) };
 }
 
 /** /compact: shrink the conversation now. /compact auto [<1-100>|on|off]: when it happens by itself (saved). */
-export function compactCommand(s: ReplState, d: Deps, arg: string): void {
+export async function compactCommand(s: ReplState, _d: Deps, arg: string): Promise<void> {
   const words = arg.trim().split(/\s+/);
   if (words[0]?.toLowerCase() === "auto") {
     const p = prefsOf(s);
@@ -607,7 +607,8 @@ export function compactCommand(s: ReplState, d: Deps, arg: string): void {
     return say(s, r.text);
   }
   if (arg.trim()) return say(s, "Usage: /compact | /compact auto [<1-100>|on|off]");
-  say(s, compactNow(compactTarget(s), d.hostCall, true) ?? "");
+  if (s.resume) say(s, "Asking the model to summarise this conversation (a separate request; it can take a little while)...");
+  say(s, (await compactNow(compactTarget(s), (a) => hostCallAsync(a), true)) ?? "");
 }
 
 export function activityCommand(s: ReplState, arg: string): void {
@@ -663,7 +664,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
   if (updating) return say(s, updating);
   if (!(await hasModel(s, d))) return say(s, "No model is selected yet. Add a provider with /provider, then choose a model with /models (or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL).");
   // A conversation that has grown large is compacted first (announced once, in one line), so the context does not fill up by surprise.
-  const compacted = compactNow(compactTarget(s), d.hostCall, false);
+  const compacted = await compactNow(compactTarget(s), (a) => hostCallAsync(a), false);
   if (compacted) say(s, compacted);
   // Without an explicit /allow or /mode the host applies the agent's own permission mode (ACS for a new agent).
   const hostArgs = chatHostArgs(s, prompt);
@@ -1176,7 +1177,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/narration": narrationCommand(s, arg); break;
     case "/view": viewCommand(s, arg); break;
     case "/deps": await depsCommand(s, d, arg); break;
-    case "/compact": compactCommand(s, d, arg); break;
+    case "/compact": await compactCommand(s, d, arg); break;
     case "/context": contextCommand(s, d, arg); break;
     case "/memory": memoryCommand(s, d, arg); break;
     case "/tokens": tokensCommand(s, arg); break;

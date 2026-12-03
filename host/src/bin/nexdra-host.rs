@@ -23,6 +23,19 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The interface of a request the host makes itself (summarising a conversation): nothing is shown and nothing can be approved.
+struct QuietUi;
+
+impl Ui for QuietUi {
+    fn emit(&self, _v: Value) {}
+    fn approve(&self, _ask: &ApprovalAsk) -> bool {
+        false
+    }
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
 /// A journal longer than this (in records) is compacted when `serve` starts, keeping the newest finished requests.
 const JOURNAL_COMPACT_AT: usize = 5000;
 const JOURNAL_KEEP_FINISHED: usize = 500;
@@ -517,6 +530,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             "authorize",
             "plan-only",
             "confirm",
+            "summarize",
         ]
         .contains(&k)
         {
@@ -548,6 +562,11 @@ fn lock_live(state: &Path) -> bool {
 }
 
 fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {
+    run_options_with(args, state, None)
+}
+
+/// The options of one request. `prompt_override` is for requests the host makes itself (summarising a conversation); otherwise `--prompt`.
+fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) -> Result<RunOptions, String> {
     let repo_root = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root).ok_or("cannot locate the Nexdra installation (set NEXDRA_HOME or --repo-root)")?;
     // Modes: dynamic (default) = read plus automatic, audited grants of WRITE/EXECUTE inside the workspace, asking for the
     // riskier categories; ask = read plus a question for WRITE/EXECUTE each time; read = read only, nothing can be requested.
@@ -576,7 +595,10 @@ fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {
         stream: !args.flag("no-stream"),
         repo_root,
         session_id: args.get("session").map(|s| s.to_string()),
-        prompt: args.get("prompt").ok_or("--prompt is required")?.to_string(),
+        prompt: match prompt_override {
+            Some(p) => p.to_string(),
+            None => args.get("prompt").ok_or("--prompt is required")?.to_string(),
+        },
         permission_mode: match args.get("permission-mode") {
             Some(m) => Some(nexdra_kernel::acs::PermissionMode::parse(m).ok_or_else(|| format!("unknown permission mode '{}': use acs, traditional or hybrid", m))?),
             None => None,
@@ -608,6 +630,7 @@ fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {
         register_models: args.all("register"),
         python: nexdra_host::pyfind::find_python(args.get("python")),
         allow_test_providers: args.flag("allow-test-providers"),
+        summarize: false,
     };
     Ok(opts)
 }
@@ -816,8 +839,53 @@ fn real_main() -> Result<(), String> {
                 }
                 (None, None) => None,
             };
-            let result = nexdra_host::compact::run(&state, id, keep, over)?;
-            out(&result.with("limit_tokens", over.map(|n| Value::Num(n as f64)).unwrap_or(Value::Null)).with("window_tokens", window.map(|n| Value::Num(n as f64)).unwrap_or(Value::Null)));
+            let limits =
+                |v: Value| v.with("limit_tokens", over.map(|n| Value::Num(n as f64)).unwrap_or(Value::Null)).with("window_tokens", window.map(|n| Value::Num(n as f64)).unwrap_or(Value::Null));
+            if !args.flag("summarize") {
+                out(&limits(nexdra_host::compact::run(&state, id, keep, over)?));
+                return Ok(());
+            }
+            // The summary is written by the model: one separate request, resumed on this conversation, with no tools and no memory work. When
+            // it fails, the mechanical summary is used instead and the reply says so.
+            if let Some(skip) = nexdra_host::compact::skip_reason(&state, id, keep, over)? {
+                out(&limits(skip));
+                return Ok(());
+            }
+            let mut opts = run_options_with(&args, state.clone(), Some(nexdra_host::compact::SUMMARIZE_PROMPT))?;
+            opts.summarize = true;
+            opts.resume = Some(id.to_string());
+            opts.max_steps = 3;
+            opts.require_plan = false;
+            opts.all_tools = false;
+            // The model must see the whole conversation it is asked to summarise, so the context budget follows the model's window.
+            if opts.context_tokens.is_none() {
+                let w = window.or_else(|| nexdra_host::compact::selected_window(args.get("config"), &state));
+                opts.context_tokens = w.map(|w| w / 100 * 85).filter(|n| *n > 24_000);
+            }
+            let attempt: Result<(String, String), String> = match run_session(opts, Arc::new(QuietUi)) {
+                Ok(r) if r.get("outcome").and_then(|o| o.as_str()) == Some("completed") => {
+                    let text = r.get("final_text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    let sid = r.get("session_id").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    if text.trim().chars().count() < 20 || sid.is_empty() {
+                        Err("the model returned no usable summary".to_string())
+                    } else {
+                        Ok((text, sid))
+                    }
+                }
+                Ok(r) => Err(format!("the summarising request ended with outcome '{}'", r.get("outcome").and_then(|o| o.as_str()).unwrap_or("unknown"))),
+                Err(e) => Err(e),
+            };
+            let reply = match attempt {
+                Ok((text, sid)) => match nexdra_host::compact::apply_summary(&state, &sid, &text, keep) {
+                    Ok(Some(v)) => v.with("method", Value::str("model")).with("session_id", Value::str(&sid)),
+                    Ok(None) => nexdra_host::compact::run(&state, id, keep, None)?
+                        .with("method", Value::str("mechanical"))
+                        .with("fallback_reason", Value::str("the model's summary would not make the conversation smaller")),
+                    Err(e) => nexdra_host::compact::run(&state, id, keep, None)?.with("method", Value::str("mechanical")).with("fallback_reason", Value::str(&e)),
+                },
+                Err(why) => nexdra_host::compact::run(&state, id, keep, None)?.with("method", Value::str("mechanical")).with("fallback_reason", Value::str(&why)),
+            };
+            out(&limits(reply));
             Ok(())
         }
         "toolmem" => {

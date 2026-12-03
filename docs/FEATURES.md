@@ -44,7 +44,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | Crash recovery | Tested | §19 |
 | Update system (`nexdra update`) | Tested with local archives and a mock GitHub API; one manual run against the real public repository (Windows); not run on Termux or Linux | §20 |
 | GitHub rate-limit countdown and retry | Tested (header parsing, stored state, a real local HTTP server); not seen against the real GitHub limit | §20 |
-| Conversation compaction (`/compact`, automatic at 95% of the model window) | Tested (TypeScript and Rust unit tests); mechanical summary, not model-written | §21 |
+| Conversation compaction (`/compact`, automatic at 95% of the model window) | Tested (TypeScript and Rust unit tests; an end-to-end test with a scripted model); summary written by the model, mechanical fallback | §21 |
 | Request lifecycle and journal | Tested (unit); compiled for ARM as a check, not run on a device | §22 |
 | Model registry background refresh and `/models status` | Tested (Python and TypeScript unit tests); not run against live providers by the maintainers | §1 |
 
@@ -240,18 +240,25 @@ even from a new process) (`update/tests/test_ratelimit.py`). **Not tested:** the
 
 ## 21. Conversation compaction
 
-`/compact` replaces everything older than the last two exchanges of the saved conversation by one summary message (`nexdra-host compact`,
-`host/src/compact.rs`); the interface (`interfaces/cli_typescript/compact.ts`) also runs it before a request when the saved conversation has reached
-95% of the selected model's context window (from the model registry; 16,000 tokens if the window is unknown). `/compact auto <1-100>|off|on` and the
-variables `NEXDRA_COMPACT_PERCENT` / `NEXDRA_COMPACT_AT_TOKENS` control it. It is local and deterministic (no model call, no cost, cannot fail on a
-provider), never touches memory, files or settings, and a second compaction carries the first summary forward. **Tested:** the decision logic
-(`interfaces/cli_typescript/test/compact.test.ts`) and the summary logic (Rust unit tests). **Limits:** the summary is mechanical - shortened questions
-and answers, not an understanding of them - so details of old messages are lost; the size is the same character-based estimate as everywhere
-(§7) and covers the saved conversation only, not the system prompt or tool descriptions; each request is also trimmed by the agent's own context budget.
+`/compact` replaces everything older than the last two exchanges of the saved conversation by one summary message. The summary is **written by the
+model**: `nexdra-host compact --summarize` makes one separate request resumed on the conversation (so the model sees all of it; the context budget for
+that request follows the model's window), with no tools, no plan, no memory lookup, no memory archive and no curator, and without recording or clearing
+an unfinished task. The older messages are then replaced by the model's text (at most 12,000 characters; the request itself is not kept) and the next
+request continues from the new session. The interface (`interfaces/cli_typescript/compact.ts`) also does this before a request when the saved
+conversation has reached 95% of the selected model's context window (from the model registry; 16,000 tokens if the window is unknown).
+`/compact auto <1-100>|off|on` and `NEXDRA_COMPACT_PERCENT` / `NEXDRA_COMPACT_AT_TOKENS` control it. If the model request fails or returns
+nothing usable, a mechanical summary (shortened questions and answers, no model call) is used and the message says so. It never touches memory, files
+or settings, and a later compaction carries the earlier summary forward as part of the conversation it summarises.
+**Tested:** the decision logic and messages (`interfaces/cli_typescript/test/compact.test.ts`), the summary logic (Rust unit tests), and an end-to-end
+test with the real host and a scripted model (`host/tests/compact_e2e.rs`: the summary is the model's text, the request itself is not kept, the latest
+exchange is kept word for word, nothing is requested below the limit). **Not tested:** a real provider, the failure fallback of the host with a failing
+model (the wording is tested), very long conversations. **Limits:** it costs tokens (the whole conversation is sent once); a model's summary can omit
+or distort details, and details of old messages are lost; the size is the character-based estimate of §7 and covers the saved conversation only; each
+request is also trimmed by the agent's own context budget.
 
 ## 22. Request lifecycle and journal
 
 Every request moves through recorded states (accepted, running, finished, failed, cancelled, ...) in a durable journal (`host/src/request_track.rs`
 using `runtime/request_manager`). A request that was running when Nexdra stopped is reported at the next start and is never run again by itself,
-because its tools may already have had effects. Admission control and the scheduler of the same crate are **not** used (one request at a time).
+because its tools may already have had effects. The scheduler (a queue with a limit on how many requests run at once, default 1) is used by `nexdra-host serve`; admission control (rate and concurrency permits per provider and account) of the same crate is **not** used.
 **Tested** in unit tests; compiled for ARM as a check; not run on a device.

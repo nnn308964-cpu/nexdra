@@ -23,7 +23,7 @@ baseline claims of its section A were re-checked against the source on 2026-11-2
 ## Wired into the host (0.15.5)
 The lifecycle (`StateStore`) and a durable `Journal` are used by `host/src/request_track.rs` for every request: states are recorded as the request
 moves, an interrupted request is reported at the next start and is never re-run by itself (its tools may already have had effects). Admission
-control, the scheduler and Module Protocol V2 below are still **not** used by the host. This was compiled by CI (Linux, and ARM as a compile check);
+control is still **not** used by the host (the scheduler and the V2 protocol are used by `nexdra-host serve`; the list below says what is not built). This was compiled by CI (Linux, and ARM as a compile check);
 it was not run on an Android device by the maintainers.
 
 ## Not built yet (in dependency order)

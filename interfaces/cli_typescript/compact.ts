@@ -23,14 +23,15 @@ export function compactPolicy(env: NodeJS.ProcessEnv = process.env, saved?: numb
   return pct === 0 ? null : { percent: Math.min(100, Math.max(1, Math.floor(pct))) };
 }
 
-export type CompactTarget = { resume?: string; state?: string; config?: string; prefs?: { compact?: number } };
-type Call = (args: string[]) => HostReply;
+export type CompactTarget = { resume?: string; state?: string; config?: string; prefs?: { compact?: number }; /** Called with the session the conversation continues from after a compaction (the model's summary request makes a new one). */ setResume?: (id: string) => void };
+type Call = (args: string[]) => HostReply | Promise<HostReply>;
 
 const n = (v: unknown): string => Number(v ?? 0).toLocaleString("en-US");
 
 function doneLine(l: Record<string, unknown>): string {
   const why = l.window_tokens ? ` at ${n(l.limit_tokens)} tokens, the limit set for a ${n(l.window_tokens)}-token window` : "";
-  return `Conversation compacted${why}: about ${n(l.tokens_before)} -> ${n(l.tokens_after)} tokens (${n(l.exchanges_summarized)} older exchange(s) summarized; the latest ones, your memory and your files are unchanged).`;
+  const how = l.method === "model" ? "summarized by the model in a separate request" : `summarized mechanically because the model could not do it${l.fallback_reason ? ` (${String(l.fallback_reason).slice(0, 160)})` : ""}`;
+  return `Conversation compacted${why}: about ${n(l.tokens_before)} -> ${n(l.tokens_after)} tokens (${n(l.exchanges_summarized)} older exchange(s) ${how}; the latest ones, your memory and your files are unchanged).`;
 }
 
 /** What /compact auto says. */
@@ -41,15 +42,20 @@ export function policyText(p: Policy | null): string {
 }
 
 /** Compacts the conversation the next request continues. `force` is the /compact command; otherwise only at the automatic limit. Returns the one line to show, or null. */
-export function compactNow(t: CompactTarget, call: Call, force: boolean, env: NodeJS.ProcessEnv = process.env): string | null {
+export async function compactNow(t: CompactTarget, call: Call, force: boolean, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   if (!t.resume) return force ? "There is no conversation to compact yet." : null;
   const policy = compactPolicy(env, t.prefs?.compact);
   if (!force && !policy) return null;
   const limit = force || !policy ? [] : policy.tokens ? ["--if-over", String(policy.tokens)] : ["--percent", String(policy.percent), "--fallback", String(FALLBACK_TOKENS)];
-  const args = ["compact", "--resume", t.resume, "--keep", String(DEFAULT_KEEP), ...limit, ...(t.state ? ["--state", t.state] : []), ...(t.config ? ["--config", t.config] : [])];
-  const r = call(args);
+  // `--summarize`: the summary is written by the model in one separate request (no tools, no memory work); the host falls back to a mechanical
+  // summary, and says so, when that request fails.
+  const args = ["compact", "--resume", t.resume, "--keep", String(DEFAULT_KEEP), "--summarize", ...limit, ...(t.state ? ["--state", t.state] : []), ...(t.config ? ["--config", t.config] : [])];
+  const r = await call(args);
   if (!r.ok || !r.line) return force ? `Could not compact: ${String(r.error || "the host did not answer")}` : null; // automatic: never in the way of the request
-  if (r.line.compacted === true) return doneLine(r.line);
+  if (r.line.compacted === true) {
+    if (typeof r.line.session_id === "string" && r.line.session_id) t.setResume?.(r.line.session_id);
+    return doneLine(r.line);
+  }
   return force ? `Nothing to compact: ${String(r.line.reason ?? "the conversation is already short")} (about ${n(r.line.tokens_before)} tokens).` : null;
 }
 

@@ -10,7 +10,7 @@ independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.
 ## New in this release (0.15.x)
 
 - **`/compact` and automatic compaction** at 95% of the selected model's context window (`/compact auto <1-100>|off` to change). Local, no model
-  call; the summary is mechanical (see [docs/FEATURES.md](docs/FEATURES.md) §21).
+  call to your provider: the model writes the summary in one separate request, with a mechanical fallback (see [docs/FEATURES.md](docs/FEATURES.md) §21).
 - **GitHub rate-limit countdown** for `nexdra update`: how long to wait and until when, remembered across restarts, no requests during the wait,
   `/update retry` ([docs/UPDATES.md](docs/UPDATES.md)). No background timer.
 - **One-step `/update`**, a persistent model registry with background refresh and `/models status`, a request lifecycle with a durable journal,
@@ -101,7 +101,7 @@ key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](do
 5. Windows and macOS: Not Tested. Linux ARM64: not run.
 6. Live-provider coverage is incomplete; MCP has only been tested against a mock server.
 7. No resource adapters; the network guard is not wired to anything.
-8. Of the `request_manager` crate only the lifecycle and journal are used by the host; admission control and the scheduler are not.
+8. Of the `request_manager` crate the host uses the lifecycle, the journal and (in `serve`) the scheduler; admission control is not used.
 9. The CI workflow in `.github` runs on every push, but its results are not all green (see [TEST_REPORT.md](TEST_REPORT.md)): the Windows job runs
    without the Rust host, so the tests that need the host fail there by design, and it is informational.
 10. First start builds `nexdra-host` from source (needs Rust and takes time, especially on phones).

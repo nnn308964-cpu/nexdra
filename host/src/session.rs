@@ -121,6 +121,10 @@ pub struct RunOptions {
     pub register_models: Vec<String>,
     pub python: String,
     pub allow_test_providers: bool,
+    /// A request that only asks the model to summarise the resumed conversation (`nexdra-host compact --summarize`). It runs like small talk
+    /// (no tools, no plan, no memory lookup) and leaves no trace beyond its own snapshot: nothing is archived into memory, the memory curator
+    /// does not run, and an unfinished task of the conversation is neither recorded nor cleared.
+    pub summarize: bool,
 }
 
 fn ev(bus: &EventBus, t: &str, p: Value) {
@@ -413,7 +417,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     let journal_dir = state_dir.join("journal").join(&session);
     nexdra_builtin_tools::journal::activate(&journal_dir)?;
     // A greeting needs no tools, no long working manual, no memory retrieval and no memory curator: it stays cheap and quiet.
-    let small_talk = crate::smalltalk::is_small_talk(&o.prompt);
+    let small_talk = crate::smalltalk::is_small_talk(&o.prompt) || o.summarize;
     let system_prompt = {
         let mut tools = exec.tool_ids();
         tools.push("task".to_string());
@@ -438,7 +442,11 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             .with("today", Value::str(&utc_date()))
             .with("max_steps", Value::Num(o.max_steps as f64));
         let mut text = String::new();
-        let parts: Vec<(&str, Option<Value>)> = if small_talk {
+        let parts: Vec<(&str, Option<Value>)> = if o.summarize {
+            text.push_str(crate::compact::SUMMARIZER_SYSTEM);
+            text.push_str("\n\n");
+            vec![]
+        } else if small_talk {
             text.push_str("You are Nexdra, a careful general-purpose assistant. The person is only greeting you or being polite: answer once, briefly, in their language. You have no tools for this message; if they ask for work in their next message you will have everything you need then.
 
 ");
@@ -685,6 +693,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             ),
             // Automatic: continuing a conversation whose last run did not finish (crash, kill, cancel, deadline) picks up its
             // contract where it stopped. A checkpoint older than a week is ignored, and a corrupt one is ignored, never fatal.
+            None if o.summarize => None,
             None => auto_checkpoint(&checkpoint_file).inspect(|_| ev(&bus, "agent.plan.resumed_automatically", Value::obj().with("conversation", Value::str(&checkpoint_key)))),
         },
         checkpoint_sink: Some(CheckpointSink({
@@ -780,7 +789,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // Everything ACS issued for this session ends with it (delegations are never kept for a later session).
     engine.acs_end_session(&session);
     // A run that reached its end has nothing to resume; one that was cut off keeps its checkpoint for the next turn.
-    if matches!(run.outcome, Outcome::Completed) {
+    if matches!(run.outcome, Outcome::Completed) && !o.summarize {
         let _ = std::fs::remove_file(&checkpoint_file);
     }
     let outcome = run.outcome.label();
@@ -789,7 +798,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // be continued later, even after Nexdra is restarted.
     let _ = crate::persist::save_tool_memory(&tool_memory_file, &run.tool_memory_state);
     let suspended = !matches!(run.outcome, Outcome::Completed);
-    if suspended {
+    if o.summarize {
+        // A summarising request is not the person's task: it must not record, resume or clear one.
+    } else if suspended {
         let reason = match &run.outcome {
             Outcome::MaxStepsReached => "it reached the step limit".to_string(),
             Outcome::DeadlineExceeded => "it reached the time limit".to_string(),
@@ -817,7 +828,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     } else {
         crate::persist::remove_task(&state_dir, &conversation);
     }
-    if let Some(m) = &memory_tool {
+    if let (Some(m), false) = (&memory_tool, o.summarize) {
         // The run's user/assistant messages go into the conversation archive; real provider token counts refit the estimator.
         // The transcript starts with earlier runs of this conversation (already archived); only this run's part is new.
         let start = run.transcript.iter().rposition(|x| x.get("role").and_then(|r| r.as_str()) == Some("user") && x.get("content").and_then(|c| c.as_str()) == Some(o.prompt.as_str()));
@@ -834,7 +845,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // The model is the author and librarian of memory: after a completed run it gets one bounded pass of its own, with only
     // the memory tool, to decide what to remember, link, correct, expire and summarise. It never sees tool outputs.
     if let (Some(m), Outcome::Completed) = (&memory_tool, &run.outcome) {
-        if m.autonomous && std::env::var("NEXDRA_MEMORY_CURATOR").map(|v| v != "off").unwrap_or(true) {
+        if m.autonomous && !o.summarize && std::env::var("NEXDRA_MEMORY_CURATOR").map(|v| v != "off").unwrap_or(true) {
             let start = run.transcript.iter().rposition(|x| x.get("role").and_then(|r| r.as_str()) == Some("user") && x.get("content").and_then(|c| c.as_str()) == Some(o.prompt.as_str()));
             let digest = start.map(|i| m.run_digest(&run.transcript[i..], 8000)).unwrap_or_default();
             // The curator's own text must never reach the person: it works silently. Streaming is switched off on the shared model client (its

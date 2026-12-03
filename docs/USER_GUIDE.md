@@ -39,10 +39,10 @@ If the model cannot use tools, mark it with `nexdra model select --provider P --
   recorded events; `/activity` shows live activity; `/context` shows where the context budget goes.
 - **Undoing.** `/rollback preview` then `/rollback` undoes the last request's changes made with the write tool. Changes made
   by shell commands are not covered.
-- **Long conversations.** `/compact` turns everything older than the last two exchanges into a short summary (on your device, no model
-  call). Nexdra does this by itself when the saved conversation reaches 95% of the selected model's context window and tells you in one
-  line; change the percentage with `/compact auto <1-100>` or turn it off with `/compact auto off`. The summary keeps what was asked and
-  roughly how it was answered, not the details; your memory and files are never touched.
+- **Long conversations.** `/compact` replaces everything older than the last two exchanges by a summary that the model writes in one separate
+  request (it costs tokens like any request; if it fails, a mechanical summary is used and you are told). Nexdra does this by itself when the saved conversation reaches 95% of the selected model's context window and tells you in one
+  line; change the percentage with `/compact auto <1-100>` or turn it off with `/compact auto off`. A summary keeps the main points, not every detail, and a model can
+  get a detail wrong; your memory and files are never touched.
 - **Updating.** `/update` checks and asks before installing. If GitHub rate-limits the check it tells you how long to wait (`/update status`,
   `/update retry`; see [UPDATES.md](UPDATES.md)).
 - **Resuming.** `/conversations` and `/resume` continue an earlier conversation; `nexdra run --resume SESSION` does so from
