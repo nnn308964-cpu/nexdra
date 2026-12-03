@@ -193,7 +193,8 @@ mod tests {
     fn tool_memory_round_trips_and_a_damaged_file_is_just_empty() {
         let d = temp("toolmem");
         let f = tool_memory_file(&d, "conv/1");
-        let refs = vec![SavedRef { meta: RefMeta { tool_id: "read".into(), name: "read".into(), purpose: "p".into(), signature: "path".into(), schema_fingerprint: "f".into() }, uses: 3, last_used: 7 }];
+        let refs =
+            vec![SavedRef { meta: RefMeta { tool_id: "read".into(), name: "read".into(), purpose: "p".into(), signature: "path".into(), schema_fingerprint: "f".into() }, uses: 3, last_used: 7 }];
         save_tool_memory(&f, &refs).unwrap();
         assert_eq!(load_tool_memory(&f), refs);
         std::fs::write(&f, "{broken").unwrap();
@@ -205,7 +206,19 @@ mod tests {
     fn a_suspended_task_is_found_after_a_restart_and_can_be_removed() {
         let d = temp("task");
         assert!(latest_task(&d).is_none());
-        let t = SuspendedTask { conversation: "c1", session: "s1", objective: "build the site", status: "SUSPENDED", reason: "step budget", steps: 50, tools_run: vec![("write".into(), "ok".into())], unverified: vec![], input_tokens: 10, output_tokens: 5, models: vec!["m".into()] };
+        let t = SuspendedTask {
+            conversation: "c1",
+            session: "s1",
+            objective: "build the site",
+            status: "SUSPENDED",
+            reason: "step budget",
+            steps: 50,
+            tools_run: vec![("write".into(), "ok".into())],
+            unverified: vec![],
+            input_tokens: 10,
+            output_tokens: 5,
+            models: vec!["m".into()],
+        };
         write_task(&d, &t).unwrap();
         let v = latest_task(&d).unwrap();
         assert_eq!(v.get("objective").and_then(|x| x.as_str()), Some("build the site"));

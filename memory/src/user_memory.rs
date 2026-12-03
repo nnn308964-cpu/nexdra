@@ -149,17 +149,15 @@ pub fn looks_secret(text: &str) -> bool {
 pub fn detect_explicit(text: &str) -> Option<(Scope, String, String)> {
     let t = text.trim();
     let lower = t.to_lowercase();
-    let after = ["remember that ", "remember: ", "remember ", "please remember ", "تذكر أن ", "تذكر ان ", "تذكر ", "اتذكر ", "احفظ "]
-        .iter()
-        .find(|p| lower.starts_with(*p))
-        .map(|p| p.len())?;
+    let after = ["remember that ", "remember: ", "remember ", "please remember ", "تذكر أن ", "تذكر ان ", "تذكر ", "اتذكر ", "احفظ "].iter().find(|p| lower.starts_with(*p)).map(|p| p.len())?;
     // `lower` and `t` have the same byte layout for the ASCII prefixes; for Arabic prefixes compare by chars.
     let rest: String = if t.is_char_boundary(after) { t[after..].trim().to_string() } else { String::new() };
     if rest.is_empty() {
         return None;
     }
     let rl = rest.to_lowercase();
-    for (prefix, key) in [("my name is ", "name"), ("i am called ", "name"), ("call me ", "name"), ("اسمي ", "name"), ("my favorite language is ", "favorite_language"), ("i prefer ", "preference")] {
+    for (prefix, key) in [("my name is ", "name"), ("i am called ", "name"), ("call me ", "name"), ("اسمي ", "name"), ("my favorite language is ", "favorite_language"), ("i prefer ", "preference")]
+    {
         if rl.starts_with(prefix) {
             let v = rest.get(prefix.len()..).unwrap_or("").trim().trim_end_matches('.').to_string();
             if !v.is_empty() {

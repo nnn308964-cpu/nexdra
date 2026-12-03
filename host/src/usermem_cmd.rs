@@ -58,10 +58,15 @@ pub fn usermem_command(sub: &str, state_dir: &Path, i: &UserMemInput) -> Result<
                 .with("episodic", Value::Num(count(Scope::Episodic)))
                 .with("rejected_on_load", Value::Num(mem.rejected_on_load as f64)))
         }
-        "list" => Ok(Value::obj().with("type", Value::str("usermem")).with("op", Value::str("list")).with("facts", Value::Arr(mem.list(scope, project.as_deref()).into_iter().map(fact_json).collect()))),
+        "list" => {
+            Ok(Value::obj().with("type", Value::str("usermem")).with("op", Value::str("list")).with("facts", Value::Arr(mem.list(scope, project.as_deref()).into_iter().map(fact_json).collect())))
+        }
         "search" => {
             let q = i.query.clone().ok_or("--query is required")?;
-            Ok(Value::obj().with("type", Value::str("usermem")).with("op", Value::str("search")).with("facts", Value::Arr(mem.search(&q, scope, project.as_deref()).into_iter().map(fact_json).collect())))
+            Ok(Value::obj()
+                .with("type", Value::str("usermem"))
+                .with("op", Value::str("search"))
+                .with("facts", Value::Arr(mem.search(&q, scope, project.as_deref()).into_iter().map(fact_json).collect())))
         }
         "add" => {
             let text = i.text.clone().ok_or("--text is required")?;

@@ -858,7 +858,14 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             Value::Arr(
                 run.usage_by_model
                     .iter()
-                    .map(|u| Value::obj().with("model", Value::str(&u.0)).with("input", Value::Num(u.1 as f64)).with("output", Value::Num(u.2 as f64)).with("responses", Value::Num(u.3 as f64)).with("unreported", Value::Num(u.4 as f64)))
+                    .map(|u| {
+                        Value::obj()
+                            .with("model", Value::str(&u.0))
+                            .with("input", Value::Num(u.1 as f64))
+                            .with("output", Value::Num(u.2 as f64))
+                            .with("responses", Value::Num(u.3 as f64))
+                            .with("unreported", Value::Num(u.4 as f64))
+                    })
                     .collect(),
             ),
         )
@@ -961,15 +968,23 @@ fn persistent_memory_section(state_dir: &std::path::Path, workspace: &std::path:
         let proj = if scope == Scope::Project { project.as_deref() } else { None };
         let (status, _) = mem.save(scope, proj, &key, &value, "explicit_user_instruction");
         let verdict = match &status {
-            Status::Saved | Status::Updated | Status::Unchanged => format!("The runtime verified a durable write to the persistent memory on disk ({}): {} = {}. It will be available in future conversations. You may confirm this to the person.", status.label(), key.replace('_', " "), value),
+            Status::Saved | Status::Updated | Status::Unchanged => format!(
+                "The runtime verified a durable write to the persistent memory on disk ({}): {} = {}. It will be available in future conversations. You may confirm this to the person.",
+                status.label(),
+                key.replace('_', " "),
+                value
+            ),
             Status::Disabled => "Persistent memory is turned off, so NOTHING was saved. Tell the person it is disabled; do not claim it was remembered.".to_string(),
             Status::Refused(why) => format!("The runtime did NOT save this: {}. Tell the person; do not claim it was remembered.", why),
             Status::Failed(e) => format!("The runtime could NOT write the persistent memory ({}). Tell the person it was not saved; do not claim it was remembered.", e),
         };
-        out.push_str(&format!("
+        out.push_str(&format!(
+            "
 # Memory request (decided by the runtime)
 {}
-", verdict));
+",
+            verdict
+        ));
     }
     let ctx = mem.retrieve_for_context(prompt, project.as_deref(), 2000);
     if !ctx.is_empty() {
@@ -977,9 +992,11 @@ fn persistent_memory_section(state_dir: &std::path::Path, workspace: &std::path:
         out.push_str(&ctx);
     }
     if !out.is_empty() {
-        out.push_str("
+        out.push_str(
+            "
 Memory bookkeeping is internal: never write messages such as \"nothing worth storing\" to the person.
-");
+",
+        );
     }
     out
 }

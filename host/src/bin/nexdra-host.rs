@@ -811,7 +811,8 @@ fn real_main() -> Result<(), String> {
         }
         "usermem" => {
             let g = |k: &str| args.get(k).map(String::from);
-            let input = nexdra_host::usermem_cmd::UserMemInput { text: g("text"), id: g("id"), query: g("query"), scope: g("scope"), project: g("project"), file: g("file"), confirm: args.flag("confirm") };
+            let input =
+                nexdra_host::usermem_cmd::UserMemInput { text: g("text"), id: g("id"), query: g("query"), scope: g("scope"), project: g("project"), file: g("file"), confirm: args.flag("confirm") };
             out(&nexdra_host::usermem_cmd::usermem_command(sub, &state, &input)?);
             Ok(())
         }

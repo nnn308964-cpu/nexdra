@@ -677,12 +677,7 @@ impl Agent {
     fn note_dispatch(&self, mem: &mut SessionToolMemory, c: &ToolCall) {
         if mem.lookup(&c.tool_id).is_none() {
             if let Some(spec) = self.exec.spec_of(&c.tool_id) {
-                let signature = spec
-                    .input_schema
-                    .get("properties")
-                    .and_then(|p| p.as_object())
-                    .map(|m| m.keys().cloned().collect::<Vec<_>>().join(", "))
-                    .unwrap_or_default();
+                let signature = spec.input_schema.get("properties").and_then(|p| p.as_object()).map(|m| m.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default();
                 mem.register(RefMeta {
                     tool_id: spec.id.clone(),
                     name: spec.name.clone(),
@@ -1050,9 +1045,13 @@ impl Agent {
                     }
                 }
                 if reply.finish_reason == "length" && !text.trim().is_empty() {
-                    text = format!("{}
+                    text = format!(
+                        "{}
 
-[Harness notice: this answer was cut off by the model's output limit after {} continuation(s) and is incomplete.]", text.trim_end(), continuations);
+[Harness notice: this answer was cut off by the model's output limit after {} continuation(s) and is incomplete.]",
+                        text.trim_end(),
+                        continuations
+                    );
                     self.emit(&run_id, "agent.output.truncated_final", Value::obj().with("continuations", Value::Num(continuations as f64)));
                 }
                 run.transcript.push(message("assistant", &text));
