@@ -901,8 +901,10 @@ mod tests {
 /// NEXDRA_NO_MEMORY=1 turns it off. The store lives in the state directory, not in the working directory.
 fn persistent_memory_section(state_dir: &std::path::Path, workspace: &std::path::Path, prompt: &str) -> String {
     use nexdra_memory::user_memory::{detect_explicit, Scope, Status, UserMemory};
-    let mut mem = UserMemory::open(&state_dir.join("user_memory").join("memory.jsonl"));
-    mem.enabled = std::env::var("NEXDRA_NO_MEMORY").map(|v| v.is_empty() || v == "0").unwrap_or(true);
+    let mut mem = UserMemory::open_in(&state_dir.join("user_memory"));
+    if std::env::var("NEXDRA_NO_MEMORY").is_ok_and(|v| !v.is_empty() && v != "0") {
+        mem.enabled = false;
+    }
     let project = workspace.file_name().map(|n| n.to_string_lossy().to_string());
     let mut out = String::new();
     if let Some((scope, key, value)) = detect_explicit(prompt) {

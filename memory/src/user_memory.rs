@@ -181,6 +181,31 @@ pub struct UserMemory {
 }
 
 impl UserMemory {
+    /// Opens the memory kept in `dir` (file `memory.jsonl`). It is switched off while the file `disabled` exists there.
+    pub fn open_in(dir: &Path) -> UserMemory {
+        let mut m = UserMemory::open(&dir.join("memory.jsonl"));
+        m.enabled = !dir.join("disabled").exists();
+        m
+    }
+
+    /// Turns saving and retrieval on or off for everything that opens this directory. Stored facts are kept.
+    pub fn set_enabled_in(dir: &Path, on: bool) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let marker = dir.join("disabled");
+        if on {
+            if marker.exists() {
+                std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        } else {
+            std::fs::write(&marker, b"off\n").map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Opens (or starts) the memory file. A missing file is an empty memory; bad lines are set aside.
     pub fn open(path: &Path) -> UserMemory {
         let mut facts = Vec::new();

@@ -516,6 +516,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             "force",
             "authorize",
             "plan-only",
+            "confirm",
         ]
         .contains(&k)
         {
@@ -614,7 +615,7 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network")
+    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "usermem")
         || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -790,6 +791,12 @@ fn real_main() -> Result<(), String> {
                 .with("type", Value::str("config_repaired"))
                 .with("changes", list)
                 .with("note", Value::str(if lines.is_empty() { "nothing was damaged" } else { "damaged files were kept next to the originals with a .broken-<time> suffix" })));
+            Ok(())
+        }
+        "usermem" => {
+            let g = |k: &str| args.get(k).map(String::from);
+            let input = nexdra_host::usermem_cmd::UserMemInput { text: g("text"), id: g("id"), query: g("query"), scope: g("scope"), project: g("project"), file: g("file"), confirm: args.flag("confirm") };
+            out(&nexdra_host::usermem_cmd::usermem_command(sub, &state, &input)?);
             Ok(())
         }
         "network" => {
