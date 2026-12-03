@@ -1,4 +1,4 @@
-# Test report — Nexdra 0.13.0 (Alpha)
+# Test report — Nexdra (Alpha, current release)
 
 Results are kept in four separate groups: **Passed**, **Failed**, **Skipped**, **Not Tested**. Nothing is counted as passed
 that was not run. Earlier per-version test notes were condensed into this report; the development history is in

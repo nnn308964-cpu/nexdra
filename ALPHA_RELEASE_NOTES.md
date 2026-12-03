@@ -1,6 +1,6 @@
 # Nexdra — Alpha Release Notes (current release)
 
-**Release:** the version in `VERSION`, channel **Alpha** (archive `nexdra-<version>-alpha.zip`). The authoritative version is the `VERSION`
+**Release:** the version in `VERSION`, channel **Alpha** (archive `nexdra-<version>.zip`, built by `scripts/release_build.sh` from `VERSION`). The authoritative version is the `VERSION`
 file; `nexdra version` prints it. Internal component versions (crate manifests, protocol and contract versions) are
 independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.md).
 
@@ -15,7 +15,7 @@ independent of it where documented. Test evidence: [TEST_REPORT.md](TEST_REPORT.
   one. See [docs/UPDATES.md](docs/UPDATES.md). *Tested with local archives, a mock GitHub API and a real hand-over between two updater
   versions; not run on Termux or Linux.*
 
-## New in 0.14.0
+## Earlier: new in 0.14.0
 
 - **Update system** (`nexdra update`, `/update`): updates the harness from a GitHub repository without git, changing only system files, never
   yours; backup, rollback and crash recovery; follow your own fork with `update source set`. Guide: [docs/UPDATES.md](docs/UPDATES.md).

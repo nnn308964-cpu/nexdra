@@ -76,7 +76,7 @@ environments and what each status rests on are in [TEST_REPORT.md](TEST_REPORT.m
 Full instructions, including Android/Termux: [docs/INSTALLATION.md](docs/INSTALLATION.md). In short:
 
 ```sh
-unzip nexdra-<version>-alpha.zip && cd nexdra-<version>
+unzip nexdra-<version>.zip && cd nexdra-<version>
 sh START-NEXDRA-UNIX.sh        # or: sh nexdra   (builds on first use, then starts)
 ```
 

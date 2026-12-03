@@ -25,7 +25,7 @@ No Nexdra component downloads anything on its own. The one exception is the upda
 ### 2.1 Run from the package (portable or installed)
 
 ```sh
-unzip nexdra-<version>-alpha.zip
+unzip nexdra-<version>.zip
 cd nexdra-<version>
 sh START-NEXDRA-UNIX.sh          # equivalent shorter form: sh nexdra
 ```
@@ -80,7 +80,7 @@ Android's shared storage (`/sdcard`, `/storage/emulated/0`, `~/storage/...`) is 
 and no file locks. Prefer unpacking into Termux's private home:
 
 ```sh
-cd ~ && unzip /sdcard/Download/nexdra-<version>-alpha.zip && cd nexdra-<version>
+cd ~ && unzip /sdcard/Download/nexdra-<version>.zip && cd nexdra-<version>
 sh nexdra
 ```
 
