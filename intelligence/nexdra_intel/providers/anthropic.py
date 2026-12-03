@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 from typing import Iterator, List
 
 from .. import http
@@ -175,10 +176,19 @@ class AnthropicProvider(Provider):
         yield StreamEvent("done", finish_reason=finish)
 
     def list_models(self) -> List[ModelInfo]:
-        obj = http.request_json("GET", f"{self.base_url}/v1/models", self._headers(), None, 15.0, self.name, (self._key(),))
-        data = obj.get("data")
-        if not isinstance(data, list):
-            raise ProviderError(ErrorKind.BAD_RESPONSE, "model list has no data array", self.name)
+        # The endpoint pages (20 models by default): ask for the largest page and follow `after_id` while `has_more`.
+        data: list = []
+        after = ""
+        for _ in range(20):
+            q = "?limit=1000" + (f"&after_id={urllib.parse.quote(after)}" if after else "")
+            obj = http.request_json("GET", f"{self.base_url}/v1/models{q}", self._headers(), None, 30.0, self.name, (self._key(),))
+            page = obj.get("data")
+            if not isinstance(page, list):
+                raise ProviderError(ErrorKind.BAD_RESPONSE, "model list has no data array", self.name)
+            data.extend(page)
+            after = str(obj.get("last_id") or "")
+            if not obj.get("has_more") or not after:
+                break
         out = []
         for m in data:
             if not isinstance(m, dict) or not m.get("id"):

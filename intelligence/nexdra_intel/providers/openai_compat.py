@@ -219,14 +219,24 @@ class OpenAICompatProvider(Provider):
         yield StreamEvent("done", finish_reason=finish or "stop")
 
     def list_models(self) -> List[ModelInfo]:
-        obj = http.request_json("GET", f"{self.base_url}/models", self._headers(), None, 15.0, self.name, (self._key(),))
+        obj = http.request_json("GET", f"{self.base_url}/models", self._headers(), None, 30.0, self.name, (self._key(),), list_ok=True)
+        # The OpenAI shape is {"data": [...]}; other servers use {"models": [...]} or a bare array, and name the id
+        # "id", "model" or "name". Each is accepted so a working endpoint is not reported as having no models.
         data = obj.get("data")
+        if not isinstance(data, list):
+            data = obj.get("models")
         if not isinstance(data, list):
             raise ProviderError(ErrorKind.BAD_RESPONSE, "model list has no data array", self.name)
         out = []
         for m in data:
-            if not isinstance(m, dict) or not m.get("id"):
+            if isinstance(m, str) and m:
+                m = {"id": m}
+            if not isinstance(m, dict):
                 continue
+            ident = m.get("id") or m.get("model") or m.get("name")
+            if not ident:
+                continue
+            m = {**m, "id": ident}
             x: dict = {}
             if isinstance(m.get("created"), int) and not isinstance(m.get("created"), bool) and m["created"] > 0:
                 x["created"] = float(m["created"])

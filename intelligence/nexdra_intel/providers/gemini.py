@@ -259,7 +259,7 @@ class GeminiProvider(Provider):
         token = ""
         for _ in range(10):  # bounded paging
             q = "?pageSize=1000" + (f"&pageToken={urllib.parse.quote(token)}" if token else "")
-            obj = http.request_json("GET", f"{self.base_url}/v1beta/models{q}", self._headers(), None, 15.0, self.name,
+            obj = http.request_json("GET", f"{self.base_url}/v1beta/models{q}", self._headers(), None, 30.0, self.name,
                                     (self._key(),))
             models = obj.get("models")
             if not isinstance(models, list):

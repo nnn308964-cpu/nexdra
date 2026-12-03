@@ -19,7 +19,7 @@ class OpenRouterProvider(OpenAICompatProvider):
         return {**super()._headers(), **self.ATTRIBUTION}
 
     def list_models(self) -> List[ModelInfo]:
-        obj = http.request_json("GET", f"{self.base_url}/models", self._headers(), None, 20.0, self.name, (self._key(),))
+        obj = http.request_json("GET", f"{self.base_url}/models", self._headers(), None, 30.0, self.name, (self._key(),))
         data = obj.get("data")
         if not isinstance(data, list):
             raise ProviderError(ErrorKind.BAD_RESPONSE, "model list has no data array", self.name)

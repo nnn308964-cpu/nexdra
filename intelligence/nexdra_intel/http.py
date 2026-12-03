@@ -160,7 +160,7 @@ def _open(method, url, headers, body, timeout, provider, secrets, cancel):
 
 
 def request_json(method: str, url: str, headers: dict, body, timeout: float, provider: str,
-                 secrets=(), cancel: Optional[Cancellation] = None) -> dict:
+                 secrets=(), cancel: Optional[Cancellation] = None, list_ok: bool = False) -> dict:
     resp = _open(method, url, headers, body, timeout, provider, secrets, cancel)
     w = _Watcher(resp, cancel)
     try:
@@ -180,6 +180,8 @@ def request_json(method: str, url: str, headers: dict, body, timeout: float, pro
         obj = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         raise ProviderError(ErrorKind.BAD_RESPONSE, "response is not valid JSON", provider) from None
+    if list_ok and isinstance(obj, list):
+        return {"data": obj}  # some servers answer a model list with a bare array
     if not isinstance(obj, dict):
         raise ProviderError(ErrorKind.BAD_RESPONSE, "response is not a JSON object", provider)
     return obj
