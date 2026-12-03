@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   full-check:
@@ -10,26 +11,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install the pinned Rust toolchain
-        run: |
-          v=$(tr -d '[:space:]' < TESTED_RUST_VERSION)
-          # The pinned compiler is preferred; if it cannot be installed, stable is used and check.sh reports clippy leniently.
-          if ! rustup toolchain install "$v" --profile minimal --component rustfmt clippy; then
-            echo "pinned $v unavailable, using stable"
-            rustup toolchain install stable --profile minimal --component rustfmt clippy
-            v=stable
-          fi
-          rustup default "$v"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install Rust
+        run: |
+          v=$(tr -d '[:space:]' < TESTED_RUST_VERSION)
+          echo "pinned: '$v'"
+          rustup --version || true
+          if ! bash .github/ci_run.sh rustup toolchain install "$v" --profile minimal --component rustfmt --component clippy; then
+            echo "pinned toolchain unavailable, using stable"
+            bash .github/ci_run.sh rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+            v=stable
+          fi
+          rustup default "$v"
+          rustc --version
       - name: scripts/check.sh
-        run: bash scripts/check.sh
+        run: bash .github/ci_run.sh bash scripts/check.sh
 
-  cli-windows:
-    name: CLI tests (Windows)
-    runs-on: windows-latest
-    continue-on-error: true # the CLI tests are not yet verified on Windows; results are informational
+  cli-tests:
+    name: CLI tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true # not yet verified on every platform; results are informational
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,4 +44,4 @@ jobs:
           node-version: 22
       - name: CLI tests
         shell: bash
-        run: node --test interfaces/cli_typescript/test/*.test.ts
+        run: bash .github/ci_run.sh node --test interfaces/cli_typescript/test/cli.test.ts interfaces/cli_typescript/test/tui.test.ts interfaces/cli_typescript/test/repl.test.ts interfaces/cli_typescript/test/history.test.ts interfaces/cli_typescript/test/e2e.test.ts interfaces/cli_typescript/test/status.test.ts interfaces/cli_typescript/test/wrapper.test.ts interfaces/cli_typescript/test/depsui.test.ts interfaces/cli_typescript/test/activity.test.ts interfaces/cli_typescript/test/protocolv2.test.ts interfaces/cli_typescript/test/serveclient.test.ts interfaces/cli_typescript/test/ui.test.ts interfaces/cli_typescript/test/workspace.test.ts interfaces/cli_typescript/test/narration.test.ts
