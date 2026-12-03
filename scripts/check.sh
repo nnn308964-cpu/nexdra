@@ -17,7 +17,7 @@ if command -v findmnt >/dev/null 2>&1 && findmnt -no OPTIONS -T "$here_dir" 2>/d
   printf 'WARNING: %s is on a filesystem mounted noexec (typical of Android shared storage); test binaries will fail with "Permission denied". Copy the project to a normal directory (e.g. ~/) and run again.\n' "$here_dir"
 fi
 if ! node --version >/dev/null 2>&1; then printf 'WARNING: node does not run here (%s). On Termux a library error such as libicui18n.so means node and its libraries are out of step: run `pkg upgrade` (or reinstall nodejs).\n' "$(node --version 2>&1 | head -1)"; fi
-step() { local name="$1"; shift; printf '== %s\n' "$name"; if "$@"; then printf '   ok\n'; else printf '   FAILED: %s\n' "$name"; fail=1; fi; }
+step() { local name="$1"; shift; printf '== %s\n' "$name"; local log; log=$(mktemp); if "$@" >"$log" 2>&1; then cat "$log"; printf '   ok\n'; else cat "$log"; printf '   FAILED: %s\n' "$name"; if [ -n "${GITHUB_ACTIONS:-}" ]; then printf '::error title=check.sh step failed - %s::%s\n' "$name" "$(tail -n 30 "$log" | tr '\012' '|' | sed 's/%/%25/g' | cut -c1-1500)"; fi; fail=1; fi; rm -f "$log"; }
 
 step "rust formatting"        cargo fmt --all -- --check
 step "rust build"            cargo build --workspace --all-targets
