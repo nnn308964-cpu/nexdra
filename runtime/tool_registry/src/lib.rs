@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod classify;
 mod executor;
 pub mod schema;
+pub mod session_memory;
 pub mod streaming;
 pub mod tool;
 
