@@ -126,6 +126,11 @@ class Module:
             elif method in self._handlers:
                 try:
                     result = self._handlers[method](params)
+                    size = len(encode({"kind": "response", "id": mid, "result": result}).encode("utf-8"))
+                    if size > MAX_MESSAGE_BYTES:
+                        # The host refuses a line above the limit and drops the connection; say so in a way it can show.
+                        self._error(mid, "response_too_large", "the result is %d bytes and one message may not exceed %d; ask for less (a filter, a provider, a limit)" % (size, MAX_MESSAGE_BYTES))
+                        continue
                     self._write({"kind": "response", "id": mid, "result": result})
                 except Exception as e:  # handler failures are reported, never crash the loop
                     self._error(mid, "handler_error", "%s: %s" % (type(e).__name__, e))
