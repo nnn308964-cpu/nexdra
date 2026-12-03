@@ -5,6 +5,8 @@ Status: Alpha 0.13.0. Every schema below is taken from the code that validates i
 files that ship in the repository and are exercised by the test suite. Examples marked *illustrative* follow the schema but
 are not shipped or run by the tests.
 
+For a step-by-step guide to creating MCP servers, skills, tools and hooks (and the `/mcp`, `/extensions` and `/skills` commands), see [CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md).
+
 Nothing an extension ships can grant permissions. Every tool call, from any source, passes the permission engine
 ([MODES.md](MODES.md), [SECURITY.md](../SECURITY.md)).
 
@@ -16,7 +18,7 @@ Nothing an extension ships can grant permissions. Every tool call, from any sour
 | Feature package | Directory with `feature.json` bundling skills, workflows, agents | No | Implemented, tested |
 | Tool extension | Process + `extension.json`, protocol v1 | Yes | Implemented, tested (fixtures) |
 | Hook extension | Process + `extension.json`, protocol v1 | Yes | Implemented, tested (fixtures) |
-| MCP server | Declared in `extension.json` (`type: mcp`) | Yes | Experimental: tested against a mock server only |
+| MCP server | Declared in `extension.json` (`type: mcp`) | Yes | Experimental: tested against a mock server and one scaffolded server on Windows |
 | Resources (RAL) | Registry, vault, adapters | — | Partially implemented: no adapters ship |
 
 ## 1. Skills
@@ -163,7 +165,9 @@ Declared in `extension.json` with `type: mcp` (*from a test fixture*, `mockmcp`)
 ```
 
 The host starts the server only after authorisation; its tools are assumed to need the categories you declared and are
-assumed worst-case for side effects. **Tested against a mock server only**; no real MCP server has been verified.
+assumed worst-case for side effects. An optional `mcp.env` lists the NAMES of environment variables the server needs (values come
+from the host environment, never from the manifest). **Tested against a mock server and one scaffolded server; no real third-party
+MCP server has been verified.** See [CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md) for GitHub and the catalog.
 
 ## 8. Resources and the capability catalogue
 

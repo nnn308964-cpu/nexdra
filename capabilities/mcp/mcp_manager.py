@@ -432,7 +432,7 @@ def main(argv):
     except ManagerError as e:
         print(json.dumps({"error": str(e)}))
         return 1
-    print(json.dumps(res, ensure_ascii=False))
+    print(json.dumps(res))  # ASCII-escaped: a Windows console in cp1252 cannot print every application name
     return 0
 
 

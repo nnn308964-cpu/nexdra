@@ -14,6 +14,7 @@ import type { HostLine } from "./render.ts";
 import { ActivityMonitor } from "./activity.ts";
 import { VIEWS, loadPrefs, savePrefs, type Prefs, type View } from "./prefs.ts";
 import { appendHistory } from "./history.ts";
+import { extensionsCommand, mcpCommand, skillsCommand } from "./extmgr.ts";
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -41,6 +42,9 @@ export const COMMANDS: Command[] = [
   { name: "/activity", description: "What the agent is doing: /activity, /activity on|off, /activity clear", takesArgs: true },
   { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
   { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
+  { name: "/mcp", description: "MCP servers: /mcp, /mcp catalog, /mcp suggest <task>, /mcp add <id>, /mcp remove <id>, /mcp new <id> <purpose>", takesArgs: true },
+  { name: "/extensions", description: "Installed extensions, MCP servers and skills; /extensions apps lists the applications on this device", takesArgs: true },
+  { name: "/skills", description: "Skills (guidance text): /skills, /skills new <name> <description> -- <text>", takesArgs: true },
   { name: "/tokens", description: "Token usage of the last request (provider-reported): /tokens, /tokens on|off", takesArgs: true },
   { name: "/budget", description: "Optional hard token limit per request: /budget, /budget configure <tokens>|off", takesArgs: true },
   { name: "/execution", description: "The last request's outcome: /execution status|resume|stop", takesArgs: true },
@@ -1086,6 +1090,9 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/context": contextCommand(s, d, arg); break;
     case "/memory": memoryCommand(s, d, arg); break;
     case "/tokens": tokensCommand(s, arg); break;
+    case "/mcp": mcpCommand((t) => say(s, t), arg); break;
+    case "/extensions": extensionsCommand((t) => say(s, t), arg); break;
+    case "/skills": skillsCommand((t) => say(s, t), arg); break;
     case "/budget": budgetCommand(s, arg); break;
     case "/tools": toolsCommand(s, arg, d); break;
     case "/execution": await executionCommand(s, d, arg); break;

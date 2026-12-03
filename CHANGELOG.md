@@ -16,6 +16,8 @@ Written without a Rust toolchain on the author's machine: the Rust changes below
 - `session_memory.rs`: ten-slot Session Tool Reference Memory (LFU, LRU tie-break), filled during a run and reported as `tool_memory`.
 - `user_memory.rs` + `nexdra-host usermem`: persistent memory with atomic writes, explicit-save detection, secret refusal,
   relevant retrieval into the system prompt before the first reply, export/import.
+- MCP: catalog (GitHub and others, unverified), `/mcp`, `/extensions`, `/skills` commands and the same abilities as model tools (bundled `nexdra-mcp-manager`), custom server scaffolding, `mcp.env` variable names, extensions loaded from `<config>/extensions` without a flag, device application listing (read-only), `docs/CREATING_EXTENSIONS.md`.
+- Fixed: the MCP adapter did not run on Windows (`select` on a pipe); `python3` was assumed for every extension and for model discovery (a Microsoft Store stub on Windows); model discovery failed with `protocol violation: line too long` for catalogues as large as OpenRouter's, and ignored bare-array/`models`-key lists and Anthropic's later pages.
 - Not done yet: durable checkpoint/resume across restarts, plan-adherence changes beyond the existing controller, session
   persistence of the tool memory across requests, full-screen workspace use of `/view` and the token line, Termux/ARM32 checks.
 

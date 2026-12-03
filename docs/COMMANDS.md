@@ -143,6 +143,9 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/context [all\|usage\|breakdown\|driver\|limits\|cloud\|history\|optimize]` | Where the context budget goes (local, read-only, no model call) |
 | `/memory [stats\|search <q>\|recent\|retrieved\|inspect <id>\|sources\|health]` | What Nexdra remembers (local, read-only) |
 | `/memory status\|list [scope]\|add <fact>\|update <id> <text>\|forget <id>\|clear confirm\|export [file]\|import <file> [overwrite]\|on\|off` | The persistent memory of facts you asked Nexdra to keep (user, project, episodic). Saved in the state directory, not the working directory. "Remember my name is ..." in a request is saved by the runtime, which reports the real result. `NEXDRA_NO_MEMORY=1` disables it for a run. Passwords, keys and tokens are refused |
+| `/mcp [list\|catalog\|suggest <task>\|add <id>\|remove <id>\|new <id> <purpose>]` | MCP servers: list yours, browse the catalog, find one for a task, configure one, create a custom one ([CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md)) |
+| `/extensions [list\|remove <id>\|apps [running] [text]]` | Installed extensions, MCP servers and skills; applications installed on or running on this device (read-only) |
+| `/skills [new <name> <description> -- <text>]` | List or create skills |
 | `/tokens [on\|off]` | Token usage of the last request: provider-reported input/output, attributed per model; "unavailable" when the provider reported nothing |
 | `/budget [show\|configure <tokens>\|configure off]` | Optional hard token ceiling per request (input plus output); unset by default |
 | `/execution [status\|resume\|stop]` | Outcome of the last request; `resume` asks the agent to continue it in the same conversation |
