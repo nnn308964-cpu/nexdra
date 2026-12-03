@@ -5,6 +5,10 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.4 Alpha
+- **One source of truth: `release.conf`** (product, slug, version, channel, repository). `sh scripts/set_version.sh [X.Y.Z]` derives `VERSION`, the Cargo workspace version, `Cargo.lock`, `manifests/distribution.manifest` (product and version), `docs/SBOM.json`, `manifests/files.sha256` and a template `updates/<version>/OVERVIEW.md`; the Python user agent reads it; `scripts/release_build.sh` names archives from it. `release_check.py` fails when any copy disagrees.
+- Fixed: `scripts/test_release_check.py` still expected the removed user-agent check.
+
 ## 0.15.3 Alpha
 - **Fix: BOOT-005 / Rescue "20 files changed" (introduced in 0.15.1).** `manifests/files.sha256` had been generated on Windows: entries as `hash *name` and fingerprints of CRLF copies. `scripts/gen_manifests.sh` now builds each line itself (`<64 lowercase hex><two spaces><path>`), never copying the tool's output, and hashes the committed LF content. The POSIX Bootstrap, Rescue and both PowerShell scripts read one format (legacy ` *name` accepted, anything else is a list-syntax error); Rescue reports list syntax / missing / changed separately.
 - **Updater**: a release whose `manifests/files.sha256` does not match its own files is refused before anything is written, and the installed files are checked against it afterwards (a mismatch undoes the update). Repair of a damaged install: `update apply --discard-changes`.

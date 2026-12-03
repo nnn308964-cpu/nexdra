@@ -7,8 +7,8 @@ Examples include `v0.13.0-alpha.1`, `v0.13.0-beta.1`, `v0.13.0-rc.1`, and `v1.0.
 ## Release checklist
 
 1. Confirm that `main` is green and the full project check passes.
-2. **Version: edit `VERSION` only, then run `sh scripts/set_version.sh`** (it updates the Cargo workspace version, `Cargo.lock`, the distribution
-   manifest, the file list and the SBOM; documents must not state the version). Update `CHANGELOG.md`, release notes, and affected documentation. **Write `updates/<VERSION>/OVERVIEW.md`**: the explanation that the
+2. **Identity: edit `release.conf` only (or run `sh scripts/set_version.sh X.Y.Z`)**; the script derives `VERSION`, the Cargo workspace version, `Cargo.lock`, the
+   distribution manifest, the file list and the SBOM; documents must not state the name or version. Update `CHANGELOG.md`, release notes, and affected documentation. **Write `updates/<VERSION>/OVERVIEW.md`**: the explanation that the
    updater shows, scrollable, to every user while the update installs, and without which it refuses the update (see `updates/README.md`).
 3. Run the release consistency checks and review the complete diff.
 4. Create an annotated tag in the form `vMAJOR.MINOR.PATCH` with the pre-release suffix when applicable.

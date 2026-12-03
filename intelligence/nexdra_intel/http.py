@@ -47,24 +47,30 @@ def parse_retry_after(value) -> Optional[float]:
     return min(max(v, 0.0), MAX_RETRY_AFTER) if v == v else None
 
 
-USER_AGENT_PRODUCT = "Nexdra"
-
-def _read_version() -> str:
-    """The version is written in ONE file, VERSION at the root of the distribution; nothing else states it."""
+def _read_identity() -> tuple:
+    """(product, version) from release.conf, the single source of the project's identity, found at the root of the distribution; the VERSION file
+    (derived from it) and a plain default are the fallbacks for a stripped-down copy."""
     import os
     here = os.path.dirname(os.path.abspath(__file__))
     for rel in ("..", os.path.join("..", "..")):
         try:
+            with open(os.path.join(here, rel, "release.conf"), encoding="utf-8") as f:
+                kv = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.lstrip().startswith("#"))
+            if kv.get("version"):
+                return kv.get("product", "Nexdra"), kv["version"]
+        except OSError:
+            pass
+        try:
             with open(os.path.join(here, rel, "VERSION"), encoding="utf-8") as f:
                 v = f.read().strip()
             if v:
-                return v
+                return "Nexdra", v
         except OSError:
             pass
-    return "unknown"
+    return "Nexdra", "unknown"
 
 
-USER_AGENT_VERSION = _read_version()
+USER_AGENT_PRODUCT, USER_AGENT_VERSION = _read_identity()
 
 
 def user_agent() -> str:

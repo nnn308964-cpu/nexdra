@@ -8,7 +8,8 @@ if command -v sha256sum >/dev/null 2>&1; then H='sha256sum'; elif command -v sha
 # VERSION is the single source of the version: the distribution manifest (what the Bootstrap displays) is written from it.
 if [ -f VERSION ] && [ -f manifests/distribution.manifest ]; then
     V=$(tr -d ' \t\r\n' <VERSION)
-    sed "s/^version=.*/version=$V/" manifests/distribution.manifest >manifests/distribution.manifest.tmp.$$ && mv manifests/distribution.manifest.tmp.$$ manifests/distribution.manifest
+    P=Nexdra; [ -f release.conf ] && P=$(sed -n 's/^product=//p' release.conf | tr -d '\015' | head -n 1)
+    sed -e "s/^version=.*/version=$V/" -e "s/^product=.*/product=$P/" manifests/distribution.manifest >manifests/distribution.manifest.tmp.$$ && mv manifests/distribution.manifest.tmp.$$ manifests/distribution.manifest
 fi
 OUT=manifests/files.sha256
 TMP=$OUT.tmp.$$

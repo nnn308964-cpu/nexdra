@@ -1,16 +1,18 @@
 #!/bin/sh
-# Sets the version of the whole distribution. VERSION is the ONE file that states it; run this after editing it (or pass the new version).
-#   sh scripts/set_version.sh [X.Y.Z]
-# What it updates, all derived from VERSION and nothing else:
-#   Cargo.toml [workspace.package] version (every crate inherits it), the nexdra-* entries of Cargo.lock, manifests/distribution.manifest,
-#   manifests/files.sha256 and docs/SBOM.json (via the existing generators). Documents do not state the version; the Python intelligence
-#   module and the interface read the VERSION file. It also creates updates/X.Y.Z/OVERVIEW.md from a template when it is missing (the
-#   explanation every release needs: write it before releasing).
+# Applies release.conf (THE single source of the product name, slug, version, channel and repository) to every derived place.
+#   sh scripts/set_version.sh [X.Y.Z]     (with a version: writes it into release.conf first; otherwise applies what release.conf says)
+# Derived: VERSION, Cargo.toml [workspace.package] version (every crate inherits it), the nexdra-* entries of Cargo.lock,
+#   manifests/distribution.manifest (product, version), manifests/files.sha256 and docs/SBOM.json (via the existing generators).
+#   Documents do not state these values; the Python intelligence module reads release.conf. It also creates updates/X.Y.Z/OVERVIEW.md from a
+#   template when it is missing (the explanation every release needs: write it before releasing).
 set -eu
 cd "$(dirname "$0")/.."
-if [ $# -ge 1 ]; then printf '%s\n' "$1" >VERSION; fi
-V=$(tr -d ' \t\r\n' <VERSION)
-case "$V" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "VERSION must look like 1.2.3, found '$V'" >&2; exit 1 ;; esac
+if [ $# -ge 1 ]; then
+    sed "s/^version=.*/version=$1/" release.conf >release.conf.tmp.$$ && mv release.conf.tmp.$$ release.conf
+fi
+V=$(sed -n 's/^version=//p' release.conf | tr -d ' \011\015' | head -n 1)
+case "$V" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "release.conf: version must look like 1.2.3, found '$V'" >&2; exit 1 ;; esac
+printf '%s\n' "$V" >VERSION
 PYBIN=; for c in python3 python; do if command -v "$c" >/dev/null 2>&1 && "$c" -c "" >/dev/null 2>&1; then PYBIN=$c; break; fi; done
 [ -n "$PYBIN" ] || { echo "python is needed" >&2; exit 1; }
 "$PYBIN" - "$V" <<'PY'
@@ -44,4 +46,4 @@ TPL
 fi
 sh scripts/gen_manifests.sh
 "$PYBIN" scripts/sbom.py
-echo "version is now $V"
+echo "release.conf applied: version $V"

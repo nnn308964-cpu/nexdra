@@ -1,6 +1,6 @@
 format_version=1
 product=Nexdra
-version=0.15.3
+version=0.15.4
 distribution_id=nexdra-universal
 bootstrap_protocol=1
 bootloader_protocol=1
