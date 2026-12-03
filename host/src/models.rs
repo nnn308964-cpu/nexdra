@@ -41,8 +41,12 @@ pub fn list_models(config: &UserConfig, repo_root: PathBuf, python: &str, provid
     let mut proc = intel::start(&engine, &launcher, &setup)?;
     let mut problem = Value::Null;
     if refresh {
-        let r = intel::call(&mut proc, "models.discover", Value::obj().with("provider", Value::str(provider)), 90)?;
-        if let Some(rep) = r.get("reports").and_then(|r| r.as_array()).and_then(|a| a.first()) {
+        // A failed discovery is reported in `problem`; the models already known are still listed below.
+        let discovered = intel::call(&mut proc, "models.discover", Value::obj().with("provider", Value::str(provider)), 90);
+        if let Err(e) = &discovered {
+            problem = Value::str(&format!("discovery failed: {}", e));
+        }
+        if let Some(rep) = discovered.as_ref().ok().and_then(|r| r.get("reports")).and_then(|r| r.as_array()).and_then(|a| a.first()) {
             let err = rep.get("error").and_then(|e| e.as_str()).unwrap_or("");
             let note = rep.get("note").and_then(|e| e.as_str()).unwrap_or("");
             if !err.is_empty() {
@@ -53,8 +57,18 @@ pub fn list_models(config: &UserConfig, repo_root: PathBuf, python: &str, provid
         }
     }
     // Only this provider's models, only the fields shown and selected: a full catalogue does not fit one protocol line.
-    let all = intel::call(&mut proc, "models.list", Value::obj().with("provider", Value::str(provider)).with("slim", Value::Bool(true)), 15)?;
+    let listed = intel::call(&mut proc, "models.list", Value::obj().with("provider", Value::str(provider)).with("slim", Value::Bool(true)), 30);
     proc.shutdown();
+    let all = match listed {
+        Ok(v) => v,
+        Err(e) => {
+            // Even when listing fails the answer is a normal one with the reason, so the person can still enter a model by hand.
+            if matches!(problem, Value::Null) {
+                problem = Value::str(&format!("the model list could not be read: {}", e));
+            }
+            Value::obj()
+        }
+    };
     let models: Vec<Value> =
         all.get("models").and_then(|m| m.as_array()).map(|a| a.iter().filter(|m| m.get("provider").and_then(|p| p.as_str()) == Some(provider)).map(model_json).collect()).unwrap_or_default();
     Ok(Value::obj().with("provider", Value::str(provider)).with("refreshed", Value::Bool(refresh)).with("problem", problem).with("models", Value::Arr(models)))

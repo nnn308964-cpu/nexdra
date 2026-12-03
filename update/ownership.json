@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "description": "Who owns what inside an installed Nexdra folder. The updater changes SYSTEM files only. Everything you create belongs to you and is never read, changed or deleted by an update.",
+  "user_zones": [
+    "local/**",
+    ".nexdra-portable/**",
+    ".nexdra-install/**",
+    ".nexdra/**",
+    "target/**",
+    "**/node_modules/**",
+    ".git/**",
+    "**/__pycache__/**",
+    "*.pyc",
+    "*.local",
+    "*.local.json",
+    ".env",
+    ".env.*",
+    "termux-verify-report.txt"
+  ],
+  "not_installed": [
+    ".github/**",
+    ".gitignore",
+    ".gitattributes",
+    "CODEOWNERS"
+  ],
+  "rebuild_triggers": [
+    "*.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "TESTED_RUST_VERSION",
+    "bootstrap/**",
+    "bootloader/**",
+    "rescue/**"
+  ],
+  "notes": [
+    "A folder at the top of the install named 'local' is yours: put overrides, scripts and notes there.",
+    "User settings live outside this folder: the configuration directory (NEXDRA_CONFIG_DIR) and the data directory (NEXDRA_DATA_DIR). Portable mode keeps its data in .nexdra-portable, which is also yours.",
+    "Anything not matched above is a system file."
+  ]
+}

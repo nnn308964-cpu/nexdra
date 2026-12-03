@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "repo": "nnn308964-cpu/nexdra",
+  "ref": "main",
+  "channel": "branch",
+  "api_base": "https://api.github.com"
+}

@@ -21,6 +21,7 @@ class DiscoveryReport:
     added: int = 0
     updated: int = 0
     marked_unavailable: int = 0
+    skipped: int = 0
     note: str = ""
     error: str = ""
 
@@ -62,13 +63,26 @@ class Discovery:
                 if e.kind == ErrorKind.UNSUPPORTED and e.status is None:
                     rep.error = ""
                 return rep
+            if e.kind not in (ErrorKind.CONNECTION, ErrorKind.TIMEOUT, ErrorKind.SERVER):
+                # A bad answer, a refused request or an odd format says something about the LISTING, not about whether the
+                # models still work: what is already known stays exactly as it was.
+                rep.note = "the model list could not be read (%s); the models already known were left unchanged" % e.kind.value
+                return rep
             for r in self.registry.for_provider(name):
                 rep.marked_unavailable += self._set(r.key, "unavailable", rep.error)
+            return rep
+        except Exception as ex:  # noqa: BLE001 - one provider's surprise must not stop discovery, or the others
+            rep.error = "unexpected_response: the provider's model list could not be understood (%s)" % type(ex).__name__
+            rep.note = "the models already known were left unchanged"
             return rep
         rep.listed = len(infos)
         seen = set()
         for info in infos:
-            status = self.registry.apply_discovery(name, info, self.endpoints.get(name, ""), p.is_local, now)
+            try:
+                status = self.registry.apply_discovery(name, info, self.endpoints.get(name, ""), p.is_local, now)
+            except Exception:  # noqa: BLE001 - one malformed entry is skipped, the rest are kept
+                rep.skipped += 1
+                continue
             seen.add(info.model_id)
             if status == "added":
                 rep.added += 1
@@ -82,7 +96,13 @@ class Discovery:
         return rep
 
     def discover_all(self) -> List[DiscoveryReport]:
-        return [self.discover(n) for n in sorted(self.providers)]
+        reports = []
+        for n in sorted(self.providers):
+            try:
+                reports.append(self.discover(n))
+            except Exception as ex:  # noqa: BLE001 - every provider gets its own report, whatever happens to another
+                reports.append(DiscoveryReport(n, error="unexpected: %s" % type(ex).__name__))
+        return reports
 
     def verify(self, key: str) -> bool:
         """Connection check for one registered model's provider; sets availability and verification."""

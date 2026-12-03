@@ -92,3 +92,46 @@ class BigCatalogue(unittest.TestCase):
         self.assertEqual(len(slim["models"]), 600)
         self.assertNotIn("description", json.dumps(slim["models"][0]))
         self.assertEqual(len(svc.models_list({"limit": 10, "offset": 5})["models"]), 10)
+
+
+class Isolation(unittest.TestCase):
+    """A discovery problem is reported; it never damages what is known, and never stops the other providers."""
+
+    def setUp(self):
+        import tempfile
+        from nexdra_intel.discovery import Discovery
+        from nexdra_intel.providers.scripted import ScriptedProvider
+        from nexdra_intel.registry import ModelRegistry
+        from nexdra_intel.types import ModelInfo
+        self.reg = ModelRegistry(tempfile.mkdtemp() + "/r.json")
+        self.good = ScriptedProvider("good", [ModelInfo("a", tools=True)])
+        self.Discovery = Discovery
+
+    def fake(self, name, exc):
+        class Broken:
+            is_local = False
+
+            def __init__(s):
+                s.name = name
+
+            def list_models(s):
+                raise exc
+        return Broken()
+
+    def test_a_bad_answer_leaves_known_models_untouched(self):
+        from nexdra_intel.types import ErrorKind, ProviderError
+        d = self.Discovery(self.reg, {"good": self.good})
+        d.discover("good")
+        self.assertEqual(self.reg.get("good/a").availability, "available")
+        d.providers["good"] = self.fake("good", ProviderError(ErrorKind.BAD_RESPONSE, "response is not valid JSON", "good"))
+        rep = d.discover("good")
+        self.assertTrue(rep.error)
+        self.assertEqual(rep.marked_unavailable, 0)
+        self.assertEqual(self.reg.get("good/a").availability, "available")
+
+    def test_an_unexpected_exception_is_a_report_not_a_crash_and_other_providers_still_run(self):
+        d = self.Discovery(self.reg, {"good": self.good, "odd": self.fake("odd", AttributeError("'list' object has no attribute 'get'"))})
+        reps = {r.provider: r for r in d.discover_all()}
+        self.assertIn("unexpected_response", reps["odd"].error)
+        self.assertEqual(reps["good"].added, 1)
+        self.assertEqual(reps["good"].error, "")
