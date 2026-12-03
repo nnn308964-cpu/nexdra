@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-extensions"
-version = "0.15.0"
+version = "0.15.1"
 edition = "2021"
 description = "Layer 4/5: extension manifests, hot-plug of external tools, hooks, skills, MCP adapter"
 publish = false

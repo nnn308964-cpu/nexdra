@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-request-runtime"
-version = "0.15.0"
+version = "0.15.1"
 edition = "2021"
 description = "Request runtime: versioned request/task/API contracts, lifecycle transitions, atomic API admission (injectable clock)"
 publish = false

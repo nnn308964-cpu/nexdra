@@ -1,6 +1,6 @@
 # Extending Nexdra
 
-Status: Alpha 0.15.0. Every schema below is taken from the code that validates it (`orchestration/src/cards.rs`,
+Status: Alpha 0.15.1. Every schema below is taken from the code that validates it (`orchestration/src/cards.rs`,
 `capabilities/features/src/{manifest,workflow}.rs`, `capabilities/extensions`). Examples marked *from a test fixture* are
 files that ship in the repository and are exercised by the test suite. Examples marked *illustrative* follow the schema but
 are not shipped or run by the tests.

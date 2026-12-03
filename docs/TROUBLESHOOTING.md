@@ -19,7 +19,7 @@ Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, 
 | `BOOT-015 Unsupported protocol version` | Bootstrap and Bootloader come from different releases | Use files from one package |
 | `Permission denied (os error 13)` when building or running tests | The package is on Android shared storage (`noexec`) | Copy it to Termux's home (`~/`) or let Nexdra build into `~/.nexdra/build/<id>` (limited-storage handling) |
 | `nexdra: command not found` right after unpacking | The command exists only after installation | Use `sh nexdra` from the package folder, then choose installed mode |
-| `nexdra-0.15.0/nexdra-0.15.0` nesting | Extracted into a folder with the same name | `cd` into the inner folder containing `START-NEXDRA-UNIX.sh` |
+| `nexdra-0.15.1/nexdra-0.15.1` nesting | Extracted into a folder with the same name | `cd` into the inner folder containing `START-NEXDRA-UNIX.sh` |
 | `library "libicui18n.so.<n>" not found` | Termux Node is out of step with its libraries | `pkg upgrade` or reinstall `nodejs` |
 | `node: bad option` / TypeScript syntax errors | Node older than 22 | Install Node 22 or newer |
 | Build is very slow | Compiling Rust on a phone | Let it finish; stopping and restarting is safe |
