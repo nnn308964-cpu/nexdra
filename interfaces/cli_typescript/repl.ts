@@ -43,6 +43,7 @@ export const COMMANDS: Command[] = [
   { name: "/activity", description: "What the agent is doing: /activity, /activity on|off, /activity clear", takesArgs: true },
   { name: "/narration", description: "Live narration of what the agent does: /narration, /narration on|off", takesArgs: true },
   { name: "/view", description: "How much is shown while the agent works: /view compact|normal|detailed", takesArgs: true },
+  { name: "/update-mode", description: "Enter update mode: shows what would change, asks, then installs on the update screen (explanation, progress)" },
   { name: "/update", description: "Update Nexdra from GitHub: /update, check, diff, apply, rollback, verify, source, detach (system files only)", takesArgs: true },
   { name: "/mcp", description: "MCP servers: /mcp, /mcp catalog, /mcp suggest <task>, /mcp add <id>, /mcp remove <id>, /mcp new <id> <purpose>", takesArgs: true },
   { name: "/extensions", description: "Installed extensions, MCP servers and skills; /extensions apps lists the applications on this device", takesArgs: true },
@@ -1121,6 +1122,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/memory": memoryCommand(s, d, arg); break;
     case "/tokens": tokensCommand(s, arg); break;
     case "/update": await updateCommand(s, arg); break;
+    case "/update-mode": await updateCommand(s, "apply"); break;
     case "/mcp": mcpCommand((t) => say(s, t), arg); break;
     case "/extensions": extensionsCommand((t) => say(s, t), arg); break;
     case "/skills": skillsCommand((t) => say(s, t), arg); break;

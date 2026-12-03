@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-agent-loop"
-version = "0.15.1"
+version = "0.15.2"
 edition = "2021"
 description = "Layer 2: the agent loop (model, tools, context, controls, trace)"
 publish = false

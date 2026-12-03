@@ -1,6 +1,6 @@
 [package]
 name = "nexdra-state"
-version = "0.15.1"
+version = "0.15.2"
 edition = "2021"
 description = "Layer 6: durable event log, snapshots, context manager and recovery"
 publish = false

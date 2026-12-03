@@ -1,6 +1,6 @@
 # Roadmap
 
-Only **Planned** items are listed; nothing here exists in 0.15.1. There are no dates. Priorities may change.
+Only **Planned** items are listed; nothing here exists in 0.15.2. There are no dates. Priorities may change.
 Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Before a public release

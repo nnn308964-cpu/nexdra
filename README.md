@@ -1,6 +1,6 @@
 # Nexdra
 
-> **Release channel: Alpha (public Alpha, version 0.15.1).** Nexdra is experimental software. Interfaces, file formats and
+> **Release channel: Alpha (public Alpha, version 0.15.2).** Nexdra is experimental software. Interfaces, file formats and
 > behaviour may change between releases. Do not use it for work whose loss or exposure you cannot accept.
 > See [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) for the verified capabilities and the known limitations.
 
@@ -76,7 +76,7 @@ environments and what each status rests on are in [TEST_REPORT.md](TEST_REPORT.m
 Full instructions, including Android/Termux: [docs/INSTALLATION.md](docs/INSTALLATION.md). In short:
 
 ```sh
-unzip nexdra-0.15.1-alpha.zip && cd nexdra-0.15.1
+unzip nexdra-0.15.2-alpha.zip && cd nexdra-0.15.2
 sh START-NEXDRA-UNIX.sh        # or: sh nexdra   (builds on first use, then starts)
 ```
 

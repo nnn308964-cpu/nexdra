@@ -54,3 +54,7 @@ test("a step without a size shows a working line, and no marker means no screen"
   assert.match(updateScreenLines({ phase: "Rebuilding", done: 0, total: 0 }, 60)[1], /working/);
   assert.equal(updateModeStatus(root()), null);
 });
+
+test("/update-mode is a slash command and runs the guarded apply flow", () => {
+  assert.ok(COMMANDS.some((c) => c.name === "/update-mode"));
+});

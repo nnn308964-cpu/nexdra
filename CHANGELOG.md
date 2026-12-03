@@ -5,6 +5,10 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.2 Alpha
+- **`/update-mode`**: type `/` and choose it (or type it) to enter update mode from the interface. It shows what would change, asks, then installs on the update screen with the update's explanation and progress bar.
+- Version raised to 0.15.2 everywhere; `updates/0.15.2/OVERVIEW.md` explains this update.
+
 ## 0.15.1 Alpha
 - **Every update explains itself (mandatory).** Each release carries `updates/<VERSION>/OVERVIEW.md` (plus optional other `*.md`). The updater
   refuses, before changing anything, a snapshot without it, and shows it full-screen and scrollable (Up/Down, PageUp/PageDown, Home/End) with

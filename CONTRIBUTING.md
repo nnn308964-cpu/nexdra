@@ -1,6 +1,6 @@
 # Contributing to Nexdra
 
-Nexdra 0.15.1 is an Alpha. Do not edit system files in an installed copy if you want updates; develop in a clone or fork (see [docs/UPDATES.md](docs/UPDATES.md)). Contributions of any kind are welcome, subject to the project rules and the owner's review.
+Nexdra 0.15.2 is an Alpha. Do not edit system files in an installed copy if you want updates; develop in a clone or fork (see [docs/UPDATES.md](docs/UPDATES.md)). Contributions of any kind are welcome, subject to the project rules and the owner's review.
 Read [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/development/CODING_STANDARDS.md](docs/development/CODING_STANDARDS.md) first.
 See [PROJECT_RULES.md](PROJECT_RULES.md), [GOVERNANCE.md](GOVERNANCE.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 before contributing. Do not report security issues in public Issues; use the private process in [SECURITY.md](SECURITY.md).

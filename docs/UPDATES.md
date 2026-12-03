@@ -1,6 +1,6 @@
 # Updating Nexdra
 
-Applies to Nexdra 0.15.1 (Alpha). The update system is **new in 0.14.0**. It is tested with local archives and a mock GitHub API, and the author ran
+Applies to Nexdra 0.15.2 (Alpha). The update system is **new in 0.14.0**. It is tested with local archives and a mock GitHub API, and the author ran
 `check`, `diff`, `apply`, `rollback` and a wrong-repository error once against the real public repository on a Windows machine. It has not
 been run on Termux or Linux (see [TEST_REPORT.md](../TEST_REPORT.md)).
 The design is explained in [architecture/UPDATE_SYSTEM.md](architecture/UPDATE_SYSTEM.md).
