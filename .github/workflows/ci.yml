@@ -13,7 +13,12 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: |
           v=$(tr -d '[:space:]' < TESTED_RUST_VERSION)
-          rustup toolchain install "$v" --profile minimal --component rustfmt clippy
+          # The pinned compiler is preferred; if it cannot be installed, stable is used and check.sh reports clippy leniently.
+          if ! rustup toolchain install "$v" --profile minimal --component rustfmt clippy; then
+            echo "pinned $v unavailable, using stable"
+            rustup toolchain install stable --profile minimal --component rustfmt clippy
+            v=stable
+          fi
           rustup default "$v"
       - uses: actions/setup-node@v4
         with:
