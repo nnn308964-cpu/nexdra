@@ -390,6 +390,113 @@ def load_source(root: str, cfg: str, overrides: dict = None) -> Source:
     return Source(data.get("repo", ""), data.get("ref", "main"), data.get("channel", "branch"), data.get("api_base", "https://api.github.com"), data.get("token_env", ""))
 
 
+# ---- signatures (optional, Ed25519 through the OpenSSL 3 command-line tool) ------------------------------------------
+
+SIGNATURE_FILE = "update/signature.json"
+
+
+def tree_digest(tree: dict) -> str:
+    """One SHA-256 over the whole set of system files: every `path<TAB>hash` line, sorted. The signature file itself is left out."""
+    lines = ["%s\t%s" % (p, tree[p][0]) for p in sorted(tree) if p != SIGNATURE_FILE]
+    return hashlib.sha256(("\n".join(lines) + "\n").encode("utf-8")).hexdigest()
+
+
+def _openssl() -> str:
+    return os.environ.get("NEXDRA_OPENSSL") or "openssl"
+
+
+def _run_openssl(args: list, input_bytes: bytes = None) -> bytes:
+    import subprocess
+    try:
+        r = subprocess.run([_openssl()] + args, input=input_bytes, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise UpdateError("cannot run OpenSSL 3 (%s). Install it (Termux: pkg install openssl-tool) or remove the trusted keys." % e)
+    if r.returncode != 0:
+        raise UpdateError("OpenSSL failed: %s" % (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["?"])[0][:200])
+    return r.stdout
+
+
+def trusted_keys(root: str, cfg: str) -> list:
+    """Public keys whose signatures are accepted: the install's own `update/trusted_keys/*.pem` plus your `<config>/update_keys/*.pem`
+    (for a fork you sign yourself)."""
+    out = []
+    for d in (os.path.join(root, "update", "trusted_keys"), os.path.join(cfg, "update_keys")):
+        if os.path.isdir(d):
+            out += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".pem")]
+    return out
+
+
+def verify_signature(archive: Archive, remote: dict, keys: list, require: bool) -> dict:
+    """Checks the snapshot against the trusted keys. Returns {"status": "valid"|"unsigned"|"not_checked", ...} or raises when the
+    signature is wrong, missing while required, or cannot be checked while keys are configured (fail closed)."""
+    import base64
+    if SIGNATURE_FILE not in archive.entries:
+        if keys or require:
+            raise UpdateError("this snapshot is NOT signed, but signatures are required here (%s). Nothing was changed." % ("trusted keys are configured" if keys else "require_signature is on"))
+        return {"status": "unsigned", "note": "the snapshot carries no signature; it is trusted only as far as GitHub's HTTPS and the commit"}
+    if not keys:
+        if require:
+            raise UpdateError("signatures are required but no trusted key is installed (update/trusted_keys/ or <config>/update_keys/)")
+        return {"status": "not_checked", "note": "the snapshot is signed but no trusted key is configured, so the signature was not checked"}
+    try:
+        sig = json.loads(archive.read(SIGNATURE_FILE).decode("utf-8"))
+        want, raw = str(sig["tree_sha256"]), base64.b64decode(sig["signature"])
+    except (ValueError, KeyError, TypeError):
+        raise UpdateError("the snapshot's signature file is malformed. Nothing was changed.")
+    got = tree_digest(remote)
+    if got != want:
+        raise UpdateError("the snapshot does not match its signature (files were changed after signing). Nothing was changed.")
+    tmp = tempfile.mkdtemp(prefix="nx-sig-")
+    try:
+        df, sf = os.path.join(tmp, "data"), os.path.join(tmp, "sig")
+        open(df, "wb").write(want.encode("ascii"))
+        open(sf, "wb").write(raw)
+        for k in keys:
+            try:
+                _run_openssl(["pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", k, "-in", df, "-sigfile", sf])
+                return {"status": "valid", "key": os.path.basename(k), "tree_sha256": want}
+            except UpdateError as e:
+                if "cannot run" in str(e):
+                    raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    raise UpdateError("the snapshot's signature is not from any trusted key. Nothing was changed.")
+
+
+def cmd_keygen(inst, args) -> dict:
+    """Maintainer: creates an Ed25519 key pair (PREFIX-private.pem stays secret; PREFIX-public.pem goes into update/trusted_keys/)."""
+    prefix = args.out
+    priv, pub = prefix + "-private.pem", prefix + "-public.pem"
+    if os.path.exists(priv) or os.path.exists(pub):
+        raise UpdateError("%s or %s already exists; refusing to overwrite a key" % (priv, pub))
+    _run_openssl(["genpkey", "-algorithm", "ed25519", "-out", priv])
+    try:
+        os.chmod(priv, 0o600)
+    except OSError:
+        pass
+    _run_openssl(["pkey", "-in", priv, "-pubout", "-out", pub])
+    return {"private": priv, "public": pub, "note": "Keep the private key secret and out of the repository. Commit the public key to update/trusted_keys/."}
+
+
+def cmd_sign(inst, args) -> dict:
+    """Maintainer: signs the current system files (run on a clean checkout of the commit you release) into update/signature.json."""
+    import base64
+    tree = walk_tree(inst.root, inst.policy)
+    digest = tree_digest(tree)
+    sig = _run_openssl(["pkeyutl", "-sign", "-rawin", "-inkey", args.key, "-in", "/dev/stdin"], digest.encode("ascii")) if os.name != "nt" else None
+    if sig is None:
+        tmp = tempfile.mkdtemp(prefix="nx-sign-")
+        try:
+            df = os.path.join(tmp, "d")
+            open(df, "wb").write(digest.encode("ascii"))
+            sig = _run_openssl(["pkeyutl", "-sign", "-rawin", "-inkey", args.key, "-in", df])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    out = os.path.join(inst.root, *SIGNATURE_FILE.split("/"))
+    write_json(out, {"format": 1, "algorithm": "ed25519", "tree_sha256": digest, "signature": base64.b64encode(sig).decode("ascii"), "files": len(tree)})
+    return {"signed": SIGNATURE_FILE, "tree_sha256": digest, "files": len(tree), "note": "Commit update/signature.json together with the files it covers; any later change to a system file invalidates it."}
+
+
 # ---- an install --------------------------------------------------------------------------------------------------
 
 class Install:
@@ -474,6 +581,9 @@ class Install:
     def local_tree(self) -> dict:
         return walk_tree(self.root, self.policy)
 
+    def require_signature(self) -> bool:
+        return bool((read_json(os.path.join(self.cfg, "update.json"), {}) or {}).get("require_signature"))
+
     def is_git_checkout(self) -> bool:
         return os.path.isdir(os.path.join(self.root, ".git"))
 
@@ -522,11 +632,12 @@ class Install:
     # -- the update itself
     def apply(self, archive: Archive, st: dict, meta: dict, on_conflict: str = "abort", dry_run: bool = False, allow_downgrade: bool = False) -> dict:
         plan, remote, local = self.plan_for(st, archive)
+        sig = verify_signature(archive, remote, trusted_keys(self.root, self.cfg), self.require_signature())
         new_version = archive.read("VERSION").decode("utf-8", "replace").strip()
         old_v, new_v = parse_version(self.version()), parse_version(new_version)
         if old_v and new_v and new_v < old_v and not allow_downgrade:
             raise UpdateError("the source has version %s, older than the installed %s. Use --allow-downgrade if you really mean it." % (new_version, self.version()))
-        result = {"plan": {k: v for k, v in plan.items()}, "summary": summarize(plan), "from": self.version(), "to": new_version, "applied": False, "dry_run": dry_run}
+        result = {"plan": {k: v for k, v in plan.items()}, "summary": summarize(plan), "from": self.version(), "to": new_version, "applied": False, "dry_run": dry_run, "signature": sig}
         if plan["conflict"] and on_conflict == "abort":
             raise UpdateError(
                 "%d system file(s) were changed here AND upstream, so nothing was updated:\n  %s\n"
@@ -712,6 +823,11 @@ def cmd_status(inst: Install, args) -> dict:
 
 def cmd_check(inst: Install, args) -> dict:
     st = inst.state()
+    max_age = getattr(args, "max_age", None)
+    last = read_json(os.path.join(inst.dir, "last_check.json"))
+    if max_age and last and now() - int(last.get("checked_at", 0)) < max_age and last.get("installed_version") == inst.version():
+        last["cached"] = True  # asked recently: no network request
+        return last
     src = _source(inst, args)
     info = src.resolve()
     remote_version = src.remote_version(info["sha"])
@@ -753,7 +869,11 @@ def cmd_diff(inst: Install, args) -> dict:
     def run(archive, meta):
         plan, remote, local = inst.plan_for(st, archive)
         v = archive.read("VERSION").decode("utf-8", "replace").strip() if "VERSION" in archive.entries else ""
-        return {"plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"]}
+        try:
+            sig = verify_signature(archive, remote, trusted_keys(inst.root, inst.cfg), inst.require_signature())
+        except UpdateError as e:
+            sig = {"status": "invalid", "error": str(e)}
+        return {"plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"], "signature": sig}
     return _with_archive(inst, args, st, run)
 
 
@@ -868,11 +988,23 @@ def cmd_source(inst: Install, args) -> dict:
         for k, v in (("ref", args.ref), ("channel", args.channel), ("api_base", args.api_base), ("token_env", args.token_env)):
             if v:
                 cur[k] = v
+        if getattr(args, "require_signature", None):
+            cur["require_signature"] = args.require_signature == "on"
         load_source(inst.root, inst.cfg, cur)  # validates every field before anything is written
         write_json(user_file, cur)
         return {"set": True, "effective": load_source(inst.root, inst.cfg).describe(), "file": user_file,
                 "next": "Run `update diff` to see what this repository would change before applying anything."}
     raise UpdateError("usage: update source show|set|reset")
+
+
+def cmd_notify(inst: Install, args) -> dict:
+    """Opt in or out of ONE small check when Nexdra starts (at most every 12 hours). It only prints a line; it never installs."""
+    f = os.path.join(inst.cfg, "update.json")
+    cur = read_json(f, {}) or {}
+    if args.action in ("on", "off"):
+        cur["check_on_start"] = args.action == "on"
+        write_json(f, cur)
+    return {"check_on_start": bool(cur.get("check_on_start")), "note": "When on, starting Nexdra makes one request to GitHub (at most every 12 hours) and prints a line if a newer version exists. Nothing is downloaded or installed."}
 
 
 def cmd_detach(inst: Install, args) -> dict:
@@ -917,7 +1049,7 @@ def cmd_history(inst: Install, args) -> dict:
 
 
 COMMANDS = {"status": cmd_status, "check": cmd_check, "diff": cmd_diff, "apply": cmd_apply, "rollback": cmd_rollback, "recover": cmd_recover, "verify": cmd_verify,
-            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history}
+            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "notify": cmd_notify}
 
 
 def render(cmd: str, d: dict) -> str:
@@ -948,6 +1080,7 @@ def render(cmd: str, d: dict) -> str:
                  "Up to date." if d["available"] is False else "The commit this install came from is unknown, so `update diff` is the way to see what differs.")
     elif cmd == "diff":
         p = d["plan"]
+        sg = d.get("signature") or {}
         L.append("%s  ->  %s   (%s)" % (d["from"], d["to"], d["summary"]))
         for k, label in (("add", "new      "), ("update", "changed  "), ("delete", "removed  "), ("conflict", "CONFLICT "), ("modified", "yours (upstream unchanged) ")):
             for f in p[k][:25]:
@@ -956,10 +1089,12 @@ def render(cmd: str, d: dict) -> str:
                 L.append("  ... %d more %s" % (len(p[k]) - 25, k))
         if not any(p[k] for k in ("add", "update", "delete", "conflict")):
             L.append("Nothing to update.")
+        L.append("signature: %s" % (("valid (%s)" % sg.get("key")) if sg.get("status") == "valid" else sg.get("error") or sg.get("note") or sg.get("status", "?")))
     elif cmd == "apply":
         if d.get("dry_run"):
             L.append("Dry run: %s -> %s, %s. Nothing was changed." % (d["from"], d["to"], d["summary"]))
         elif d.get("applied"):
+            L.append("signature: %s" % (d.get("signature") or {}).get("status", "?"))
             L.append("Updated %s -> %s (%d file(s) changed). Backup: %s (`update rollback` undoes it)." % (d["from"], d["to"], d["changed"], d["backup"]))
             if d.get("kept_local"):
                 L.append("Kept your version of %d file(s): %s" % (len(d["kept_local"]), ", ".join(d["kept_local"][:5])))
@@ -986,6 +1121,11 @@ def render(cmd: str, d: dict) -> str:
                 L.append("(your override in %s)" % d["file"])
             if d.get("next"):
                 L.append(d["next"])
+    elif cmd == "notify":
+        L.append("Update notice at start: %s. %s" % ("ON" if d["check_on_start"] else "off", d["note"]))
+    elif cmd in ("keygen", "sign"):
+        L.append(d.get("note", ""))
+        L += ["  %s: %s" % (k, v) for k, v in d.items() if k in ("private", "public", "signed", "tree_sha256", "files")]
     elif cmd == "history":
         L += ["%s  %s -> %s  (%d file(s))" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(h["at"])), h["from"], h["to"], h["changed"]) for h in d["history"]] or ["No updates installed yet."]
     else:
@@ -1004,6 +1144,10 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--repo")
             sp.add_argument("--ref")
             sp.add_argument("--channel", choices=["branch", "release"])
+        if name == "check":
+            sp.add_argument("--max-age", type=int, help="reuse the last answer if it is younger than this many seconds (no network)")
+        if name == "notify":
+            sp.add_argument("action", nargs="?", default="show", choices=["show", "on", "off"])
         if name in ("diff", "apply"):
             sp.add_argument("--from-zip", help="update from a downloaded zip file instead of the network")
         if name == "apply":
@@ -1023,6 +1167,11 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--channel", choices=["branch", "release"])
             sp.add_argument("--api-base")
             sp.add_argument("--token-env")
+            sp.add_argument("--require-signature", choices=["on", "off"])
+        if name == "keygen":
+            sp.add_argument("--out", required=True, help="path prefix for the key pair, e.g. keys/release")
+        if name == "sign":
+            sp.add_argument("--key", required=True, help="the private key (PEM) to sign with")
         if name == "attach":
             sp.add_argument("--adopt-local", action="store_true")
     return ap

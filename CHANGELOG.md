@@ -13,6 +13,8 @@ development and are kept as history; statements in them describe the state at th
   read-only protection, offline update from a zip, and a user-selectable source repository (`update source set owner/name`, stored in the
   configuration directory) so a fork can be followed. Documentation: `docs/UPDATES.md`, `docs/architecture/UPDATE_SYSTEM.md`.
   Tested with local archives and a mock GitHub API, plus one manual check/diff/apply/rollback against the real public repository on Windows.
+- Update system, additions: optional Ed25519 signatures (`keygen`, `sign`, `trusted_keys`, `--require-signature`) verified through OpenSSL 3, fail closed; opt-in start-up notice (`update notify on`); line-ending tolerant hashing; real run against the public repository.
+- Bundled extensions (extension manager, device apps) are off by default (`/extensions bundled on`): loading them asked for approval and produced a denial event on every start.
 - Version raised to 0.14.0 everywhere (`VERSION`, crates, lock file, SBOM, distribution manifest, user agent).
 - Everything listed under "runtime intelligence" below is part of this release.
 

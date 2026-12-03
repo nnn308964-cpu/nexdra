@@ -20,7 +20,7 @@ Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.
 - Model-based summarisation and a real tokenizer for context budgeting (budgeting exists, estimated).
 
 ## Security
-- Signed release manifests for the update system (verify an Ed25519 signature on the snapshot before applying it), reusing the feature registry's key handling.
+- Publish a project release-signing key and sign releases for the update system (the verification mechanism exists; no key is shipped yet).
 - OS-level isolation for approved commands and extensions (no sandbox exists today).
 - Encryption of stored credentials and of state/snapshots; retention policy.
 - Wire the network guard (`netguard.rs`) into real adapters.

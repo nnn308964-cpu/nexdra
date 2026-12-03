@@ -117,7 +117,7 @@ model output, file contents the model reads, extension and MCP output, registry 
 - Network guard (`runtime/resources/src/netguard.rs`) is a library only; no adapter uses it yet.
 - The model module is started by exact-command match and recorded as approved without a prompt.
 - The host has no signal handler; an abrupt kill leaves a stale lock that is replaced on the next start (Linux).
-- The archive is unsigned; verify it against checksums supplied by the publisher. The updater (`nexdra update`) trusts GitHub's HTTPS and the commit it names; it applies no content signature yet. It refuses unsafe archive paths, never touches user zones, backs up before changing, and never stores a token (an environment variable only). Pin an exact commit with `--ref <sha>` to review it first.
+- The archive is unsigned; verify it against checksums supplied by the publisher. The updater (`nexdra update`) trusts GitHub's HTTPS and the commit it names; it supports Ed25519 content signatures but the project has not published a key, so by default nothing is signed. It refuses unsafe archive paths, never touches user zones, backs up before changing, and never stores a token (an environment variable only). Pin an exact commit with `--ref <sha>` to review it first.
 - Windows and macOS behaviour is untested.
 - Security tests are listed in [docs/operations/SECURITY_TESTS.md](docs/operations/SECURITY_TESTS.md); they are not a substitute for an
   independent review.

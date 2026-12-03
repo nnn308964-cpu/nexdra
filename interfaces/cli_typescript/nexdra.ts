@@ -17,7 +17,7 @@ import { configDir, loadHistory } from "./history.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "./offers.ts";
 import { runSession, statusAfterSeconds } from "./session.ts";
 import { Terminal } from "./tui.ts";
-import { runUpdateCli } from "./updater.ts";
+import { runUpdateCli, startupNotice } from "./updater.ts";
 
 const USAGE = `usage:
   nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME] [--mode dynamic|ask|read] [--allow READ,WRITE,...] [--workspace DIR] [--state DIR] [--session ID]
@@ -37,7 +37,7 @@ const USAGE = `usage:
   nexdra features list|recover | validate|install|upgrade --path DIR | enable|disable|rollback|remove --id ID  [--config DIR]
   nexdra features registry-keygen --path PREFIX | registry-index --path DIR [--sign-key KEY] | registry-add --id NAME --path DIR (--key PUB.pem | --allow-unsigned) | registry-remove --id NAME | registry-list | registry-index --path DIR | search --query WORDS | get --id ID [--version REQ] [--enable]
                       (feature packages are data: skills, workflows, agent cards; only you manage them, the agent can only discover them)
-  nexdra update status|check|diff|apply|rollback|verify|restore|source|detach|attach|history|recover  [--help]   update the harness from GitHub (system files only; see docs/UPDATES.md)
+  nexdra update status|check|diff|apply|rollback|verify|restore|source|detach|attach|history|recover|notify|keygen|sign  [--help]   update the harness from GitHub (system files only; see docs/UPDATES.md)
   nexdra hooks list [--extensions DIR] | disable --id EXT:HOOK --reason TEXT --extensions DIR | enable --id EXT:HOOK  [--config DIR]
                       (a hook can only block calls; disabling one removes that safety check, so only you can, with a reason, and it is audited)
   nexdra acs show [--agent NAME] | mode --to acs|traditional|hybrid --reason TEXT [--agent NAME] | new-agent-mode --to MODE --reason TEXT
@@ -214,6 +214,9 @@ async function main(): Promise<number> {
         },
       });
       try {
+        // Opt-in (`update notify on`): one line when a newer Nexdra exists. Never installs.
+        const note = dir ? startupNotice(dir) : null;
+        if (note) process.stdout.write(note + "\n");
         // An unfinished task saved by an earlier run (even before a restart) is announced once, never resumed on its own.
         try {
           const sus = hostCall(["suspended"]);

@@ -17,7 +17,7 @@ and `update/source.json`. User guide: [../UPDATES.md](../UPDATES.md).
 
 Not chosen, on purpose: automatic background updates (the user decides when code on their machine changes); in-place `git pull`
 (needs git, overwrites silently); a binary diff format (a snapshot per commit is simple and verifiable, and the project is small);
-signature verification (no signing key exists yet; recorded as a limit and a future item in the roadmap).
+trusting every snapshot by default (signatures are supported and, once a trusted key exists, mandatory; see below; the project has not published a signing key yet).
 
 ## Ownership: who may change what
 
@@ -97,6 +97,15 @@ shape) before use or before being saved. The token comes from an environment var
 * The token is never stored; a wrong repository, a missing repository, a private repository without a token, rate limiting and an
   unreachable network each produce a specific message and change nothing.
 
+## Signatures
+
+`update/signature.json` in a snapshot holds `tree_sha256` (a SHA-256 over the sorted `path<TAB>hash` lines of every system file except the
+signature file) and an Ed25519 signature of that hex string. Verification recomputes the digest from the downloaded files, then checks the
+signature with `openssl pkeyutl -verify -rawin` against each trusted public key (`update/trusted_keys/*.pem`, `<config>/update_keys/*.pem`).
+Rules: no keys and `require_signature` off -> unsigned snapshots are allowed and reported; any key (or the setting) -> unsigned, altered, or
+foreign-signed snapshots are refused before any write; OpenSSL missing while keys exist -> refused (fail closed). `keygen` and `sign` are the
+maintainer's tools and never overwrite a key. No Python crypto library is used: OpenSSL is already the project's one optional external program.
+
 ## Interfaces
 
 * `nexdra update ...` -> `interfaces/cli_typescript/updater.ts` runs `update/nexdra_update.py` with the install folder as `--root`.
@@ -114,7 +123,7 @@ shape) before use or before being saved. The token comes from an environment var
 
 ## Open items (not implemented)
 
-* Content signatures (an Ed25519-signed release manifest, as the feature registry already does for packages).
-* A scheduled `check` with a start-up notice (opt-in); today `check` and `status` are manual.
+* Publishing a project signing key and signing releases (the mechanism exists; no key is shipped).
+* A background scheduler: the only automatic action is the opt-in start-up check (`update notify on`).
 * Delta downloads; today a full snapshot is downloaded per update (a few MB).
 * Rebuilding and restarting automatically after an update.

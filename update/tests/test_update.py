@@ -401,5 +401,102 @@ class LineEndings(Env):
         self.assertEqual(nu.hash_bytes(b"a\r\nb"), nu.hash_bytes(b"a\nb"))
 
 
+
+def _has_openssl():
+    try:
+        import subprocess
+        out = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout
+        return out.startswith("OpenSSL 3")
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(_has_openssl(), "needs the OpenSSL 3 command-line tool")
+class Signatures(Env):
+    def setUp(self):
+        super().setUp()
+        self.keys = os.path.join(self.tmp, "keys")
+        os.makedirs(self.keys)
+        k = nu.cmd_keygen(self.inst, argparse.Namespace(out=os.path.join(self.keys, "rel")))
+        self.priv, self.pub = k["private"], k["public"]
+
+    def signed_zip(self, files, tamper=None, key=None):
+        """A snapshot of `files` signed with `key` (default: the trusted one); `tamper` changes a file after signing."""
+        stage = os.path.join(self.tmp, "stage")
+        shutil.rmtree(stage, ignore_errors=True)
+        for name, data in files.items():
+            p = os.path.join(stage, *name.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w", newline="").write(data)
+        nu.cmd_sign(nu.Install(stage, self.cfg), argparse.Namespace(key=key or self.priv))
+        out = dict(files)
+        out["update/signature.json"] = open(os.path.join(stage, "update", "signature.json")).read()
+        if tamper:
+            out[tamper] = "tampered\n"
+        return self.zip_of(out, "signed.zip")
+
+    def trust(self):
+        d = os.path.join(self.root, "update", "trusted_keys")
+        os.makedirs(d, exist_ok=True)
+        shutil.copy(self.pub, os.path.join(d, "rel-public.pem"))
+
+    def test_a_valid_signature_is_accepted_and_reported(self):
+        self.trust()
+        res = nu.cmd_apply(self.inst, self.args(from_zip=self.signed_zip(v2())))
+        self.assertEqual(res["signature"]["status"], "valid")
+        self.assertEqual(self.inst.version(), "0.2.0")
+
+    def test_a_snapshot_changed_after_signing_is_refused(self):
+        self.trust()
+        with self.assertRaises(nu.UpdateError) as cm:
+            nu.cmd_apply(self.inst, self.args(from_zip=self.signed_zip(v2(), tamper="app/main.py")))
+        self.assertIn("signature", str(cm.exception))
+        self.assertEqual(self.inst.version(), "0.1.0")
+
+    def test_a_signature_from_an_untrusted_key_is_refused(self):
+        self.trust()
+        other = nu.cmd_keygen(self.inst, argparse.Namespace(out=os.path.join(self.keys, "other")))
+        with self.assertRaises(nu.UpdateError) as cm:
+            nu.cmd_apply(self.inst, self.args(from_zip=self.signed_zip(v2(), key=other["private"])))
+        self.assertIn("trusted key", str(cm.exception))
+
+    def test_an_unsigned_snapshot_is_refused_once_a_key_is_trusted_or_required(self):
+        self.trust()
+        with self.assertRaises(nu.UpdateError):
+            nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(v2())))
+
+    def test_without_keys_unsigned_is_allowed_and_said_so(self):
+        res = nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(v2())))
+        self.assertEqual(res["signature"]["status"], "unsigned")
+
+    def test_require_signature_refuses_unsigned_even_without_keys(self):
+        os.makedirs(self.cfg, exist_ok=True)
+        json.dump({"require_signature": True}, open(os.path.join(self.cfg, "update.json"), "w"))
+        with self.assertRaises(nu.UpdateError):
+            nu.cmd_apply(self.inst, self.args(from_zip=self.zip_of(v2())))
+
+    def test_a_user_key_in_the_config_folder_is_trusted_too(self):
+        d = os.path.join(self.cfg, "update_keys")
+        os.makedirs(d)
+        shutil.copy(self.pub, os.path.join(d, "mine.pem"))
+        self.assertEqual(nu.cmd_apply(self.inst, self.args(from_zip=self.signed_zip(v2())))["signature"]["status"], "valid")
+
+    def test_keygen_never_overwrites_a_key(self):
+        with self.assertRaises(nu.UpdateError):
+            nu.cmd_keygen(self.inst, argparse.Namespace(out=os.path.join(self.keys, "rel")))
+
+
+
+class Notice(Env):
+    def test_a_fresh_cached_check_makes_no_request_and_notify_is_opt_in(self):
+        self.inst.state()
+        json.dump({"available": True, "installed_version": "0.1.0", "remote_version": "0.2.0", "checked_at": nu.now()}, open(os.path.join(self.inst.dir, "last_check.json"), "w"))
+        out = nu.cmd_check(self.inst, self.args(max_age=3600))  # no source is configured: it would raise if it tried the network
+        self.assertTrue(out["cached"] and out["available"])
+        self.assertFalse(nu.cmd_notify(self.inst, argparse.Namespace(action="show"))["check_on_start"])
+        self.assertTrue(nu.cmd_notify(self.inst, argparse.Namespace(action="on"))["check_on_start"])
+        self.assertEqual(json.load(open(os.path.join(self.cfg, "update.json")))["check_on_start"], True)
+
+
 if __name__ == "__main__":
     unittest.main()

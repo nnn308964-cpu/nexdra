@@ -219,5 +219,5 @@ plan rules, add/update/delete, conflicts (`abort`, `keep`, `overwrite`), backup 
 after a killed update, unsafe archives (`..`, absolute paths, case collisions, missing `VERSION`), downgrade refusal, git-checkout refusal,
 detach/attach, read-only protection, source validation, and a full check/diff/apply cycle against a local mock of the GitHub API with a
 token (`update/tests/test_update.py`, run by `scripts/check.sh`). **Manual run:** `check`, `diff`, `apply`, `rollback` and a wrong repository against the real public repository, on Windows. **Not tested:** a real
-private repository, Termux, Linux, macOS, very large snapshots, concurrent use by two processes beyond the lock. **Not implemented:** content signatures, scheduled
-checks, delta downloads, automatic rebuild and restart.
+private repository, Termux, Linux, macOS, very large snapshots, concurrent use by two processes beyond the lock. **Implemented and unit-tested with real OpenSSL:** optional Ed25519 signatures and an opt-in start-up notice; no project key is published.
+**Not implemented:** scheduled background checks, delta downloads, automatic rebuild and restart.

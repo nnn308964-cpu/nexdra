@@ -71,6 +71,8 @@ Nothing happens in the background. Nexdra never downloads or installs an update 
 | `detach` / `attach` | Switch updates off to keep your own changes / back on |
 | `protect` / `unprotect` | Make system files read-only so an accidental edit fails instead of blocking updates |
 | `history` | Past updates and the backups kept (the last 5) |
+| `notify on\|off` | Opt in to one small check when Nexdra starts (at most every 12 hours); it prints a line if a newer version exists and never installs |
+| `keygen --out PREFIX` / `sign --key FILE` | For maintainers: create an Ed25519 key pair and sign a release (see Signatures) |
 
 Add `--json` before the command (`nexdra update --json status`) for machine-readable output.
 
@@ -117,6 +119,27 @@ nexdra update apply --from-zip nexdra-main.zip
 The file is checked exactly like a download. Because no commit is known for a local file, `check` cannot tell later whether it is
 current; use `diff`.
 
+## Signatures (optional)
+
+A snapshot can be signed. Without any trusted key the updater works as before and reports `signature: unsigned`. Once a trusted key
+exists, **only a snapshot signed by one of your trusted keys is applied**; an unsigned, altered or wrongly signed snapshot is refused
+before anything is written.
+
+* Trusted keys are public keys (`*.pem`) in `update/trusted_keys/` (shipped with the install) and `<config>/update_keys/` (yours, for a fork
+  you sign yourself).
+* `nexdra update source set you/fork --require-signature on` refuses unsigned snapshots even when no key is installed yet.
+* A maintainer signs a release like this, on a clean checkout of the exact commit:
+  ```
+  nexdra update keygen --out keys/release          # once; keep keys/release-private.pem secret
+  nexdra update sign   --key keys/release-private.pem   # writes update/signature.json; commit it
+  ```
+  and commits `keys/release-public.pem` as `update/trusted_keys/release-public.pem`.
+* The signature covers one SHA-256 over the path and hash of every system file (line endings ignored). Any later change to a system file
+  invalidates it. It needs the **OpenSSL 3 command-line tool** (Termux: `pkg install openssl-tool`); if keys are trusted and OpenSSL is
+  missing, updates are refused rather than skipped.
+* The project does not sign its own commits yet, so the shipped `trusted_keys` folder is empty. Signing protects you only after a key you
+  trust has been installed from a source you trust.
+
 ## What protects you
 
 * **Nothing changes until `apply`**, and `--dry-run` shows the full plan first.
@@ -140,7 +163,7 @@ it). If you already customised things, use a fork, or keep the changes in `local
 
 ## Limits
 
-* The snapshot is trusted as far as GitHub's HTTPS and the commit it names are trusted. There is no signature on the content yet
+* Unless you install a trusted key (see Signatures), the snapshot is trusted as far as GitHub's HTTPS and the commit it names are trusted
   (see [SECURITY.md](../SECURITY.md)). Pin an exact commit with `--ref <40-character sha>` if you want to review it first.
 * `restore` of a file from an *adopted* install (no known commit) can only use a backup; otherwise use `apply --on-conflict overwrite`.
 * The updater does not rebuild the runtime or restart Nexdra; it tells you when to.
