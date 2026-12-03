@@ -132,6 +132,8 @@ export type ReplState = {
 
 export type Deps = {
   hostCall: (args: string[], stdin?: string) => HostReply;
+  /** Like `hostCall` without blocking the interface (a model request can take minutes). Unset: `hostCall` is used. */
+  hostCallAsync?: (args: string[]) => Promise<HostReply>;
   runSession: (p: SessionParams) => Promise<SessionOutcome>;
   /** The serve connection to run a request on, or undefined to use a one-shot `run` process. */
   serve?: (s: ReplState) => ServeConnection | undefined;
@@ -154,7 +156,10 @@ export function serveFor(s: ReplState): ServeConnection | undefined {
   s.serveConn = new ServeConnection(state);
   return s.serveConn;
 }
-export const realDeps: Deps = { hostCall, runSession, serve: serveFor };
+export const realDeps: Deps = { hostCall, hostCallAsync, runSession, serve: serveFor };
+
+/** The host call compaction uses: the asynchronous one when the dependencies have it, otherwise their own `hostCall` (tests inject a fake host). */
+export const asyncCall = (d: Deps) => (a: string[]): Promise<HostReply> => (d.hostCallAsync ? d.hostCallAsync(a) : Promise.resolve(d.hostCall(a)));
 
 const cfg = (s: ReplState): string[] => (s.config ? ["--config", s.config] : []);
 const say = (s: ReplState, text: string) => s.out.write(text + "\n");
@@ -595,7 +600,7 @@ export function compactTarget(s: ReplState): CompactTarget {
 }
 
 /** /compact: shrink the conversation now. /compact auto [<1-100>|on|off]: when it happens by itself (saved). */
-export async function compactCommand(s: ReplState, _d: Deps, arg: string): Promise<void> {
+export async function compactCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
   const words = arg.trim().split(/\s+/);
   if (words[0]?.toLowerCase() === "auto") {
     const p = prefsOf(s);
@@ -608,7 +613,7 @@ export async function compactCommand(s: ReplState, _d: Deps, arg: string): Promi
   }
   if (arg.trim()) return say(s, "Usage: /compact | /compact auto [<1-100>|on|off]");
   if (s.resume) say(s, "Asking the model to summarise this conversation (a separate request; it can take a little while)...");
-  say(s, (await compactNow(compactTarget(s), (a) => hostCallAsync(a), true)) ?? "");
+  say(s, (await compactNow(compactTarget(s), asyncCall(d), true)) ?? "");
 }
 
 export function activityCommand(s: ReplState, arg: string): void {
@@ -664,7 +669,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
   if (updating) return say(s, updating);
   if (!(await hasModel(s, d))) return say(s, "No model is selected yet. Add a provider with /provider, then choose a model with /models (or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL).");
   // A conversation that has grown large is compacted first (announced once, in one line), so the context does not fill up by surprise.
-  const compacted = await compactNow(compactTarget(s), (a) => hostCallAsync(a), false);
+  const compacted = await compactNow(compactTarget(s), asyncCall(d), false);
   if (compacted) say(s, compacted);
   // Without an explicit /allow or /mode the host applies the agent's own permission mode (ACS for a new agent).
   const hostArgs = chatHostArgs(s, prompt);

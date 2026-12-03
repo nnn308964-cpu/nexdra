@@ -12,8 +12,7 @@ import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { compactNow } from "../compact.ts";
-import { hostCallAsync } from "../host.ts";
-import { COMMANDS, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -618,7 +617,7 @@ export class Workspace {
           onLine: (l) => this.onLine(l),
         });
       if (planPreviewEnabled(this.io.env)) this.system(capabilityPlanText(this.s, this.d, prompt).text);
-      const compacted = await compactNow(compactTarget(this.s), (a) => hostCallAsync(a), false);
+      const compacted = await compactNow(compactTarget(this.s), asyncCall(this.d), false);
       if (compacted) this.system(compacted);
       let args = chatHostArgs(this.s, prompt);
       let out = await run(args);

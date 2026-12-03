@@ -5,6 +5,10 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.15.9 Alpha
+- **Fix: two CLI tests failed on Linux CI since 0.15.7** (`consecutive requests continue one conversation`, `/conversations ... continues it`). The compaction step started the real host program directly, ignoring the injected host of the tests, and its start-up delayed the next request. It now goes through the dependencies (`Deps.hostCallAsync`, `asyncCall`), with the real asynchronous call only in `realDeps`.
+- Not verified on Linux CI when written (the result belongs to the commit; see the Actions page). The same two tests passed locally on Windows, where the host is not built, before and after the change.
+
 ## 0.15.8 Alpha
 - **Version discipline.** Stale version statements in the documents were corrected (titles with a version, "this repository is 0.13.0", an architecture note describing a release it was not written for); `TEST_REPORT.md` now opens with a table of which release and environment each section covers.
 - **`AGENTS.md` / `CLAUDE.md`**: rules for AI assistants, led by version discipline (one source of truth `release.conf`, documents never state the current version, history is labelled, every test result names its release/commit and environment, `release_check.py --audit` before finishing). `PROJECT_RULES.md`, `CONTRIBUTING.md` and `README.md` point to them.

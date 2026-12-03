@@ -5,4 +5,4 @@ members = ["kernel", "runtime/tool_registry", "runtime/request_manager",
 
 # The one place Cargo reads the version from; derived from release.conf by scripts/set_version.sh (edit release.conf, never this line).
 [workspace.package]
-version = "0.15.8"
+version = "0.15.9"
