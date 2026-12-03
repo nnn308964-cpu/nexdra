@@ -176,8 +176,16 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
 
     // The request lifecycle (table C1 of the request runtime): this request is received, validated and accepted here; it ends as completed,
     // cancelled or failed (also when this function returns early with an error). Every move is a `request.state` event.
-    let tracker = RequestTracker::begin(&format!("ureq_{}_{}", session, std::process::id()), bus.clone());
+    let request_id = {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        format!("ureq_{}_{}_{}", session.chars().take(30).collect::<String>(), std::process::id(), ms)
+    };
+    let mut tracker = RequestTracker::begin(&request_id, bus.clone());
     tracker.walk(&[RequestState::Validating, RequestState::Accepted]);
+    tracker.attach_journal(&state_dir, &conversation_id.clone().unwrap_or_else(|| session.clone()), &session, &workspace.display().to_string());
+    for id in tracker.interrupted() {
+        warn(&ui, &format!("An earlier request ({}) was interrupted while it was running. It was NOT run again: its tools may already have had effects. Check the files it may have changed (`/diff`, `nexdra rollback`).", id));
+    }
 
     // Execution trace for /thinking: real agent events only, one bounded file per conversation, pruned by age and count.
     let trace_file = {
@@ -404,6 +412,8 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // File changes made by the Write tool are journaled so they can be rolled back (`nexdra rollback`).
     let journal_dir = state_dir.join("journal").join(&session);
     nexdra_builtin_tools::journal::activate(&journal_dir)?;
+    // A greeting needs no tools, no long working manual, no memory retrieval and no memory curator: it stays cheap and quiet.
+    let small_talk = crate::smalltalk::is_small_talk(&o.prompt);
     let system_prompt = {
         let mut tools = exec.tool_ids();
         tools.push("task".to_string());
@@ -428,7 +438,15 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             .with("today", Value::str(&utc_date()))
             .with("max_steps", Value::Num(o.max_steps as f64));
         let mut text = String::new();
-        for (name, v) in [("system/main", None), ("agents/orchestrator", None), ("system/environment", Some(vars)), ("system/safety", None)] {
+        let parts: Vec<(&str, Option<Value>)> = if small_talk {
+            text.push_str("You are Nexdra, a careful general-purpose assistant. The person is only greeting you or being polite: answer once, briefly, in their language. You have no tools for this message; if they ask for work in their next message you will have everything you need then.
+
+");
+            vec![("system/environment", Some(vars)), ("system/safety", None)]
+        } else {
+            vec![("system/main", None), ("agents/orchestrator", None), ("system/environment", Some(vars)), ("system/safety", None)]
+        };
+        for (name, v) in parts {
             let mut params = Value::obj().with("name", Value::str(name));
             if let Some(v) = v {
                 params = params.with("variables", v);
@@ -444,7 +462,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         if text.trim().is_empty() {
             text = "You are Nexdra. Use tools only through the runtime and report refusals plainly.".into();
         }
-        text.push_str(&persistent_memory_section(&state_dir, &workspace, &o.prompt));
+        if !small_talk {
+            text.push_str(&persistent_memory_section(&state_dir, &workspace, &o.prompt));
+        }
         text
     };
     let client = ModuleModelClient::new(proc, Duration::from_secs(180));
@@ -654,9 +674,10 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         max_steps_hard: o.max_steps_hard.unwrap_or(AgentConfig::default().max_steps_hard),
         requirements,
         context_budget_tokens: o.context_tokens.unwrap_or(AgentConfig::default().context_budget_tokens),
-        require_plan: o.require_plan,
+        require_plan: o.require_plan && !small_talk,
+        allowed_tools: if small_talk { Some(Vec::new()) } else { None },
         plan_enforcement: nexdra_agent_loop::controller::Enforcement::parse(&o.plan_enforcement).unwrap_or(nexdra_agent_loop::controller::Enforcement::Warn),
-        catalog: harness_catalog.clone(),
+        catalog: if small_talk { None } else { harness_catalog.clone() },
         resume: match &o.resume_checkpoint {
             Some(f) => Some(
                 nexdra_kernel::json::parse(&std::fs::read_to_string(f).map_err(|e| format!("cannot read the checkpoint {}: {}", f, e))?)
@@ -816,13 +837,27 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         if m.autonomous && std::env::var("NEXDRA_MEMORY_CURATOR").map(|v| v != "off").unwrap_or(true) {
             let start = run.transcript.iter().rposition(|x| x.get("role").and_then(|r| r.as_str()) == Some("user") && x.get("content").and_then(|c| c.as_str()) == Some(o.prompt.as_str()));
             let digest = start.map(|i| m.run_digest(&run.transcript[i..], 8000)).unwrap_or_default();
-            // Trivial exchanges are not worth an extra model call.
-            if digest.chars().count() >= 80 {
+            // The curator's own text must never reach the person: it works silently. Streaming is switched off on the shared model client (its
+            // deltas used to be shown after the answer, which also made the interface print the answer a second time) and it gets a private
+            // event bus, so none of its events reach the interface either. Trivial exchanges are not worth an extra model call at all.
+            let exchange_chars: usize = start
+                .map(|i| {
+                    run.transcript[i..]
+                        .iter()
+                        .filter(|x| matches!(x.get("role").and_then(|r| r.as_str()), Some("user") | Some("assistant")))
+                        .map(|x| x.get("content").and_then(|c| c.as_str()).map(|t| t.chars().count()).unwrap_or(0))
+                        .sum()
+                })
+                .unwrap_or(0);
+            let tools_used = run.steps.iter().any(|st| !st.tool_calls.is_empty());
+            if !digest.is_empty() && crate::smalltalk::curator_worthwhile(&o.prompt, exchange_chars, tools_used) {
+                model.set_delta_sink(None);
+                let curator_bus = Arc::new(EventBus::new());
                 let curator = Agent {
                     exec: agent.exec.clone(),
                     principal: agent.principal.clone(),
                     model: model.clone(),
-                    bus: bus.clone(),
+                    bus: curator_bus,
                     config: AgentConfig {
                         system_prompt: nexdra_memory_tools::CURATOR_PROMPT.to_string(),
                         max_steps: 8,
