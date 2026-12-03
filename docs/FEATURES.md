@@ -35,6 +35,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | Event system | Tested | §11 |
 | Extension architecture | Tested (fixtures) | §12 |
 | Portable and installed modes | Tested (simulated storage) | §13 |
+| Bootloader build progress board and menu | Tested (pseudo-terminal, stand-in Cargo); real long builds on Linux only | §13 |
 | Diagnostic system | Tested | §14 |
 | Configuration system | Tested | §15 |
 | Resources (RAL) | Partially Implemented | §16 |
@@ -155,6 +156,8 @@ Portable: state beside the package. Installed: `scripts/install.sh` or the Boots
 program and creates the `nexdra` command. On limited storage (Android shared storage) the Bootstrap builds into the user's
 home and keeps state there. **Tested** with simulated mount tables in `dash` and `bash`. Real-device behaviour is described in
 [TEST_REPORT.md](../TEST_REPORT.md).
+
+The Bootloader's build screen is a progress board built on the existing build monitor (status: Implemented, Tested with a stand-in `cargo` on a pseudo-terminal at 80 and 45 columns; the Termux ARM32 terminal itself was not available to the maintainers). It counts source files separately from Cargo packages ("build units"), takes the total from `cargo tree`, never shows a percentage when the total is unknown, never shows 100% before Cargo's exit status and the binary check, and estimates the remaining time only from recorded history or the live rate (otherwise `Calculating...`). It falls back to plain lines when the cursor cannot be moved. The Bootloader menu is redrawn in place (only the `>` row moves).
 
 ## 14. Diagnostics
 

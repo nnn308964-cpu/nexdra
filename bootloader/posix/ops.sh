@@ -76,51 +76,225 @@ bl_doctor() {
 }
 
 # ---------------------------------------------------------------- Build Monitor
-# Shows a build as it happens, from Cargo's actual output only (no invented percentages): the latest build event, the
-# state, elapsed time, warning and error counts, and where the log is. Cargo's own exit status is what decides the result;
+# Shows a build as it happens, from Cargo's actual output only (nothing is invented): a progress board that is updated in
+# place on a terminal that can move the cursor, and plain text lines otherwise. Cargo's own exit status decides the result;
 # the output is always saved to the log, with or without a terminal. Ctrl-C stops Cargo and is reported as an interruption.
+#
+# What is counted, and what is not:
+#   source files   files the Bootloader fingerprints for a component (bl_comp_sources). Not Cargo's unit of work.
+#   build units    Cargo packages. The total is the number of distinct packages in `cargo tree` for the built package, so it
+#                  is known only when Cargo can report it. Fresh packages (verbose `Fresh` lines) count as done; a package
+#                  is counted as compiled once Cargo has moved on to another one. With parallel jobs this is a lower bound.
+#   percentage     completed / total, only when the total is known, and never above 99% until the build has been verified.
+#   ETA            seconds per compiled unit from earlier successful builds on this CPU (build-history), or from this build
+#                  after two units and five seconds; otherwise "Calculating...". It is an estimate: units differ in size.
 bl_fmt_elapsed() { printf '%d:%02d' $(($1 / 60)) $(($1 % 60)); }
+bl_fmt_clock() { printf '%02d:%02d' $(($1 / 60)) $(($1 % 60)); }
+BL_BOARD_LINES=17
+bl_hist_file() { printf '%s/build-history' "$(bl_pdir)"; }
+# bl_hist_rate -> hundredths of a second per compiled unit from the last 5 successful builds on this CPU, or nothing
+bl_hist_rate() {
+    bl_hf=$(bl_hist_file); [ -r "$bl_hf" ] || return 0
+    bl_ha=$(uname -m 2>/dev/null || echo unknown)
+    bl_hrows=$(grep "^[0-9]*|0|[0-9]*|[0-9]*|$bl_ha\$" "$bl_hf" 2>/dev/null | tail -n 5)
+    bl_hs=0; bl_hc=0
+    while IFS='|' read -r bl_h1 bl_h2 bl_h3 bl_h4 bl_h5; do
+        [ -n "$bl_h4" ] && [ "$bl_h4" -gt 0 ] 2>/dev/null || continue
+        bl_hs=$((bl_hs + bl_h3)); bl_hc=$((bl_hc + bl_h4))
+    done <<EOT
+$bl_hrows
+EOT
+    [ "$bl_hc" -gt 0 ] && [ "$bl_hs" -gt 0 ] && printf '%s' $((bl_hs * 100 / bl_hc))
+    return 0
+}
+bl_hist_add() { # SECONDS COMPILED : records a successful build (the file is trimmed to its last 50 lines)
+    bl_hf=$(bl_hist_file)
+    printf '%s|0|%s|%s|%s\n' "$(bl_now)" "$1" "$2" "$(uname -m 2>/dev/null || echo unknown)" >>"$bl_hf" 2>/dev/null || return 0
+    bl_ht=$(tail -n 50 "$bl_hf" 2>/dev/null) && printf '%s\n' "$bl_ht" >"$bl_hf.tmp" 2>/dev/null && mv "$bl_hf.tmp" "$bl_hf" 2>/dev/null
+    return 0
+}
+# bl_pkg_total PACKAGE -> number of distinct packages Cargo would build for it, or nothing when Cargo cannot say
+bl_pkg_total() {
+    bl_pt=$(cargo tree -p "$1" --prefix none -e normal,build --offline 2>/dev/null | sed -n 's/^\([A-Za-z0-9_-][A-Za-z0-9_-]*\) v[0-9].*/\1/p' | LC_ALL=C sort -u | grep -c .)
+    case "$bl_pt" in ''|0|*[!0-9]*) return 0 ;; esac
+    printf '%s' "$bl_pt"
+}
+# Source statistics. The list of "component|hash|path" lines of the last good build is kept in fingerprints/files.list.
+bl_src_list() { for bl_sc in rust python ts; do bl_comp_sources "$bl_sc" | LC_ALL=C sort | while IFS= read -r bl_sf; do printf '%s|%s|%s\n' "$bl_sc" "$(nx_sha256 "$BL_PROJECT_ROOT/$bl_sf")" "$bl_sf"; done; done; }
+bl_src_stats() { # sets BL_SRC_RUST BL_SRC_PY BL_SRC_TS BL_SRC_ALL and BL_SRC_CHANGED (a number, or "unknown")
+    BL_SRC_RUST=$(bl_comp_sources rust | grep -c .); BL_SRC_PY=$(bl_comp_sources python | grep -c .); BL_SRC_TS=$(bl_comp_sources ts | grep -c .)
+    BL_SRC_ALL=$((BL_SRC_RUST + BL_SRC_PY + BL_SRC_TS)); BL_SRC_CHANGED=unknown
+    [ "$NX_HASH_TOOL" != none ] || return 0
+    bl_sl="$(bl_pdir)/fingerprints/files.list"; [ -r "$bl_sl" ] || return 0
+    bl_src_list | LC_ALL=C sort >"$bl_sl.now" 2>/dev/null || return 0
+    BL_SRC_CHANGED=$(LC_ALL=C sort "$bl_sl" | LC_ALL=C comm -13 - "$bl_sl.now" | grep -c .)
+    rm -f "$bl_sl.now"
+}
+bl_src_record() { [ "$NX_HASH_TOOL" != none ] || return 0; bl_src_list >"$(bl_pdir)/fingerprints/files.list" 2>/dev/null || true; }
+
+# The board: BL_BOARD_LINES lines, always the same count, each clipped to the terminal width.
+bl_board_frame() { # uses the bl_b*/bl_m* variables; prints the lines
+    bl_bw=$((NX_COLS - 1)); [ "$bl_bw" -ge 20 ] || bl_bw=20
+    bl_bbar=$((bl_bw - 22)); [ "$bl_bbar" -le 30 ] || bl_bbar=30; [ "$bl_bbar" -ge 8 ] || bl_bbar=8
+    bl_bdn=$bl_bfresh; [ "$bl_bstarted" -le 0 ] || bl_bdn=$((bl_bfresh + bl_bstarted - 1))
+    [ "$bl_bfinished" != 1 ] || bl_bdn=$((bl_bfresh + bl_bstarted))
+    bl_btot=$bl_btotal; if [ -n "$bl_btot" ] && [ "$bl_bdn" -gt "$bl_btot" ]; then bl_btot=; fi
+    if [ -n "$bl_btot" ]; then
+        bl_bpc=$((bl_bdn * 100 / bl_btot)); [ "$bl_bstate" = SUCCEEDED ] && bl_bpc=100 || { [ "$bl_bpc" -le 99 ] || bl_bpc=99; }
+        bl_bfill=$((bl_bpc * bl_bbar / 100)); bl_brem=$((bl_btot - bl_bdn)); bl_bpct="$bl_bpc%"
+    else bl_bfill=0; bl_brem=unknown; bl_bpct="n/a (total unknown)"; fi
+    bl_bbars=; bl_bi=0; while [ "$bl_bi" -lt "$bl_bbar" ]; do if [ "$bl_bi" -lt "$bl_bfill" ]; then bl_bbars="$bl_bbars#"; else bl_bbars="$bl_bbars-"; fi; bl_bi=$((bl_bi + 1)); done
+    # remaining time: only while building, with a known total, once Cargo has classified every unit (a unit compiling has been seen)
+    bl_beta="Calculating..."
+    if [ "$bl_bstate" = BUILDING ] && [ -n "$bl_btot" ] && [ "$bl_bstarted" -ge 1 ]; then
+        bl_bdone_c=$((bl_bstarted - 1)); bl_brate=; bl_bsrc_t=
+        if [ -n "$bl_bhist" ]; then bl_brate=$bl_bhist; bl_bsrc_t="earlier builds"; fi
+        if [ "$bl_bdone_c" -ge 3 ] && [ "$bl_mel" -ge 5 ]; then bl_brate=$((bl_mel * 100 / bl_bdone_c)); bl_bsrc_t="this build"
+        elif [ -z "$bl_brate" ] && [ "$bl_bdone_c" -ge 2 ] && [ "$bl_mel" -ge 5 ]; then bl_brate=$((bl_mel * 100 / bl_bdone_c)); bl_bsrc_t="this build"; fi
+        [ -z "$bl_brate" ] || bl_beta="$(bl_fmt_clock $((bl_brem * bl_brate / 100))) (estimate, $bl_bsrc_t)"
+    elif [ "$bl_bstate" = SUCCEEDED ]; then bl_beta="00:00"
+    elif [ "$bl_bstate" != BUILDING ]; then bl_beta="-"; fi
+    bl_bage=$(( $(bl_now) - bl_blast )); [ "$bl_bage" -ge 0 ] || bl_bage=0
+    if [ "$bl_bage" -lt 1 ]; then bl_bagetxt="just now"; elif [ "$bl_bage" = 1 ]; then bl_bagetxt="1 second ago"; else bl_bagetxt="$bl_bage seconds ago"; fi
+    case "$BL_SRC_CHANGED" in unknown|'') bl_bchg_t="unknown (no earlier record)" ;; *) bl_bchg_t=$BL_SRC_CHANGED ;; esac
+    case "$bl_bstate" in
+        BUILDING) bl_rs=building ;; VERIFYING) bl_rs="compiled, verifying" ;; SUCCEEDED) bl_rs=built ;; FAILED) bl_rs=failed ;; INTERRUPTED) bl_rs=interrupted ;; *) bl_rs=- ;;
+    esac
+    printf 'Nexdra Build Manager\n'
+    printf '%s\n' "$bl_bstate"
+    printf '%s %s\n' "$bl_bbars" "$bl_bpct"
+    printf '\n'
+    printf '%-22s %s\n' "Source files detected" "${BL_SRC_ALL:-0}"
+    printf '%-22s %s\n' "Source files changed" "$bl_bchg_t"
+    printf '%-22s %s\n' "Build units completed" "$bl_bdn"
+    printf '%-22s %s\n' "Remaining build units" "$bl_brem"
+    printf '%-22s %s\n' "Failed build units" "$bl_bfail"
+    printf '%-22s %s warning(s), %s error(s)\n' "Warnings / errors" "$bl_mw" "$bl_me"
+    printf '%-22s %s\n' "Elapsed time" "$(bl_fmt_clock "$bl_mel")"
+    printf '%-22s %s\n' "Estimated remaining" "$bl_beta"
+    printf '%-22s %s\n' "Components" "Rust: $bl_rs ($BL_SRC_RUST files)"
+    printf '%-22s %s\n' "" "Python: no build step ($BL_SRC_PY files)"
+    printf '%-22s %s\n' "" "TypeScript: no build step ($BL_SRC_TS files)"
+    printf '%-22s %s\n' "Current activity" "$(printf '%s' "$bl_ml" | nx_redact)"
+    printf 'Last update: %s\n' "$bl_bagetxt"
+}
+# bl_board_draw: paints the board. The first call prints it; later calls rewrite only the lines that changed, moving the
+# cursor relative to the line just below the board, so nothing is ever printed twice.
+bl_board_draw() {
+    bl_bw=$((NX_COLS - 1)); [ "$bl_bw" -ge 20 ] || bl_bw=20
+    bl_board_frame | cut -c1-"$bl_bw" >"$bl_mlog.new"
+    if [ "$bl_bdrawn" != 1 ]; then cat "$bl_mlog.new"; bl_bdrawn=1; cp "$bl_mlog.new" "$bl_mlog.old"; return 0; fi
+    cmp -s "$bl_mlog.old" "$bl_mlog.new" && return 0
+    exec 3<"$bl_mlog.old" 4<"$bl_mlog.new"
+    bl_bi=0; bl_brow=$((BL_BOARD_LINES + 1))
+    while IFS= read -r bl_ba <&3 && IFS= read -r bl_bb <&4; do
+        bl_bi=$((bl_bi + 1)); [ "$bl_ba" != "$bl_bb" ] || continue
+        bl_bd=$((bl_brow - bl_bi))
+        if [ "$bl_bd" -gt 0 ]; then printf '\033[%dA' "$bl_bd"; elif [ "$bl_bd" -lt 0 ]; then printf '\033[%dB' $((0 - bl_bd)); fi
+        printf '\r\033[K%s' "$bl_bb"; bl_brow=$bl_bi
+    done
+    exec 3<&- 4<&-
+    bl_bd=$((BL_BOARD_LINES + 1 - bl_brow)); [ "$bl_bd" -le 0 ] || printf '\033[%dB' "$bl_bd"
+    printf '\r'; cp "$bl_mlog.new" "$bl_mlog.old"
+}
+# After the post-build verification the parent shell repaints the final state of the same board.
+bl_board_final() { # STATE (SUCCEEDED|FAILED); needs the values loaded by bl_cargo_monitored
+    [ "$bl_mtty" = 1 ] && [ "$bl_bdrawn" = 1 ] || return 0
+    bl_bstate=$1; bl_board_draw
+}
 bl_build_filter() { # stdin: cargo output. Uses bl_mlog (log), bl_mt0 (start), bl_mtty (1 on a live terminal)
     trap '' INT # keep reading until Cargo's output ends, so the log and the summary are complete
-    bl_mw=0; bl_me=0; bl_ml="starting cargo"; bl_mshown=0
+    bl_mw=0; bl_me=0; bl_ml="starting cargo"; bl_mshown=0; bl_bstate=BUILDING; bl_bfresh=0; bl_bstarted=0; bl_bfail=0
+    bl_bfinished=0; bl_bnames=" "; bl_bdrawn=0; bl_blast=$(bl_now); bl_mel=0; bl_mkind=
+    [ "$bl_mtty" != 1 ] || bl_board_draw
     while IFS= read -r bl_mln; do
-        printf '%s\n' "$bl_mln" >>"$bl_mlog"
-        bl_mkind=
-        case "$bl_mln" in
-            *Compiling*|*Checking*|*Downloading*|*Downloaded*|*Updating*|*Locking*|*Finished*|*Blocking*|*Fresh*) bl_ml=$(printf '%s' "$bl_mln" | sed 's/^[[:space:]]*//'); bl_mkind=event ;;
-            warning:*generated*|warning:*"build failed"*) ;;
-            warning:*) bl_mw=$((bl_mw + 1)); bl_mkind=problem ;;
-            error:*"could not compile"*|error:*"aborting due to"*) bl_ml=$(printf '%s' "$bl_mln" | sed 's/^[[:space:]]*//'); bl_mkind=event ;;
-            error*) bl_me=$((bl_me + 1)); bl_mkind=problem ;;
-        esac
-        [ -n "$bl_mkind" ] || continue
-        bl_mnow=$(date +%s); bl_mel=$((bl_mnow - bl_mt0))
-        if [ "$bl_mtty" = 1 ]; then
-            [ "$bl_mkind" != problem ] || printf '\r\033[K  %s\n' "$(nx_shorten "$(printf '%s' "$bl_mln" | nx_redact)" $((NX_COLS - 4)))"
-            printf '\r\033[K  [%s] %s | warn %s err %s' "$(bl_fmt_elapsed "$bl_mel")" "$(nx_shorten "$(printf '%s' "$bl_ml" | nx_redact)" $((NX_COLS - 30)))" "$bl_mw" "$bl_me"
+        bl_mnow=$(bl_now); bl_mel=$((bl_mnow - bl_mt0))
+        if [ "$bl_mln" = '@@NX_TICK@@' ]; then bl_mkind=tick
         else
-            # No terminal: problems at once, and the latest event at most every 10 seconds (the log has everything).
+            printf '%s\n' "$bl_mln" >>"$bl_mlog"
+            bl_mkind=; bl_mt=${bl_mln#"${bl_mln%%[![:space:]]*}"}; bl_mw1=${bl_mt%% *}; bl_mrest=${bl_mt#* }; bl_mname=${bl_mrest%% *}
+            case "$bl_mw1" in
+                Compiling|Checking)
+                    bl_ml=$bl_mt; bl_mkind=event; bl_blast=$bl_mnow
+                    case "$bl_bnames" in *" $bl_mname "*) ;; *) bl_bnames="$bl_bnames$bl_mname "; bl_bstarted=$((bl_bstarted + 1)) ;; esac ;;
+                Fresh)
+                    bl_ml=$bl_mt; bl_mkind=event; bl_blast=$bl_mnow
+                    case "$bl_bnames" in *" $bl_mname "*) ;; *) bl_bnames="$bl_bnames$bl_mname "; bl_bfresh=$((bl_bfresh + 1)) ;; esac ;;
+                Finished) bl_ml=$bl_mt; bl_mkind=event; bl_blast=$bl_mnow; bl_bfinished=1 ;;
+                Downloading|Downloaded|Updating|Locking|Blocking) bl_ml=$bl_mt; bl_mkind=event; bl_blast=$bl_mnow ;;
+                warning:*) case "$bl_mt" in warning:*generated*|warning:*"build failed"*) ;; *) bl_mw=$((bl_mw + 1)); bl_mkind=problem; bl_blast=$bl_mnow ;; esac ;;
+                error:*|error\[*)
+                    case "$bl_mt" in
+                        *"could not compile"*) bl_bfail=$((bl_bfail + 1)); bl_ml=$bl_mt; bl_mkind=event ;;
+                        *"aborting due to"*) bl_ml=$bl_mt; bl_mkind=event ;;
+                        *) bl_me=$((bl_me + 1)); bl_mkind=problem ;;
+                    esac; bl_blast=$bl_mnow ;;
+            esac
+            [ -n "$bl_mkind" ] || continue
+        fi
+        if [ "$bl_mtty" = 1 ]; then
+            bl_board_draw
+        else
+            # No terminal: problems at once, and a progress line when something happened, at most every 10 seconds (the log has everything).
             [ "$bl_mkind" != problem ] || printf '  %s\n' "$(nx_shorten "$(printf '%s' "$bl_mln" | nx_redact)" $((NX_COLS - 4)))"
-            if [ $((bl_mnow - bl_mshown)) -ge 10 ]; then printf '  [%s] %s | warn %s err %s\n' "$(bl_fmt_elapsed "$bl_mel")" "$(nx_shorten "$(printf '%s' "$bl_ml" | nx_redact)" $((NX_COLS - 30)))" "$bl_mw" "$bl_me"; bl_mshown=$bl_mnow; fi
+            if [ $((bl_mnow - bl_mshown)) -ge 10 ]; then
+                bl_paw=$((NX_COLS - 45)); [ "$bl_paw" -ge 24 ] || bl_paw=24
+                printf '  [%s] %s | %s | warn %s err %s\n' "$(bl_fmt_elapsed "$bl_mel")" "$(printf '%s' "$bl_ml" | nx_redact | cut -c1-"$bl_paw")" "$(bl_plain_progress)" "$bl_mw" "$bl_me"; bl_mshown=$bl_mnow
+            fi
         fi
     done
-    [ "$bl_mtty" != 1 ] || printf '\r\033[K'
-    printf 'warnings=%s\nerrors=%s\nlast=%s\n' "$bl_mw" "$bl_me" "$bl_ml" >"$bl_mlog.summary"
+    bl_mrc=$(cat "$bl_mlog.status" 2>/dev/null)
+    case "$bl_mrc" in 0) bl_bstate=VERIFYING ;; ''|*[!0-9]*) bl_bstate=INTERRUPTED ;; *) if [ "$bl_mrc" -ge 130 ] && [ "$bl_mrc" -le 143 ]; then bl_bstate=INTERRUPTED; else bl_bstate=FAILED; fi ;; esac
+    bl_mel=$(( $(bl_now) - bl_mt0 )); [ "$bl_bstate" != VERIFYING ] || bl_bfinished=1
+    [ "$bl_mtty" != 1 ] || bl_board_draw
+    printf 'warnings=%s\nerrors=%s\nlast=%s\nstarted=%s\nfresh=%s\nfailed=%s\ndrawn=%s\nfinished=%s\n' "$bl_mw" "$bl_me" "$bl_ml" "$bl_bstarted" "$bl_bfresh" "$bl_bfail" "$bl_bdrawn" "$bl_bfinished" >"$bl_mlog.summary"
+}
+bl_plain_progress() { # one phrase for the plain-text lines; a percentage only when the total is known
+    bl_pd=$bl_bfresh; [ "$bl_bstarted" -le 0 ] || bl_pd=$((bl_bfresh + bl_bstarted - 1))
+    if [ -n "$bl_btotal" ] && [ "$bl_pd" -le "$bl_btotal" ]; then
+        bl_pp=$((bl_pd * 100 / bl_btotal)); [ "$bl_pp" -le 99 ] || bl_pp=99
+        printf '%s%% (%s of %s units)' "$bl_pp" "$bl_pd" "$bl_btotal"
+    else printf '%s unit(s) done, total unknown' "$bl_pd"; fi
 }
 # bl_cargo_monitored LOG COMMAND...  : returns Cargo's exit status (130 for an interruption); never hides it
+# Optional inputs: BL_BOARD_PKG (package name, to learn the total number of units), BL_BOARD_DEFER=1 (the caller prints the
+# success line itself, after its own verification, and calls bl_board_final).
 bl_cargo_monitored() {
     bl_mlog=$1; shift
-    : >"$bl_mlog"; rm -f "$bl_mlog.status" "$bl_mlog.summary"
-    bl_mt0=$(date +%s); bl_mtty=0
-    if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NEXDRA_NO_LIVE:-}" ]; then bl_mtty=1; fi
+    : >"$bl_mlog"; rm -f "$bl_mlog.status" "$bl_mlog.summary" "$bl_mlog.old" "$bl_mlog.new"
+    bl_mt0=$(bl_now); bl_mtty=0; bl_btotal=; bl_bhist=$(bl_hist_rate)
+    if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NEXDRA_NO_LIVE:-}" ] && [ "${NEXDRA_BUILD_UI:-}" != plain ]; then
+        bl_mrows=$(stty size 2>/dev/null | cut -d ' ' -f 1); case "$bl_mrows" in ''|*[!0-9]*) bl_mrows=24 ;; esac
+        [ "$bl_mrows" -ge $((BL_BOARD_LINES + 3)) ] && bl_mtty=1
+    fi
+    [ -z "${BL_BOARD_PKG:-}" ] || bl_btotal=$(bl_pkg_total "$BL_BOARD_PKG")
+    [ -n "${BL_SRC_ALL:-}" ] || bl_src_stats
     nx_kv "build log" "$bl_mlog"
-    ( "$@" 2>&1; echo $? >"$bl_mlog.status" ) | bl_build_filter
+    bl_mmain=$$
+    (
+        bl_tp=
+        ( while kill -0 "$bl_mmain" 2>/dev/null; do sleep 1 >/dev/null 2>&1; printf '@@NX_TICK@@\n'; done ) &
+        bl_tp=$!
+        trap 'kill "$bl_tp" 2>/dev/null; exit 130' INT TERM
+        "$@" 2>&1; bl_rc=$?
+        kill "$bl_tp" 2>/dev/null
+        echo "$bl_rc" >"$bl_mlog.status"
+    ) | bl_build_filter
     # No status file means the build's own process was killed (Ctrl-C or a signal to the whole group) before Cargo finished.
     bl_mrc=$(cat "$bl_mlog.status" 2>/dev/null); case "$bl_mrc" in ''|*[!0-9]*) bl_mrc=130 ;; esac
-    bl_mel=$(( $(date +%s) - bl_mt0 ))
+    bl_mel=$(( $(bl_now) - bl_mt0 ))
     bl_msw=$(sed -n 's/^warnings=//p' "$bl_mlog.summary" 2>/dev/null); bl_mse=$(sed -n 's/^errors=//p' "$bl_mlog.summary" 2>/dev/null)
+    bl_mstarted=$(sed -n 's/^started=//p' "$bl_mlog.summary" 2>/dev/null)
     bl_mstat="$(bl_fmt_elapsed "$bl_mel"), ${bl_msw:-0} warning(s), ${bl_mse:-0} error(s)"
-    if [ "$bl_mrc" = 0 ]; then nx_ok "build succeeded in $bl_mstat"
+    # load the filter's last values so the board can be repainted from this shell
+    bl_mw=${bl_msw:-0}; bl_me=${bl_mse:-0}; bl_ml=$(sed -n 's/^last=//p' "$bl_mlog.summary" 2>/dev/null); bl_bstarted=${bl_mstarted:-0}
+    bl_bfresh=$(sed -n 's/^fresh=//p' "$bl_mlog.summary" 2>/dev/null); bl_bfresh=${bl_bfresh:-0}
+    bl_bfail=$(sed -n 's/^failed=//p' "$bl_mlog.summary" 2>/dev/null); bl_bfail=${bl_bfail:-0}
+    bl_bfinished=$(sed -n 's/^finished=//p' "$bl_mlog.summary" 2>/dev/null); bl_bfinished=${bl_bfinished:-0}
+    bl_bdrawn=$(sed -n 's/^drawn=//p' "$bl_mlog.summary" 2>/dev/null); bl_bdrawn=${bl_bdrawn:-0}; bl_blast=$(bl_now)
+    if [ "$bl_mrc" = 0 ]; then
+        [ "${BL_BOARD_DEFER:-0}" = 1 ] || nx_ok "build succeeded in $bl_mstat"
+        [ -z "${bl_mstarted:-}" ] || bl_hist_add "$bl_mel" "$bl_mstarted"
     elif [ "$bl_mrc" -ge 130 ] && [ "$bl_mrc" -le 143 ] 2>/dev/null; then nx_warn "build interrupted after $bl_mstat; nothing was marked as built (a later build continues where Cargo stopped). Log: $bl_mlog"; bl_mrc=130
     else
         nx_warn "build FAILED (cargo exit status $bl_mrc) after $bl_mstat. First errors:"
@@ -217,6 +391,10 @@ bl_build_plan() { # prints the plan; sets BL_NEED_RUST_BUILD
         esac
         printf '  %-8s %s\n' "$bl_c" "$bl_act"
     done
+    bl_src_stats
+    case "$BL_SRC_CHANGED" in unknown) bl_sct="unknown (no earlier record of a build)" ;; *) bl_sct="$BL_SRC_CHANGED file(s) since the last recorded build" ;; esac
+    printf '  %-8s %s source file(s): rust %s, python %s, typescript %s\n' sources "$BL_SRC_ALL" "$BL_SRC_RUST" "$BL_SRC_PY" "$BL_SRC_TS"
+    printf '  %-8s %s\n' changed "$bl_sct"
 }
 bl_build() { # runs the plan; the fingerprint is stored only after a successful build
     bl_build_plan
@@ -226,11 +404,14 @@ bl_build() { # runs the plan; the fingerprint is stored only after a successful 
     nx_say "building the Nexdra core (cargo build --release -p nexdra-host) ..."
     bl_bl="$(bl_pdir)/logs/build-$(bl_now).log"
     cd "$BL_PROJECT_ROOT" 2>/dev/null || { nx_warn "cannot enter $BL_PROJECT_ROOT"; return 1; }
-    bl_cargo_monitored "$bl_bl" cargo build --release -p nexdra-host; bl_brc=$?
+    BL_BOARD_PKG=nexdra-host BL_BOARD_DEFER=1 bl_cargo_monitored "$bl_bl" cargo build --release -p nexdra-host -v; bl_brc=$?
     cd "$OLDPWD" 2>/dev/null || true
     [ "$bl_brc" = 0 ] || return "$bl_brc"
-    bl_host_built || { nx_warn "cargo reported success but $(bl_target_dir)/release/nexdra-host does not exist"; return 1; }
-    [ -n "$(bl_host_version)" ] || { nx_warn "the build finished but the compiled host does not run (it did not report a version); it is NOT recorded as a good build"; return 1; }
+    # Cargo's success is not the end: the binary must exist and run before the build counts (and before 100% is shown).
+    bl_host_built || { bl_board_final FAILED; nx_warn "cargo reported success but $(bl_target_dir)/release/nexdra-host does not exist"; return 1; }
+    [ -n "$(bl_host_version)" ] || { bl_board_final FAILED; nx_warn "the build finished but the compiled host does not run (it did not report a version); it is NOT recorded as a good build"; return 1; }
+    bl_board_final SUCCEEDED
+    nx_ok "build succeeded in $bl_mstat"
     bl_build_meta_write || nx_warn "could not record the build metadata"
     bl_stamp_all; return 0
 }
@@ -239,6 +420,7 @@ bl_stamp_all() {
         bl_fp=$(bl_fingerprint "$bl_c") || continue
         bl_kv_write "$(bl_fp_file "$bl_c")" "component=$bl_c" "fingerprint=$bl_fp" "recorded=$(bl_now)" || nx_warn "could not record the $bl_c fingerprint"
     done
+    bl_src_record
 }
 
 # ---------------------------------------------------------------- Test Manager

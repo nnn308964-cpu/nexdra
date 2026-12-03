@@ -82,3 +82,12 @@ Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, 
 Conversations and audit events live in `<state>` (copy the folder to back it up). Config and keys: `~/.config/nexdra`
 (owner-only; contains keys). There is no command to delete a conversation; delete the `session-*` snapshots by hand (their
 events remain in the log).
+
+## Build progress board
+
+- **The numbers show "unknown" or "n/a".** Cargo could not report the total number of packages (`cargo tree` failed or is missing). Source-file counts are still shown; no percentage is invented.
+- **"Source files changed: unknown (no earlier record)".** No earlier good build recorded its file list (`fingerprints/files.list` in the project state). It appears after the next successful build.
+- **Estimated remaining stays "Calculating...".** There is no usable history yet and fewer than two units have finished. The estimate is rough because packages differ greatly in size.
+- **The completed count is lower than it feels.** With parallel jobs Cargo does not say when a package finishes, so a package counts as done once Cargo has moved on; the figure is a lower bound.
+- **The board looks wrong on a terminal.** Use `NEXDRA_BUILD_UI=plain`. The full output is in the build log named at the start of the build.
+- **After Ctrl-C** the build is reported as interrupted, nothing is marked as built, and the next build continues where Cargo stopped.

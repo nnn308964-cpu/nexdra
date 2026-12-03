@@ -116,7 +116,7 @@ Every permission change needs a reason and is audited. `auto_max_risk` is the hi
 
 ## 2. Slash commands (interactive)
 
-Type `/` for a filtered menu: Up/Down move, Enter runs, Tab completes, Esc closes. Anything that is not a slash command is a
+Type `/` for a filtered menu listing every command: Up/Down move through all of them (the list scrolls; the title shows the position), Enter runs, Tab completes, Esc closes. Anything that is not a slash command is a
 request to the agent. Requests in a row continue one conversation until `/new`.
 
 | Command | Purpose and syntax |
@@ -144,6 +144,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/resource [register\|inspect\|usage\|advance\|activate\|disable\|enable\|revoke\|remove\|audit\|rules]` | Resources (no adapter ships; see [FEATURES.md](FEATURES.md)) |
 | `/secrets` | Secrets are referenced by alias and never shown |
 | `/intent` | How requests were routed (recorded decisions, no request text) |
+| `/acs`, `/network`, `/features`, `/hooks`, `/sessions`, `/inspect`, `/recover`, `/config`, `/version` | Front doors to the command-line commands of the same name (`nexdra acs ...`, `nexdra network ...`, ...): same implementation and output, e.g. `/acs plan --task "refactor the parser"`, `/network show`, `/hooks list` |
 | `/clear`, `/exit` | Clear the screen; quit (Ctrl-D also quits) |
 
 Interactive behaviour: Enter sends; a multi-line paste arrives as one block; Up/Down recall history (persisted in
@@ -166,7 +167,11 @@ calls. Other commands: `version`, `sessions`, `conversations [--open ID]`, `insp
 `sh START-NEXDRA-UNIX.sh [options] [-- Bootloader arguments]`; see [INSTALLATION.md](INSTALLATION.md#21-run-from-the-package-portable-or-installed)
 for the option table. Bootloader commands (`--command`): `start`, `menu`, `doctor`, `status`, `build`, `test`, `instances`,
 `stop`, `drain`, `resume`, `maintenance`, `maintenance-exit`, `attach`, `recovery`, `restore`, `lkg`, `version`; the menu also
-offers `repair` and `rebuild`.
+offers `repair` and `rebuild`. The menu lists every command with its description; Up/Down move the `>` marker (only the two rows involved are rewritten), Enter runs, `/` opens the palette, `q` leaves. On a screen too short for the whole list the numbered menu is used.
+
+### Build progress board
+
+`build` (and the first start) shows a board instead of raw Cargo output; the raw output is always kept in the build log. It reports source files detected and changed (counted separately from build units), build units completed and remaining, failed units, warnings and errors, elapsed time, an estimated remaining time and the current activity. Rules: a *build unit* is a Cargo package; the total comes from `cargo tree` and is shown as unknown when Cargo cannot report it (then no percentage is shown); the percentage never reaches 100% before Cargo has exited successfully and the compiled host has been verified; the estimate reads `Calculating...` until there is enough data, and uses `build-history` (earlier successful builds on the same CPU) or the units finished so far. On a terminal that cannot move the cursor (`TERM=dumb`, output redirected, a screen shorter than the board, `NEXDRA_BUILD_UI=plain` or `NEXDRA_NO_LIVE=1`) plain progress lines are printed instead. Details: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## 5. Restrictions
 

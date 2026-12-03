@@ -15,6 +15,8 @@ import { ActivityMonitor } from "./activity.ts";
 import { appendHistory } from "./history.ts";
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 export const COMMANDS: Command[] = [
   { name: "/help", description: "Show what you can do" },
@@ -42,6 +44,15 @@ export const COMMANDS: Command[] = [
   { name: "/resource", description: "Resources (mailboxes, repositories, APIs…): /resource, then register|inspect|usage|advance|activate|disable|enable|revoke|remove|audit|rules (local, no model call)", takesArgs: true },
   { name: "/secrets", description: "Secrets are referenced by alias and never shown (stored encrypted; values are never shown)", takesArgs: true },
   { name: "/intent", description: "How requests were routed: /intent shows recorded routing decisions (local, no model call)", takesArgs: true },
+  { name: "/acs", description: "Capability grants and ACS policy: show | plan --task <text> | policy | grant | revoke | audit | adopt ... (same as: nexdra acs ...)", takesArgs: true },
+  { name: "/network", description: "Network behaviour: /network, then show | set <key> <value> | reset (same as: nexdra network ...)", takesArgs: true },
+  { name: "/features", description: "Feature packages and registries: list | validate | install | enable | disable | search ... (same as: nexdra features ...)", takesArgs: true },
+  { name: "/hooks", description: "Hooks and their order: list | disable --id ID --reason TEXT | enable --id ID (same as: nexdra hooks ...)", takesArgs: true },
+  { name: "/sessions", description: "List the recorded sessions (same as: nexdra sessions)", takesArgs: true },
+  { name: "/inspect", description: "One session's record: /inspect [session] [--transcript] (default: this conversation's last session; same as: nexdra inspect ...)", takesArgs: true },
+  { name: "/recover", description: "Report on and repair the durable state (same as: nexdra recover)", takesArgs: true },
+  { name: "/config", description: "Configuration: /config repair restores a damaged configuration file (same as: nexdra config ...)", takesArgs: true },
+  { name: "/version", description: "Show the Nexdra version" },
   { name: "/clear", description: "Clear the screen" },
   { name: "/exit", description: "Quit" },
 ];
@@ -776,6 +787,23 @@ export function splitWords(line: string): string[] {
 }
 
 /** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
+/** Runs the same command line as `nexdra <name> <arg>` and shows what it printed. One implementation of each command:
+ * the slash command is a front door to the command-line one, so the two cannot drift apart. */
+const CLI_NEEDS_CONFIG = new Set(["acs", "network", "features", "hooks", "config"]);
+const CLI_NEEDS_STATE = new Set(["sessions", "recover", "inspect"]);
+export function cliCommand(s: ReplState, name: string, arg: string): void {
+  const words = splitWords(arg);
+  if (name === "inspect" && !words.some((w) => !w.startsWith("--")) && s.resume) words.unshift(s.resume);
+  const args = [name, ...words];
+  if (CLI_NEEDS_CONFIG.has(name) && s.config && !words.includes("--config")) args.push("--config", s.config);
+  if (CLI_NEEDS_STATE.has(name) && s.state && !words.includes("--state")) args.push("--state", s.state);
+  const exec = process.execArgv.filter((a) => /^--(experimental-strip-types|no-warnings|disable-warning)/.test(a));
+  const r = spawnSync(process.execPath, [...exec, joinPath(dirname(fileURLToPath(import.meta.url)), "nexdra.ts"), ...args], { encoding: "utf8", env: process.env, timeout: 120_000 });
+  const text = `${r.stdout ?? ""}${r.stderr ?? ""}`.trimEnd();
+  if (r.status !== 0 && !text) return say(s, renderCommandError(`nexdra ${name} exited with status ${r.status}`));
+  s.out.write((text || "(no output)") + "\n");
+}
+
 export function resourceCommand(s: ReplState, d: Deps, which: "resource" | "secrets" | "intent", arg: string): void {
   if (which === "secrets" && /^\s*(set|add)\b/.test(arg)) {
     return say(s, "A secret value is never typed into the chat or passed as an argument (it would be kept in history). In a terminal run:  printf %s \"$VALUE\" | nexdra-host secrets set <alias>");
@@ -851,6 +879,8 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/resource": resourceCommand(s, d, "resource", arg); break;
     case "/secrets": resourceCommand(s, d, "secrets", arg); break;
     case "/intent": resourceCommand(s, d, "intent", arg); break;
+    case "/acs": case "/network": case "/features": case "/hooks": case "/sessions": case "/inspect": case "/recover": case "/config": case "/version":
+      cliCommand(s, cmd.slice(1), arg); break;
     case "/clear": s.term.write("\x1b[2J\x1b[H"); break;
     case "/exit": case "/quit": return false;
     default: say(s, `Unknown command ${cmd}. Type / to see the commands.`);

@@ -11,6 +11,17 @@ development and are kept as history; statements in them describe the state at th
 - Fixed: `nexdra acs plan --task` was rejected by the TypeScript CLI; `nexdra network` was not routed to the host; usage
   errors showed a misleading "check the connection" hint. Regression tests added.
 - Removed internal hand-over files and development artefacts; platform table and feature statuses stated explicitly.
+- Bootloader: the build screen is now a progress board (source files detected/changed, build units completed/remaining/failed,
+  warnings and errors, elapsed time, estimate from build history or the live rate, current activity), extending
+  `bl_build_filter`/`bl_cargo_monitored`; updated in place, with a plain-text fallback. Cargo's exit status and the post-build
+  binary check still decide success; 100% is shown only after both.
+- Bootloader: fixed the menu repeating itself when an arrow key was pressed (rows wrapped on narrow terminals such as Termux, so
+  the cursor-up redraw miscounted). Rows are clipped to the width and only the two affected rows are rewritten.
+  PTY regression tests added (80 and 40 columns, a terminal emulator checks the screen).
+- Bootloader menu lists every command (added `stop` and `restore`) with adjusted column spacing.
+- Workspace: the command menu showed only the first six matches and could not scroll; it now lists every command in a window that follows the selection (Up/Down reach all of them) and adapts to the screen size.
+- Workspace: slash commands `/inspect /acs /network /features /hooks /sessions /recover /config /version` added; the idle
+  "PgUp/PgDn scroll · /commands" status hint was removed.
 - Release gate (`scripts/audit.py`, `scripts/release_check.py`) now requires the documentation set.
 
 ## 0.13.0 (additions): syntax highlighting, default workspace, plan refresh, risk-tier policy, handlers

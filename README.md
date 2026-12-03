@@ -129,10 +129,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as described in [
 
 ## License
 
-Nexdra is distributed under the [GNU General Public License v3.0](LICENSE).
-
-Any distributed modified version or derivative project must remain open source and compatible with GPLv3. When copying
-or deriving from Nexdra, retain the project name **nexdra** and link to the original repository:
-<https://github.com/nnn308964-cpu/nexdra>.
-
-See [PROJECT_RULES.md](PROJECT_RULES.md) for the project rules.
+This project is licensed under the [GNU General Public License v3.0](LICENSE). See [NOTICE](NOTICE) for project and
+repository attribution requirements.

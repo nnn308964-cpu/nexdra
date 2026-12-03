@@ -88,6 +88,7 @@ status|Show state, attempts and instances
 test|Run tests for what changed
 rebuild|Rebuild the runtime from scratch
 instances|List and manage running instances
+stop|Ask a running instance to shut down gracefully
 drain|Stop accepting new requests in an instance
 resume|Accept requests again
 maintenance|Put an idle instance into maintenance
@@ -95,6 +96,7 @@ maintenance-exit|Leave maintenance
 attach|Show where an instance runs
 recovery|Recovery: diagnosis and options
 lkg|Show the last known-good state
+restore|Restore the last known-good runtime
 version|Show versions
 quit|Leave
 EOT
@@ -107,7 +109,7 @@ bl_palette() { # FILTER -> prints the chosen command name
     [ -n "$bl_list" ] || bl_list=$(bl_catalog | while IFS='|' read -r bl_n bl_d; do case "$bl_n$bl_d" in *"$bl_pf"*) printf '%s|%s\n' "$bl_n" "$bl_d" ;; esac; done)
     [ -n "$bl_list" ] || { nx_info "no command matches '/$bl_pf'"; return 1; }
     if [ "$(printf '%s\n' "$bl_list" | grep -c .)" = 1 ]; then printf '%s' "${bl_list%%|*}"; return 0; fi
-    bl_i=0; printf '%s\n' "$bl_list" | while IFS='|' read -r bl_n bl_d; do bl_i=$((bl_i + 1)); printf '  %2d  /%-10s %s\n' "$bl_i" "$bl_n" "$bl_d" >&2; done
+    bl_i=0; printf '%s\n' "$bl_list" | while IFS='|' read -r bl_n bl_d; do bl_i=$((bl_i + 1)); printf '  %2d  /%-17s  %s\n' "$bl_i" "$bl_n" "$bl_d" | cut -c1-$((NX_COLS - 1)) >&2; done
     bl_pk=$(nx_ask "number: ") || return 1
     case "$bl_pk" in ''|*[!0-9]*) return 1 ;; esac
     bl_sel=$(printf '%s\n' "$bl_list" | sed -n "${bl_pk}p"); [ -n "$bl_sel" ] || return 1
@@ -128,19 +130,27 @@ bl_key() { # prints UP DOWN ENTER ESC or the character
     esac
 }
 bl_arrow_ok() { [ "${NEXDRA_MENU:-}" != plain ] && [ "$NX_TTY" = 1 ] && BL_STTY_SAVED=$(stty -g 2>/dev/null) && [ -n "$BL_STTY_SAVED" ]; }
-bl_arrow_select() { # prints the chosen command name; returns 1 for leave, 2 for "typed palette"
-    bl_names=$(bl_catalog | cut -d '|' -f 1); bl_total=$(printf '%s\n' "$bl_names" | grep -c .); bl_cur=1; bl_first=1
+# The menu is drawn once. A key press rewrites only the two rows involved (the one that loses the ">" and the one that
+# gets it), moving the cursor relative to the line below the menu. Rows are clipped to the terminal width so that none can
+# wrap (a wrapped row made the old "move up N lines and redraw" miscount and print the list again and again), and the menu
+# is only drawn in place when it fits on the screen; otherwise the numbered menu is used.
+bl_menu_row() { # INDEX CURRENT -> one row, without a newline, clipped to the width
+    bl_mrow=$(printf '%s\n' "$bl_mtext" | sed -n "${1}p"); bl_mrn=${bl_mrow%%|*}; bl_mrd=${bl_mrow#*|}
+    if [ "$1" = "$2" ]; then bl_mmk='>'; else bl_mmk=' '; fi
+    printf "  %s %-${bl_mnw}s  %s" "$bl_mmk" "$bl_mrn" "$bl_mrd" | cut -c1-"$bl_mcw"
+}
+bl_arrow_select() { # prints the chosen command name; returns 1 for leave, 2 for "typed palette", 3 for "use the numbered menu"
+    bl_mtext=$(bl_catalog); bl_names=$(printf '%s\n' "$bl_mtext" | cut -d '|' -f 1); bl_total=$(printf '%s\n' "$bl_names" | grep -c .); bl_cur=1
+    bl_mnw=$(printf '%s\n' "$bl_names" | while IFS= read -r bl_x; do printf '%s\n' "${#bl_x}"; done | sort -n | tail -n 1)
+    bl_mcw=$((NX_COLS - 1)); [ "$bl_mcw" -ge 20 ] || bl_mcw=20
+    bl_mrows=$(stty size 2>/dev/null | cut -d ' ' -f 1); case "$bl_mrows" in ''|*[!0-9]*) bl_mrows=24 ;; esac
+    [ "$bl_mrows" -ge $((bl_total + 3)) ] || return 3
     stty -icanon -echo min 1 time 0 2>/dev/null || return 3
     trap 'stty "$BL_STTY_SAVED" 2>/dev/null' INT TERM
+    bl_i=0; while [ "$bl_i" -lt "$bl_total" ]; do bl_i=$((bl_i + 1)); printf '%s\n' "$(bl_menu_row "$bl_i" "$bl_cur")" >&2; done
+    printf '   (Up/Down + Enter, / palette, q quit)\n' >&2
     while :; do
-        [ "$bl_first" = 1 ] || printf '\033[%dA\033[J' $((bl_total + 1)) >&2
-        bl_first=0; bl_i=0
-        bl_catalog | while IFS='|' read -r bl_n bl_d; do
-            bl_i=$((bl_i + 1))
-            if [ "$bl_i" = "$bl_cur" ]; then printf ' > %-18s %s\n' "$bl_n" "$bl_d" >&2; else printf '   %-18s %s\n' "$bl_n" "$bl_d" >&2; fi
-        done
-        printf '   (Up/Down + Enter, / palette, q quit)\n' >&2
-        bl_kk=$(bl_key)
+        bl_kk=$(bl_key); bl_old=$bl_cur
         case "$bl_kk" in
             UP|k) [ "$bl_cur" -le 1 ] && bl_cur=$bl_total || bl_cur=$((bl_cur - 1)) ;;
             DOWN|j) [ "$bl_cur" -ge "$bl_total" ] && bl_cur=1 || bl_cur=$((bl_cur + 1)) ;;
@@ -148,6 +158,12 @@ bl_arrow_select() { # prints the chosen command name; returns 1 for leave, 2 for
             /) stty "$BL_STTY_SAVED" 2>/dev/null; trap - INT TERM; return 2 ;;
             q|Q|ESC) stty "$BL_STTY_SAVED" 2>/dev/null; trap - INT TERM; return 1 ;;
         esac
+        [ "$bl_cur" != "$bl_old" ] || continue
+        # the cursor is on the line below the hint: total + 2. Move to the old row, rewrite it, move to the new row, rewrite it, come back.
+        bl_up=$((bl_total + 2 - bl_old)); bl_dd=$((bl_cur - bl_old))
+        { printf '\033[%dA\r\033[K%s' "$bl_up" "$(bl_menu_row "$bl_old" "$bl_cur")"
+          if [ "$bl_dd" -gt 0 ]; then printf '\033[%dB' "$bl_dd"; else printf '\033[%dA' $((0 - bl_dd)); fi
+          printf '\r\033[K%s\033[%dB\r' "$(bl_menu_row "$bl_cur" "$bl_cur")" $((bl_total + 2 - bl_cur)); } >&2
     done
 }
 bl_menu() {
@@ -164,7 +180,8 @@ bl_menu() {
             esac
         fi
         if [ -z "$bl_pick" ]; then
-            bl_i=0; bl_catalog | while IFS='|' read -r bl_n bl_d; do bl_i=$((bl_i + 1)); printf '  %2d  %s\n' "$bl_i" "$bl_d"; done
+            bl_i=0; bl_nw=$(bl_catalog | cut -d '|' -f 1 | while IFS= read -r bl_x; do printf '%s\n' "${#bl_x}"; done | sort -n | tail -n 1)
+            bl_catalog | while IFS='|' read -r bl_n bl_d; do bl_i=$((bl_i + 1)); printf "  %2d  %-${bl_nw}s  %s\n" "$bl_i" "$bl_n" "$bl_d" | cut -c1-$((NX_COLS - 1)); done
             nx_say "  (type a number, a command name, or / for the palette)"
             bl_in=$(nx_ask "> ") || return 0
             case "$bl_in" in

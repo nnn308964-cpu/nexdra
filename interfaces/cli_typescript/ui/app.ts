@@ -5,7 +5,8 @@
 
 import { Writable } from "node:stream";
 import { newParseState, parseKeys, normalizePaste, type Key } from "../keys.ts";
-import { filterCommands } from "../menu.ts";
+import { filterCommands, rowText, windowOf } from "../menu.ts";
+import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderDiff, renderEvent, renderPlan, type HostLine } from "../render.ts";
@@ -95,8 +96,17 @@ export class Workspace {
       this.view.overlay = undefined;
       return;
     }
-    const lines = names.slice(0, 6).map((n, i) => `${i === this.suggestIdx % Math.min(6, names.length) ? ">" : " "} ${n}  ${COMMANDS.find((c) => c.name === n)?.description ?? ""}`);
-    this.view.overlay = { title: "Commands (Tab completes)", lines, style: "accent" };
+    // Every matching command is reachable: a window of rows that fits the screen follows the selection, so the list
+    // scrolls with Up/Down instead of stopping after the first few.
+    const { cols, rows } = this.screen.size();
+    const L = computeLayout(cols, rows, { sidebar: this.view.sidebar });
+    const max = Math.max(3, Math.min(names.length, L.viewport.h - 3));
+    const sel = this.suggestIdx % names.length;
+    const { start, end } = windowOf(names.length, sel, max);
+    const nameW = Math.max(...names.map((n) => n.length));
+    const width = Math.max(10, L.viewport.w - 4);
+    const lines = names.slice(start, end).map((n, i) => rowText(start + i === sel, n, COMMANDS.find((c) => c.name === n)?.description ?? "", nameW, width));
+    this.view.overlay = { title: `Commands ${sel + 1}/${names.length} (Up/Down, Tab completes)`, lines, style: "accent" };
   }
 
   requestDraw(): void {

@@ -548,3 +548,19 @@ test("the capability plan is made again when a permission setting changes (and s
   await handleLine(s2, deps, "/allow READ");
   assert.ok(!/re-checked/.test(f.screen.lines().join("\n").replace(/\s+/g, "").slice(before)));
 });
+
+test("every management command of the command line is also a slash command, and runs the same implementation", async () => {
+  const { COMMANDS } = await import("../repl.ts");
+  const names = COMMANDS.map((c) => c.name);
+  for (const n of ["/acs", "/network", "/features", "/hooks", "/sessions", "/inspect", "/recover", "/config", "/version", "/rules", "/models", "/provider", "/memory", "/thinking", "/resource", "/secrets", "/intent"]) assert.ok(names.includes(n), `${n} is missing from the menu`);
+  assert.equal(new Set(names).size, names.length, "no duplicate entries");
+  const f = fakeTerminal(300);
+  const deps: Deps = { hostCall: () => ok({} as never), runSession: async () => ({ code: 0, result: null }) };
+  const cfgDir = mkdtempSync(join(tmpdir(), "nexdra-cfg-"));
+  const s: ReplState = { term: new Terminal(f.input, f.output, false), out: f.output, err: f.output, workspace: mkdtempSync(join(tmpdir(), "nexdra-ws-")), allow: ["READ"], history: [], config: cfgDir };
+  await handleLine(s, deps, "/version");
+  const version = readFileSync(join(import.meta.dirname, "..", "..", "..", "VERSION"), "utf8").trim();
+  assert.ok(f.screen.lines().join("\n").includes(version), "the version command prints the VERSION");
+  await handleLine(s, deps, "/network show");
+  assert.match(f.screen.lines().join("\n"), /timeout|retries|network/i);
+});

@@ -8,7 +8,7 @@ that was not run. Earlier per-version test notes were condensed into this report
 
 | Environment | Who ran it | What it covers |
 |---|---|---|
-| Linux x86_64, Ubuntu 24.04.5 LTS, kernel 6.18, rustc 1.97.0, Python 3.13.18, Node 22.23.5, dash and bash | Maintainers, 2026-12-03 | The full automated gate (`bash scripts/check.sh`), below |
+| Linux x86_64, Ubuntu 24.04.5 LTS, kernel 6.18, rustc 1.97.0, Python 3.13.18, Node 22.23.5, dash and bash | Maintainers, 2026-12-03 (re-run after the build-board and menu changes) | The full automated gate (`bash scripts/check.sh`), below |
 | Android 32-bit / Termux (Rust stable 1.99, Node 26, as reported) | Project owner (reported, no logs in the archive) | Partial, see section 5 |
 
 ## 2. Passed (Linux x86_64, one run of `bash scripts/check.sh`, exit status 0, no step failed)
@@ -20,15 +20,18 @@ that was not run. Earlier per-version test notes were condensed into this report
 | Rust tests (`cargo test --workspace`) | 876 passed, 0 failed, 1 ignored (101 test binaries) |
 | Clippy with warnings denied | passed (compiler equals `TESTED_RUST_VERSION`) |
 | Rust release build of `nexdra-host` | passed |
-| Python unit tests (intelligence module) | 276 passed (plus the smaller Python suites run by later steps) |
+| Python unit tests (all suites run by the gate) | 290 ran, all passed |
 | Protocol conformance, Python and TypeScript | 42 vectors each, 0 mismatches |
-| CLI tests (Node) | 163 passed, 0 failed, 0 skipped |
+| CLI tests (Node) | 181 passed, 0 failed, 0 skipped |
 | Distribution manifest current; design tokens in sync | passed |
 | Bootstrap tests | 72 passed under dash, 72 under bash, 0 failed |
 | Architecture detection | 24 passed under dash, 24 under bash |
 | Bootloader tests | 73 passed under dash, 73 under bash |
 | Rescue tests (dash) | 13 passed |
-| Bootloader with the real runtime, menus (pseudo-terminal) | passed |
+| Bootloader with the real runtime (pseudo-terminal) | passed |
+| Bootloader menu, numbered / arrow keys at 80 columns / arrow keys at 40 columns (pseudo-terminal, screen checked with a terminal emulator) | 6 / 12 / 12 checks passed |
+| Bootloader build progress board (pseudo-terminal, stand-in `cargo`: progress, elapsed time, estimates, failure, interruption, narrow terminal, plain fallback, success only after the binary check) | 30 checks passed |
+| Bootloader menu follows build state (pseudo-terminal) | 4 checks passed |
 | Bootloader link tests (Node) | 10 passed |
 | Audit script tests, SBOM tests, SBOM no-third-party check | passed |
 | Install script (installs, runs and removes a copy) | passed |
@@ -39,10 +42,12 @@ Other verification done by hand on the Linux build: every command documented in 
 live provider was run; this found and fixed three defects (see CHANGELOG), each now covered by a test. The release archive
 was extracted into an empty directory and checked with `--verify` and `--diagnose` (section 6).
 
+Note: the last change (workspace command menu window and `/inspect`) was verified by re-running the full Node CLI suite (181 passed, 0 failed) and the project audit; the complete `scripts/check.sh` gate was not repeated after it.
+
 ## 3. Failed
 
 None in the final run. Earlier runs during release preparation failed on formatting (a source edit) and on a stale file
-manifest; both were corrected and the whole gate was re-run from the start.
+manifest; both were corrected and the whole gate was re-run from the start. A later run, after the build-board change, failed only the SBOM check (a new test helper module was counted as a third-party import); the check's allow-list was corrected and the gate re-run in full.
 
 ## 4. Skipped
 
@@ -59,6 +64,7 @@ No step of the gate was skipped. One Rust test is marked `#[ignore]` by its auth
   basis of the "Tested" status for Termux; it is partial and predates 0.13.0.
 - Live provider requests from the maintainers' environment: none (no keys, no network to providers). Providers are exercised
   against local mock servers. The owner reported live OpenRouter use only.
+- The build board and menu on a real Termux ARM32 terminal (the pseudo-terminal tests use a stand-in `cargo` and an emulator; the 45-column test imitates a phone screen but is not one), and a long real build watched on a device.
 - Real MCP servers (mock server only), real resource adapters (none exist), real weak networks, real terminals other than
   Linux pseudo-terminals, concurrent use by several hosts on one state directory beyond lock tests.
 - Independent security review and the CI workflow in `.github` (never executed).

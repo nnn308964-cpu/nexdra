@@ -586,3 +586,29 @@ test("NEXDRA_PLAN_PREVIEW=1 shows the capability plan before the request runs (w
   assert.ok(calls.includes("acs plan") && on.grid.flat().includes("Capability plan (acs mode)"));
   assert.equal(await stop(on), 0);
 });
+
+test("typing / lists the commands in a window that scrolls through every one of them (not only the first few)", async () => {
+  const { COMMANDS } = await import("../repl.ts");
+  const t = rig({ cols: 100, rows: 40 });
+  await t.type("/");
+  await wait(80);
+  const shown = COMMANDS.filter((c) => t.grid.text().includes(c.name + " ")).length;
+  assert.ok(shown >= 15, `a tall screen shows many commands at once (${shown})`);
+  assert.ok(t.grid.text().includes(`1/${COMMANDS.length}`), "the title says how many there are");
+  for (let i = 0; i < COMMANDS.length - 1; i++) await t.type("\x1b[B");
+  await wait(80);
+  const last = COMMANDS[COMMANDS.length - 1].name;
+  assert.ok(t.grid.text().includes(`${COMMANDS.length}/${COMMANDS.length}`) && t.grid.text().includes(last), "Down reaches the last command");
+  await t.type("\x1b"); await wait(100);
+  assert.equal(await stop(t), 0);
+  // a small screen shows a window, and the selection stays inside it
+  const s = rig({ cols: 60, rows: 14 });
+  await s.type("/");
+  await wait(80);
+  for (let i = 0; i < 12; i++) await s.type("\x1b[B");
+  await wait(80);
+  const txt = s.grid.text();
+  assert.ok(/> \/\w+/.test(txt), "the selected row is visible after scrolling down");
+  await s.type("\x1b"); await wait(100);
+  assert.equal(await stop(s), 0);
+});

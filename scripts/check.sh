@@ -43,6 +43,8 @@ step "rescue tests (dash)"      bash -c 'command -v dash >/dev/null && dash resc
 step "bootloader + real runtime (pty)" python3 -I bootloader/tests/e2e_real_runtime.py
 step "bootloader menu, numbered (pty)" python3 -I bootloader/tests/menu_pty.py plain
 step "bootloader menu, arrow keys (pty)" python3 -I bootloader/tests/menu_pty.py arrow
+step "bootloader menu, arrow keys, narrow terminal (pty)" python3 -I bootloader/tests/menu_pty.py arrow-narrow
+step "bootloader build progress board (pty)" python3 -I bootloader/tests/build_pty.py
 step "bootloader menu follows build state (pty)" python3 -I bootloader/tests/menu_state_pty.py
 step "design tokens in sync" python3 -I scripts/gen_tokens.py --check
 step "bootloader link tests (node)" node --test interfaces/cli_typescript/test/bootlink.test.ts

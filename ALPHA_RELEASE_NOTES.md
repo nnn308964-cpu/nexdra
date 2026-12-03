@@ -47,6 +47,7 @@ stated in [TEST_REPORT.md](TEST_REPORT.md). Termux testing was partial.
 - Documentation rewritten from the code, with statuses stated explicitly.
 - Fixes found while running every documented command: `nexdra acs plan --task`, `nexdra network`, and a misleading hint on
   usage errors. Regression tests added. Details: [CHANGELOG.md](CHANGELOG.md).
+- Bootloader build screen is now a progress board (source files vs. Cargo build units, elapsed time, estimate, in-place updates, plain fallback); the menu no longer repeats itself on arrow keys (found on narrow terminals); the workspace gained `/acs /network /features /hooks /sessions /recover /config /version`.
 - Internal hand-over files and development artefacts removed from the archive.
 
 ## Requirements
@@ -56,8 +57,8 @@ key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](do
 
 ## Known issues and limitations
 
-1. **No `LICENSE` file is included.** The owner must choose and add one before publication; until then no permission to use,
-   copy or distribute the code is granted.
+1. The project is distributed under the [GNU General Public License v3.0](LICENSE). Modified and derivative versions must
+   comply with GPLv3 and retain the project attribution described in [NOTICE](NOTICE).
 2. The archive is **unsigned**; verify it against checksums supplied by the publisher.
 3. **No OS-level sandbox.** Approved commands and extensions run with your user's rights ([SECURITY.md](SECURITY.md)).
 4. API keys are stored in plaintext (owner-only file) unless supplied by environment variable; state and snapshots are not
@@ -68,7 +69,8 @@ key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](do
 8. The `request_manager` crate is a library not connected to the host.
 9. The CI workflow in `.github` has never been executed.
 10. First start builds `nexdra-host` from source (needs Rust and takes time, especially on phones).
-11. Termux: build in Termux's home, not shared storage (noexec); keyboard handling in the interactive interface had limited
+11. The build board and menu fix were verified on pseudo-terminals with a stand-in Cargo (including a 45-column screen), not on a real Termux ARM32 device.
+12. Termux: build in Termux's home, not shared storage (noexec); keyboard handling in the interactive interface had limited
     testing.
 
 ## Alpha warnings

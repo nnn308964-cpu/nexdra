@@ -348,3 +348,10 @@ test("diff and code coloring is line-level: + green, - red, @@ accent, comments 
   assert.deepEqual(rows.map((r) => r.parts[1].style), ["accent", "err", "ok"]);
   assert.deepEqual(rows.map((r) => r.parts[1].text), ["@@ -1 +1 @@", "-old", "+new"]);
 });
+
+test("the status row does not show the idle scroll/commands hint", () => {
+  for (const [c, r] of [[80, 24], [45, 24], [120, 40]] as const) {
+    const t = renderFrame(state({ messages: [user("u", "hello"), bot("a", "hi")] }), c, r).buffer.lines().join("\n");
+    assert.ok(!t.includes("PgUp/PgDn") && !t.includes("scroll · /commands"), `no idle hint at ${c}x${r}`);
+  }
+});

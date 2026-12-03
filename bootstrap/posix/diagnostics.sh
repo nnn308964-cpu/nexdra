@@ -158,6 +158,7 @@ nx_init_ui() {
     NX_COLS=${COLUMNS:-}
     if [ -z "$NX_COLS" ] && command -v tput >/dev/null 2>&1 && [ -t 1 ]; then NX_COLS=$(tput cols 2>/dev/null); fi
     case "$NX_COLS" in ''|*[!0-9]*) NX_COLS=80 ;; esac
+    [ "$NX_COLS" -ge 1 ] || NX_COLS=80   # 0 means the terminal did not say
     [ "$NX_COLS" -ge 20 ] || NX_COLS=20
 }
 

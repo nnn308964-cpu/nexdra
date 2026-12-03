@@ -172,7 +172,7 @@ fresh; unset NEXDRA_RUNTIME; BIN="$W/cbin"; mkdir -p "$BIN"; LOG="$W/cargo.log"
 cat > "$BIN/cargo" <<EOT
 #!/bin/sh
 echo "cargo \$*" >> "$LOG"
-case "\$1" in --version) echo "cargo 1.90.0"; exit 0 ;; esac
+case "\$1" in --version) echo "cargo 1.90.0"; exit 0 ;; tree) exit 1 ;; esac
 [ -z "\${FAKE_CARGO_FAIL:-}" ] || { echo "error: could not compile"; exit 101; }
 mkdir -p target/release && cp "$ROOT/stub-host" target/release/nexdra-host
 EOT
@@ -218,7 +218,8 @@ fresh; unset NEXDRA_RUNTIME; BIN="$W/mbin"; mkdir -p "$BIN"; LOG="$W/cargo.log";
 cat > "$BIN/cargo" <<'EOT'
 #!/bin/sh
 echo "cargo $*" >> "$FAKE_CARGO_LOG"
-case "$1" in --version) echo "cargo ${FAKE_CARGO_VERSION:-1.90.0}"; exit 0 ;; esac
+case "$1" in --version) echo "cargo ${FAKE_CARGO_VERSION:-1.90.0}"; exit 0 ;;
+    tree) for n in ${FAKE_TREE:-}; do echo "$n v0.13.0 (/x/$n)"; done; [ -n "${FAKE_TREE:-}" ]; exit $? ;; esac
 echo "   Compiling nexdra-kernel v0.13.0 (/x/kernel)"
 echo "warning: unused variable: x"
 echo "  --> kernel/src/a.rs:3:9"

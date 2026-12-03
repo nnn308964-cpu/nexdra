@@ -64,7 +64,7 @@ function header(buf: CellBuffer, L: Layout, h: HeaderInfo, unicode: boolean): vo
 
 function status(buf: CellBuffer, L: Layout, s: ViewState, maxScroll: number, shown: number): void {
   if (L.status.h === 0) return;
-  const left = shown > 0 ? `↑ ${shown} rows up · End: latest` : "PgUp/PgDn scroll · / commands";
+  const left = shown > 0 ? `↑ ${shown} rows up · End: latest` : "";
   const bits: string[] = [];
   if (s.generating) bits.push("working");
   const tools = s.events.filter((e) => e.kind !== "info").length;
