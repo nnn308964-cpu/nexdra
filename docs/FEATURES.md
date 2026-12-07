@@ -46,6 +46,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | GitHub rate-limit countdown and retry | Tested (header parsing, stored state, a real local HTTP server); not seen against the real GitHub limit | §20 |
 | Conversation compaction (`/compact`, automatic at 95% of the model window) | Tested (TypeScript and Rust unit tests; an end-to-end test with a scripted model); summary written by the model, mechanical fallback | §21 |
 | Request lifecycle and journal | Tested (unit); compiled for ARM as a check, not run on a device | §22 |
+| Request limits (admission control) | Tested (unit, end-to-end with a scripted model); not run against a real provider | §22a |
 | Model registry background refresh and `/models status` | Tested (Python and TypeScript unit tests); not run against live providers by the maintainers | §1 |
 
 ## 1. Multi-model support, discovery and routing
@@ -261,5 +262,17 @@ request is also trimmed by the agent's own context budget.
 
 Every request moves through recorded states (accepted, running, finished, failed, cancelled, ...) in a durable journal (`host/src/request_track.rs`
 using `runtime/request_manager`). A request that was running when Nexdra stopped is reported at the next start and is never run again by itself,
-because its tools may already have had effects. The scheduler (a queue with a limit on how many requests run at once, default 1) is used by `nexdra-host serve`; admission control (rate and concurrency permits per provider and account) of the same crate is **not** used.
+because its tools may already have had effects. The scheduler (a queue with a limit on how many requests run at once, default 1) is used by `nexdra-host serve`; admission control (rate and concurrency permits) of the same crate is used for model calls **when a limit is set** (`nexdra limits`; nothing is limited by default): see §22a.
 **Tested** in unit tests; compiled for ARM as a check; not run on a device.
+
+## 22a. Request limits (admission control)
+
+`nexdra limits` / `/limits` (`limits.json`, see [CONFIGURATION.md](CONFIGURATION.md) §3a). When a limit is set, `host/src/admission.rs` puts the admission
+controller of `runtime/request_manager` in front of the model: each model call takes a one-use permit for its provider and holds it until the call
+returns; a reached limit makes the call wait up to `max_wait_s`, then fail with a retryable error that names the scope and the time of the next free
+slot. Rate windows are saved to `<state>/requests/admission.json` and restored by the next process, crediting the time that passed; when the clock cannot be
+trusted the quota is not reset. **Tested** (Rust unit tests with a fake and a real clock, parallel callers, cancellation, restart restore; end-to-end tests with the
+real host binary and a scripted model across separate processes; CLI tests). **Not tested:** a real provider, a limit hit by a real provider's own rate limit
+(that is a different mechanism: the module's `Retry-After` handling). **Limits:** the unit is one model call (the module's same-provider retries and its fallback to
+another model are not admitted separately); with no selected model only the global limits apply; concurrency is counted inside one process, so two terminal requests
+running at the same moment do not see each other (the rate window is shared); a provider is also its account.

@@ -294,3 +294,13 @@ fn restart_restores_rate_use_conservatively() {
         o => panic!("{o:?}"),
     }
 }
+
+#[test]
+fn scope_labels_round_trip_and_garbage_is_not_a_scope() {
+    for k in [ScopeKey::Global, ScopeKey::Provider("openrouter".into()), ScopeKey::QuotaGroup("team".into()), ScopeKey::Account("a:1".into())] {
+        assert_eq!(ScopeKey::parse(&k.label()), Some(k.clone()), "{k:?}");
+    }
+    for bad in ["", "provider", "provider:", "nonsense:x", "Global", ":x"] {
+        assert_eq!(ScopeKey::parse(bad), None, "{bad:?}");
+    }
+}

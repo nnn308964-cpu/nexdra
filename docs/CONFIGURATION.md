@@ -18,6 +18,7 @@
 | `selection.json` | Selected provider and model |
 | `credentials.json` | Keys you chose to store: **plaintext**, mode 0600 |
 | `network.json` | Timeouts, retries, continuation (see §3) |
+| `limits.json` | Request limits: requests per minute and at the same time, overall and per provider (see §3a). Absent: nothing is limited |
 | `rules.json`, `rules.lastgood.json`, `rules.audit.jsonl` | Policy rules (schema version 1), last valid copy, change log |
 | `acs.json`, `acs.lastgood.json`, `acs.audit.jsonl` | Permission mode and ACS policy per agent, last good copy, hash-chained audit |
 | `features/`, `features/audit.log` | Installed feature packages and their log |
@@ -26,7 +27,7 @@
 | `history` | REPL history (owner-only; `NEXDRA_NO_HISTORY=1` turns it off) |
 | `logs/` | Logs such as `input-debug.log` |
 
-A damaged `providers.json`, `selection.json`, `credentials.json` or `network.json` is reported; `nexdra config repair` keeps the
+A damaged `providers.json`, `selection.json`, `credentials.json`, `network.json` or `limits.json` is reported; `nexdra config repair` keeps the
 damaged file as `<name>.broken-<time>` and restores the last good copy. A broken `rules.json` leaves the previous rules in force.
 
 ### State directory contents
@@ -74,6 +75,31 @@ marked with `nexdra model select ... --no-tools`.
 
 Change with `nexdra network set KEY VALUE`, restore with `nexdra network reset`. The defaults are estimates; tune them for
 your connection.
+
+## 3a. Request limits (`limits.json`)
+
+Nothing is limited until you set a limit. Each model request (the agent's, a delegated agent's, capability ranking, intent interpretation, compaction) first needs a permit; a limit that is reached makes the request wait for a free slot, and if none frees up within `max_wait_s` the request fails and says which limit it hit and when to try again.
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `max_wait_s` | 60 | 0–3600 | Longest a request waits for a free slot (0: refuse at once) |
+| `global.requests_per_minute` | off | 1–100000 | Model requests per rolling 60 seconds, all providers together |
+| `global.max_concurrent` | off | 1–1000 | Model requests at the same time, all providers together |
+| `provider.NAME.requests_per_minute` | off | 1–100000 | The same, for the provider called NAME (as in `nexdra provider list`) |
+| `provider.NAME.max_concurrent` | off | 1–1000 | The same, for the provider called NAME |
+
+```sh
+nexdra limits set provider.openrouter.requests_per_minute 20
+nexdra limits set global.max_concurrent 2
+nexdra limits set global.max_concurrent off      # remove one limit
+nexdra limits show | nexdra limits reset
+```
+
+What it does and does not do:
+- The unit is one model call. The intelligence module's own retries against the same provider and its fallback to another model happen inside that call and are not counted again.
+- The provider is the selected model's provider (or `NEXDRA_PROVIDER`). When no model is selected and the router chooses, only the global limits apply (the provider scope is `auto`).
+- Rate windows are remembered between runs (`<state>/requests/admission.json`, no request text), because every terminal request is its own process. Concurrency is counted inside one process (`nexdra-host serve`, delegated agents, side calls); two terminal requests running at the same moment do not see each other.
+- A damaged `limits.json` is reported and ignored for that run (`nexdra config repair` sets it aside). A limit of zero is refused: it would admit nothing for ever.
 
 ## 4. Memory and context
 

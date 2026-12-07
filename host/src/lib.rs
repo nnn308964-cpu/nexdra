@@ -3,6 +3,7 @@
 
 pub mod acs_admin;
 pub mod adapters_admin;
+pub mod admission;
 pub mod builtin_hooks;
 pub mod compact;
 pub mod complete;
@@ -14,6 +15,7 @@ pub mod inspect;
 pub mod intel;
 pub mod intent_model;
 pub mod introspect;
+pub mod limits;
 pub mod lock;
 pub mod model_assist;
 pub mod models;

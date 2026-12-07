@@ -114,7 +114,7 @@ impl UserConfig {
         self.dir.join("model_registry.json")
     }
 
-    fn read_json(&self, file: &str) -> Result<Option<Value>, String> {
+    pub(crate) fn read_json(&self, file: &str) -> Result<Option<Value>, String> {
         match std::fs::read_to_string(self.dir.join(file)) {
             Ok(t) => json::parse(&t).map(Some).map_err(|e| format!("{}: {} (run `nexdra config repair`: it sets the damaged file aside and restores the last good copy)", file, e)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -133,7 +133,7 @@ impl UserConfig {
     }
 
     /// Atomic write (temp file + rename). `private` files are created with mode 0600 from the start.
-    fn write(&self, file: &str, v: &Value, private: bool) -> Result<(), String> {
+    pub(crate) fn write(&self, file: &str, v: &Value, private: bool) -> Result<(), String> {
         self.ensure_dir()?;
         let tmp = self.dir.join(format!(".{}.tmp", file));
         let _ = std::fs::remove_file(&tmp);
@@ -164,7 +164,7 @@ impl UserConfig {
     pub fn repair(&self) -> Result<Vec<String>, String> {
         let mut report = Vec::new();
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        for file in ["providers.json", "selection.json", "credentials.json", "network.json"] {
+        for file in ["providers.json", "selection.json", "credentials.json", "network.json", "limits.json"] {
             let live = self.dir.join(file);
             let Ok(text) = std::fs::read_to_string(&live) else { continue };
             if json::parse(&text).is_ok() {

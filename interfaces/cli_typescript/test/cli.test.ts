@@ -286,6 +286,26 @@ test("`nexdra acs plan --task` reaches the host (the flag is passed through)", (
   assert.match(r.stdout, /filesystem\.write/);
 });
 
+test("`nexdra limits` shows, sets, validates and resets the request limits", () => {
+  const home = mkdtempSync(join(tmpdir(), "nx-limits-"));
+  const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "limits", ...a], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });
+  const show = run();
+  assert.equal(show.status, 0, show.stdout + show.stderr);
+  assert.match(show.stdout, /"active": false/);
+  assert.match(show.stdout, /"max_wait_s": 60/);
+  assert.match(run("set", "global.requests_per_minute", "12").stdout, /"requests_per_minute": 12/);
+  assert.match(run("set", "provider.openrouter.max_concurrent", "2").stdout, /"openrouter"/);
+  const shown = run("show").stdout;
+  assert.match(shown, /"active": true/);
+  assert.match(shown, /"requests_per_minute": 12/);
+  const bad = run("set", "global.requests_per_minute", "0");
+  assert.notEqual(bad.status, 0, "a zero limit is refused");
+  assert.match(bad.stdout + bad.stderr, /from 1 to 100000/);
+  assert.notEqual(run("set", "only-one-argument").status, 0);
+  assert.match(run("reset").stdout, /"active": false/);
+  assert.match(run("show").stdout, /"active": false/);
+});
+
 test("`nexdra network` shows, sets and resets the network settings", () => {
   const home = mkdtempSync(join(tmpdir(), "nx-network-"));
   const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "network", ...a], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });

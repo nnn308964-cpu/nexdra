@@ -554,7 +554,7 @@ test("the capability plan is made again when a permission setting changes (and s
 test("every management command of the command line is also a slash command, and runs the same implementation", async () => {
   const { COMMANDS } = await import("../repl.ts");
   const names = COMMANDS.map((c) => c.name);
-  for (const n of ["/acs", "/network", "/features", "/hooks", "/sessions", "/inspect", "/recover", "/config", "/version", "/rules", "/models", "/provider", "/memory", "/thinking", "/resource", "/secrets", "/intent"]) assert.ok(names.includes(n), `${n} is missing from the menu`);
+  for (const n of ["/acs", "/network", "/limits", "/features", "/hooks", "/sessions", "/inspect", "/recover", "/config", "/version", "/rules", "/models", "/provider", "/memory", "/thinking", "/resource", "/secrets", "/intent"]) assert.ok(names.includes(n), `${n} is missing from the menu`);
   assert.equal(new Set(names).size, names.length, "no duplicate entries");
   const f = fakeTerminal(300);
   const deps: Deps = { hostCall: () => ok({} as never), runSession: async () => ({ code: 0, result: null }) };
@@ -565,4 +565,6 @@ test("every management command of the command line is also a slash command, and 
   assert.ok(f.screen.lines().join("\n").includes(version), "the version command prints the VERSION");
   await handleLine(s, deps, "/network show");
   assert.match(f.screen.lines().join("\n"), /timeout|retries|network/i);
+  await handleLine(s, deps, "/limits show");
+  assert.match(f.screen.lines().join("\n"), /max_wait_s/);
 });
