@@ -1,0 +1,121 @@
+// Argument completion after a command name: the pure logic (menu.ts), the source registry (complete.ts) and the classic
+// prompt on an emulated terminal. The sources are faked here; tests/host.rs-style checks of `nexdra-host complete` are Rust tests.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { argContext, filterArgs, menuEntries, type ArgItem } from "../menu.ts";
+import { argItems, clearCompletionCache, completionCommands, registerCompletion, type SourceEnv } from "../complete.ts";
+import { Terminal, readLine } from "../tui.ts";
+import { fakeTerminal } from "./emulator.ts";
+
+const CMDS = [
+  { name: "/mcp", description: "MCP servers", takesArgs: true },
+  { name: "/adapters", description: "Adapters", takesArgs: true },
+  { name: "/help", description: "Help" },
+];
+
+const env = (calls: string[][] = []): SourceEnv => ({
+  host: (a) => {
+    calls.push(a);
+    const kind = a[a.indexOf("--kind") + 1];
+    const items =
+      kind === "adapters"
+        ? [{ name: "github", kind: "adapter", description: "DRAFT repos", blocked: "draft: declared adapters have no runtime yet" }, { name: "Gemail", kind: "adapter", description: "DRAFT mail" }]
+        : [];
+    return { ok: true, line: { type: "completions", items }, error: "" };
+  },
+  manager: (a) =>
+    a[0] === "catalog"
+      ? { ok: true, data: { servers: [{ id: "github", summary: "GitHub" }, { id: "fetch", summary: "Fetch" }] } }
+      : {
+          ok: true,
+          data: {
+            extensions: [
+              { id: "github", type: "mcp", name: "GitHub MCP", tools: ["get_file", "get_issue", "create_issue"] },
+              { id: "gemini-docs", type: "mcp", name: "Gemini docs", missing_env: ["GEMINI_KEY"] },
+            ],
+            skills: [{ name: "git-helper", description: "git" }],
+          },
+        },
+});
+
+test("argContext finds the command, the words before, the prefix being typed and the head to keep", () => {
+  assert.deepEqual(argContext("/mcp ge"), { command: "/mcp", words: [], prefix: "ge", head: "/mcp " });
+  assert.deepEqual(argContext("/mcp "), { command: "/mcp", words: [], prefix: "", head: "/mcp " });
+  assert.deepEqual(argContext("/adapters show gi"), { command: "/adapters", words: ["show"], prefix: "gi", head: "/adapters show " });
+  assert.equal(argContext("/mcp"), null, "the command word itself is the command menu");
+  assert.equal(argContext("hello /mcp ge"), null);
+  assert.equal(argContext("/mcp a\nb"), null);
+});
+
+test("filterArgs: prefix, case-insensitive, alphabetical", () => {
+  const items: ArgItem[] = ["get_issue", "Gemini", "fetch", "get_file", "GITHUB"].map((name) => ({ name, kind: "k", description: "" }));
+  assert.deepEqual(filterArgs(items, "ge").map((i) => i.name), ["Gemini", "get_file", "get_issue"]);
+  assert.deepEqual(filterArgs(items, "G").map((i) => i.name), ["Gemini", "get_file", "get_issue", "GITHUB"]);
+  assert.deepEqual(filterArgs(items, "").length, 5, "everything right after the space");
+});
+
+test("/mcp after the space lists servers and their tools; blocked items stay listed and say why", () => {
+  clearCompletionCache();
+  const e = env();
+  const all = menuEntries(CMDS, "/mcp ", (c, w) => argItems(e, c, w))!;
+  assert.ok(all.some((x) => x.name === "catalog" && x.insert === "/mcp catalog "), "subcommands get a trailing space");
+  const ge = menuEntries(CMDS, "/mcp ge", (c, w) => argItems(e, c, w))!;
+  assert.deepEqual(ge.map((x) => x.name), ["gemini-docs", "get_file", "get_issue"]);
+  assert.ok(ge[0].description.startsWith("MCP server") && ge[0].description.includes("[blocked: needs GEMINI_KEY]"), ge[0].description);
+  assert.ok(ge[1].description.startsWith("tool (github)"));
+  assert.equal(ge[1].insert, "/mcp get_file");
+  const add = menuEntries(CMDS, "/mcp add f", (c, w) => argItems(e, c, w))!;
+  assert.deepEqual(add.map((x) => x.name), ["fetch"], "add offers the catalog");
+  assert.equal(menuEntries(CMDS, "/mcp suggest find", (c, w) => argItems(e, c, w)), null, "free text gets no menu");
+});
+
+test("/adapters offers subcommands, then names after show/edit, from the host's registry, cached between keys", () => {
+  clearCompletionCache();
+  const calls: string[][] = [];
+  const e = env(calls);
+  const first = menuEntries(CMDS, "/adapters ", (c, w) => argItems(e, c, w))!;
+  assert.ok(["add", "edit", "list", "remove", "show"].every((n) => first.some((x) => x.name === n)));
+  const show = menuEntries(CMDS, "/adapters show g", (c, w) => argItems(e, c, w))!;
+  assert.deepEqual(show.map((x) => x.name), ["Gemail", "github"]);
+  assert.ok(show[1].description.includes("[blocked: draft"));
+  menuEntries(CMDS, "/adapters show gi", (c, w) => argItems(e, c, w));
+  assert.equal(calls.filter((c) => c.includes("adapters")).length, 1, "one host call while typing");
+  assert.deepEqual(calls[0].slice(0, 3), ["complete", "--kind", "adapters"]);
+});
+
+test("a command registers its source once and gets completion; unregistered commands get none", () => {
+  registerCompletion("/example", { names: () => [{ name: "alpha", kind: "thing", description: "a" }] });
+  assert.ok(completionCommands().includes("/example"));
+  assert.deepEqual(menuEntries([...CMDS, { name: "/example", description: "", takesArgs: true }], "/example a", (c, w) => argItems(env(), c, w))!.map((x) => x.name), ["alpha"]);
+  assert.equal(menuEntries(CMDS, "/help x", (c, w) => argItems(env(), c, w)), null);
+  for (const c of ["/mcp", "/adapters", "/skills", "/hooks", "/workflows", "/tools"]) assert.ok(completionCommands().includes(c), c);
+});
+
+test("on the classic prompt: typing /mcp ge shows the items, Tab completes, Enter submits", async () => {
+  clearCompletionCache();
+  const f = fakeTerminal(70);
+  const term = new Terminal(f.input, f.output, false);
+  const e = env();
+  const p = readLine(term, { prompt: "> ", commands: CMDS, args: (c, w) => argItems(e, c, w) });
+  for (const ch of "/mcp ge") await f.type(ch);
+  const l = f.screen.lines();
+  assert.equal(l[0], "> /mcp ge");
+  assert.ok(l.some((x) => x.includes("gemini-docs") && x.includes("MCP server")), l.join("|"));
+  assert.ok(l.some((x) => x.includes("get_issue")), l.join("|"));
+  assert.ok(l.some((x) => x.includes("ITEMS 1-3 / 3")), l.join("|"));
+  await f.type("\x1b[B"); // Down: get_file
+  await f.type("\t");
+  assert.equal(f.screen.lines()[0], "> /mcp get_file");
+  await f.type("\r");
+  assert.deepEqual(await p, { kind: "line", text: "/mcp get_file" });
+});
+
+test("a word that already is an item is submitted as typed; final values get no trailing space", () => {
+  clearCompletionCache();
+  const e = env();
+  const exact = menuEntries([{ name: "/mode", description: "", takesArgs: true }], "/mode ask", (c, w) => argItems(e, c, w))!;
+  assert.equal(exact[0].insert, "/mode ask", "Enter submits /mode ask instead of inserting");
+  const partial = menuEntries([{ name: "/mode", description: "", takesArgs: true }], "/mode as", (c, w) => argItems(e, c, w))!;
+  assert.equal(partial[0].insert, "/mode ask");
+  assert.equal(menuEntries(CMDS, "/mcp catalog", (c, w) => argItems(e, c, w))![0].insert, "/mcp catalog");
+});

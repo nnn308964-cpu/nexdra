@@ -5,14 +5,14 @@
 
 import { Writable } from "node:stream";
 import { newParseState, parseKeys, normalizePaste, type Key } from "../keys.ts";
-import { filterCommands, rowText, windowOf } from "../menu.ts";
+import { menuActive, menuEntries, rowText, windowOf, type MenuEntry } from "../menu.ts";
 import { computeLayout } from "./geometry.ts";
 import { ActivityMonitor } from "../activity.ts";
 import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { compactNow } from "../compact.ts";
-import { COMMANDS, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -111,17 +111,18 @@ export class Workspace {
     this.requestDraw();
   }
 
-  private matches(): string[] {
+  /** The menu rows for the input: commands while the command word is typed, then the items that command offers after the
+   * space (argument completion; local and deterministic, see complete.ts). */
+  private matches(): MenuEntry[] {
     const t = this.view.input;
-    if (this.menuClosed) return [];
-    if (!t.startsWith("/") || t.includes(" ") || t.includes("\n")) return [];
-    return filterCommands(COMMANDS, t).map((c) => c.name);
+    if (this.menuClosed || t.includes("\n")) return [];
+    return menuEntries(COMMANDS, t, completionSource(this.s, this.d)) ?? [];
   }
 
   private updateSuggestions(): void {
     if (this.approval || this.qstate || this.inbox) return;
-    const names = this.matches();
-    if (!names.length || this.busy) {
+    const entries = this.matches();
+    if (!entries.length || this.busy) {
       this.view.overlay = undefined;
       return;
     }
@@ -129,13 +130,14 @@ export class Workspace {
     // scrolls with Up/Down instead of stopping after the first few.
     const { cols, rows } = this.screen.size();
     const L = computeLayout(cols, rows, { sidebar: this.view.sidebar });
-    const max = Math.min(MENU_ROWS, names.length, Math.max(1, L.viewport.h - 3));
-    const sel = this.suggestIdx % names.length;
-    const { start, end } = windowOf(names.length, sel, max);
-    const nameW = Math.max(...names.map((n) => n.length));
+    const max = Math.min(MENU_ROWS, entries.length, Math.max(1, L.viewport.h - 3));
+    const sel = this.suggestIdx % entries.length;
+    const { start, end } = windowOf(entries.length, sel, max);
+    const nameW = Math.max(...entries.map((n) => n.name.length));
     const width = Math.max(10, L.viewport.w - 4);
-    const lines = names.slice(start, end).map((n, i) => rowText(start + i === sel, n, COMMANDS.find((c) => c.name === n)?.description ?? "", nameW, width));
-    this.view.overlay = { title: `COMMANDS ${start + 1}-${end} / ${names.length} (Up/Down navigate, Enter select, Tab complete, Esc close)`, lines, style: "accent" };
+    const lines = entries.slice(start, end).map((n, i) => rowText(start + i === sel, n.name, n.description, nameW, width));
+    const label = menuActive(this.view.input) ? "COMMANDS" : "ITEMS";
+    this.view.overlay = { title: `${label} ${start + 1}-${end} / ${entries.length} (Up/Down navigate, Enter select, Tab complete, Esc close)`, lines, style: "accent" };
   }
 
   requestDraw(): void {
@@ -413,10 +415,9 @@ export class Workspace {
           } else this.history(k.name === "up" ? -1 : 1);
           break;
         case "tab": {
-          const names = this.matches();
-          if (names.length) {
-            const pick = names[this.suggestIdx % names.length];
-            this.buf = graphemes(pick + (COMMANDS.find((c) => c.name === pick)?.takesArgs ? " " : ""));
+          const entries = this.matches();
+          if (entries.length) {
+            this.buf = graphemes(entries[this.suggestIdx % entries.length].insert);
             this.syncInput(this.buf.length);
           }
           break;
@@ -443,9 +444,9 @@ export class Workspace {
           break;
         case "enter": {
           // First Enter on an open menu only inserts the highlighted command; the next Enter submits it.
-          const names = this.matches();
-          const pick = names.length && !this.busy ? names[this.suggestIdx % names.length] : "";
-          const insert = pick + (COMMANDS.find((c) => c.name === pick)?.takesArgs ? " " : "");
+          const entries = this.matches();
+          const pick = entries.length && !this.busy ? entries[this.suggestIdx % entries.length] : null;
+          const insert = pick ? pick.insert : "";
           // When the line already is exactly that command there is nothing to insert: Enter submits it.
           if (pick && insert !== this.view.input) {
             this.buf = graphemes(insert);

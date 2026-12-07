@@ -1,0 +1,72 @@
+name: Release
+
+# Publishes a GitHub Release when a version tag (v<version>) is pushed. The tag must match release.conf; the archives and
+# SHA256SUMS come from scripts/release_build.sh (committed files only). Nothing is signed: no release signing key exists yet,
+# and the release text says so. Releases are marked pre-release while the channel is alpha.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to publish (e.g. v1.2.3)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish the release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: The tag matches release.conf and the release explains itself
+        id: meta
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          v=$(sed -n 's/^version=//p' release.conf | head -n 1)
+          channel=$(sed -n 's/^channel=//p' release.conf | head -n 1)
+          repo=$(sed -n 's/^repository=//p' release.conf | head -n 1)
+          [ "$tag" = "v$v" ] || { echo "::error::tag $tag does not match release.conf version $v"; exit 1; }
+          [ "$repo" = "$GITHUB_REPOSITORY" ] || { echo "::error::releases are published only from the official repository $repo"; exit 1; }
+          [ -f "updates/$v/OVERVIEW.md" ] || { echo "::error::updates/$v/OVERVIEW.md is missing"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: Build the archives and SHA256SUMS
+        run: bash scripts/release_build.sh
+      - name: Write the release text
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          {
+            echo "> **Alpha (${{ steps.meta.outputs.channel }}).** No operating-system sandbox: commands you approve run with your account's rights."
+            echo "> The archives are **not signed** (no release signing key is published yet); verify them against SHA256SUMS."
+            echo "> The only official repository is https://github.com/${GITHUB_REPOSITORY}. Copies published anywhere else are not official."
+            echo
+            echo "If you run AI agents on your own machine or phone and worry that the agent could wreck your files, burn through your"
+            echo "tokens or run commands you never approved, that is why Nexdra is built the way it is."
+            echo
+            echo "## Install"
+            echo
+            echo '```sh'
+            echo "curl -fsSLO https://github.com/${GITHUB_REPOSITORY}/releases/download/v$v/get-nexdra.sh"
+            echo "sh get-nexdra.sh --version $v"
+            echo '```'
+            echo
+            echo "What was tested for this release, and where, is in TEST_REPORT.md of this tag."
+            echo
+            cat "updates/$v/OVERVIEW.md"
+          } > dist/RELEASE_NOTES.md
+          cp scripts/get-nexdra.sh dist/get-nexdra.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          pre=""; [ "${{ steps.meta.outputs.channel }}" = "stable" ] || pre="--prerelease"
+          gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexdra $v (${{ steps.meta.outputs.channel }})" --notes-file dist/RELEASE_NOTES.md $pre \
+            dist/nexdra-$v.tar.gz dist/nexdra-$v.zip dist/SHA256SUMS dist/get-nexdra.sh

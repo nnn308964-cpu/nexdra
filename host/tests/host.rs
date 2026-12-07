@@ -610,7 +610,7 @@ fn the_builtin_session_close_hook_deletes_unpinned_artifacts_only_and_can_be_swi
 }
 
 #[test]
-fn model_assisted_ranking_runs_through_the_real_host_only_when_asked_for() {
+fn model_assisted_ranking_is_on_by_default_through_the_real_host_and_can_be_turned_off() {
     // Step 1: the agent searches. With ranking ON the ranker makes the second scripted model call (its answer is a JSON
     // list); the agent's own next call then gets "done". With ranking OFF the list text is the agent's next reply.
     let script = r#"[
@@ -628,15 +628,16 @@ fn model_assisted_ranking_runs_through_the_real_host_only_when_asked_for() {
         let mut args: Vec<&str> = run_args(&f, "find a greeting capability", "READ").into_iter().filter(|a| *a != "--all-tools").collect();
         let c = cfg.to_str().unwrap().to_string();
         args.extend(["--config", c.as_str()]);
-        if ranking {
-            args.push("--model-ranking");
+        if !ranking {
+            // On by default since 0.16.0; this is the documented off switch.
+            args.push("--no-model-ranking");
         }
         let (lines, code) = host(&f, &args, false).finish();
         assert_eq!(code, 0);
         lines.iter().filter(|l| l.get("type").and_then(|t| t.as_str()) == Some("result")).filter_map(|l| l.get("final_text").and_then(|t| t.as_str()).map(String::from)).next().unwrap_or_default()
     };
-    assert_eq!(outcome("rank-on", true), "done", "the ranker used the second model call");
-    assert!(outcome("rank-off", false).contains("skill:hello-skill"), "without the flag no extra model call is made");
+    assert_eq!(outcome("rank-on", true), "done", "by default the ranker used the second model call");
+    assert!(outcome("rank-off", false).contains("skill:hello-skill"), "with --no-model-ranking no extra model call is made");
 }
 
 #[test]

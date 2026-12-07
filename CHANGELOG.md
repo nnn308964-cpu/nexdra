@@ -5,6 +5,16 @@ development and are kept as history; statements in them describe the state at th
 `HANDOVER.md`, `KNOWN_ISSUES.md`, `IMPLEMENTATION_STATUS.md`); their current equivalents are
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
+## 0.16.0 Alpha
+- **Model assistance on by default**: model-ordered capability search and the model-backed intent interpreter (`host/src/model_assist.rs`). Off switches: `NEXDRA_MODEL_ASSIST=0`, `NEXDRA_MODEL_RANKING=0`, `NEXDRA_INTENT_MODEL=0`, `--no-model-ranking`, `--no-model-assist` (`--model-ranking` still forces it on). The intent interpreter waits 8 s instead of 20 s before falling back. A one-time notice per state directory discloses what is sent to the provider (D-157).
+- **Argument completion** after a command name in both interfaces (`menu.ts`: `argContext`, `filterArgs`, `menuEntries`; `complete.ts`: one registered source per command). Items come from the live registries: `nexdra-host complete --kind tools|workflows|hooks|adapters` (`host/src/complete.rs`) and the extension manager for MCP servers and skills. Prefix match, any letter case, alphabetical; blocked items stay listed with the reason; no model call (D-158).
+- **`/adapters`** and `nexdra-host adapters list|show|add|edit|remove` (`host/src/adapters_admin.rs`): declarations in `<config>/adapters/<id>.json` (format_version 1), preview or field diff before saving, confirmation and reason required, audit log `<config>/adapters/audit.jsonl`. Declared adapters stay DRAFT: there is no runtime for them (D-159).
+- **`/tools list`** and **`/workflows`**.
+- **Releases**: `.github/workflows/release.yml` publishes a pre-release from a `v<version>` tag that matches `release.conf`, only in the official repository, with the archives, `SHA256SUMS` and `get-nexdra.sh`; the text says alpha, unsigned, no sandbox. `scripts/get-nexdra.sh` installs from a release after checking the checksum and runs nothing it downloaded (`scripts/test_get_nexdra.py`).
+- **Official repository**: named in README and SECURITY.md; `nexdra update status` prints `UNOFFICIAL SOURCE` when the update source differs from `release.conf` (`update/tests/test_update.py` `OfficialSource`).
+- **Documentation**: README leads with the problem it solves and a "Problems it solves" table with each limit; `docs/problems/` has one page per problem; `docs/INTEGRATION_STATUS.md` tracks every item of the owner's integration request of 2026-12-06.
+- Verified for this release: see TEST_REPORT.md (Linux, this session). Not verified: Android/Termux, Windows, macOS, a real provider, a published GitHub release.
+
 ## 0.15.9 Alpha
 - **Fix: two CLI tests failed on Linux CI since 0.15.7** (`consecutive requests continue one conversation`, `/conversations ... continues it`). The compaction step started the real host program directly, ignoring the injected host of the tests, and its start-up delayed the next request. It now goes through the dependencies (`Deps.hostCallAsync`, `asyncCall`), with the real asynchronous call only in `realDeps`.
 - Not verified on Linux CI when written (the result belongs to the commit; see the Actions page). The same two tests passed locally on Windows, where the host is not built, before and after the change.

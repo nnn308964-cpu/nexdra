@@ -1,11 +1,40 @@
 # Nexdra
 
-> **Release channel: Alpha (public Alpha; the version is in the `VERSION` file).** Nexdra is experimental software. Interfaces, file formats and
-> behaviour may change between releases. Do not use it for work whose loss or exposure you cannot accept.
-> See [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) for the verified capabilities and the known limitations.
+> **Alpha (the version is in the `VERSION` file).** Experimental software: interfaces, file formats and behaviour may change between releases.
+> **No operating-system sandbox:** commands you approve run with your account's rights. Release archives are **not signed** (no signing key is
+> published yet); verify them against `SHA256SUMS`. Known limitations: [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md).
+>
+> **The only official repository is [github.com/nnn308964-cpu/nexdra](https://github.com/nnn308964-cpu/nexdra).** Copies, forks or archives
+> from anywhere else are not official.
 
-Nexdra is a modular, event-driven, model-agnostic agent runtime. It lets a language model work on the files of one folder
-(the *workspace*) through a small set of tools, while a permission engine, not the model, decides what may happen.
+**An AI agent runtime that runs on Android/Termux as well as Linux, has no third-party dependencies, and lets a permission engine, not the
+model, decide what may happen.**
+
+If you run AI agents on your own machine or phone and worry that the agent could wreck your files, burn through your tokens or run commands
+you never approved, that is why Nexdra is built the way it is.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/nnn308964-cpu/nexdra/main/scripts/get-nexdra.sh
+sh get-nexdra.sh        # downloads the newest release, checks its SHA-256 checksum, unpacks it; runs nothing
+```
+
+<!-- A screenshot or short recording of the workspace belongs here; none has been recorded yet. -->
+
+## Problems it solves
+
+Every answer below has a limit, and the limit is part of the answer.
+
+| The problem you have | What Nexdra does | Its limit |
+|---|---|---|
+| [The agent may wreck your files](docs/problems/FILES.md) | `/diff` shows what the agent changed in the last request; `/rollback` undoes it | Covers changes made by the agent's file-writing tool only, not changes made by shell commands |
+| [A model writes shell commands on your system](docs/problems/COMMANDS.md) | A permission engine that denies by default; ACS gives scoped, temporary, revocable capabilities; rules need reasons | No operating-system sandbox: approved commands run with your account's rights |
+| [The context fills up and tokens run out](docs/problems/CONTEXT.md) | `/compact`, automatic compaction at 95% of the model's window, `/budget` and `/tokens` | Sizes are estimates (about four characters per token): there is no real tokenizer |
+| [An update breaks your setup or needs heavy tools](docs/problems/UPDATES.md) | `nexdra update` changes system files only, never yours; backup and rollback; no third-party dependencies | The update archive is not signed |
+| [A crash or a closed terminal loses the work](docs/problems/CRASHES.md) | Conversations resume; checksummed event log; `/recover` | An interrupted execution plan is not resumed after a crash |
+| [Being tied to one model provider](docs/problems/PROVIDERS.md) | Several providers behind one interface; switching and fallback | Most providers are tested against a local mock server only |
+| [A constrained device (a phone)](docs/problems/DEVICES.md) | Runs on Termux with no third-party dependencies | Windows and macOS are not tested |
+
+The full list of features and the status of each (Implemented, Tested, Experimental...) is in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Philosophy
 
@@ -17,21 +46,6 @@ Nexdra is a modular, event-driven, model-agnostic agent runtime. It lets a langu
   external program is the system OpenSSL 3 command-line tool (see [DEPENDENCIES.md](DEPENDENCIES.md)).
 - **Extend with data and small processes.** Skills, workflows and agent cards are plain files; tools and hooks are
   separate processes speaking a documented protocol.
-
-## Key capabilities
-
-| Area | Summary |
-|---|---|
-| Models | Gemini, OpenRouter, OpenAI-compatible endpoints, Anthropic, Groq, Ollama Cloud, Cloudflare Workers AI; model discovery, a capability-aware router, fallback, streaming |
-| Agent loop | Plan-before-acting gate, step/deadline/token limits, context budgeting, retries, cancellation, sub-agent delegation |
-| Permissions | Three modes per agent: **ACS** (scoped, temporary, revocable capabilities), **Traditional** (dynamic / ask / read) and **Hybrid**; rules with mandatory reasons; risk tiers GREEN/YELLOW/RED/CRITICAL |
-| Tools | Read, write, shell, artifacts, memory, task/todo, discovery; extension tools over a documented process protocol; MCP adapter |
-| Extensibility | Skills, workflows, agent cards, feature packages and local signed registries, hooks, extensions, MCP servers (`/mcp`, [guide](docs/CREATING_EXTENSIONS.md)), resources (RAL) |
-| Updates | `nexdra update`: a git-like updater for the harness itself. Compares what was installed, what is on disk and what a GitHub repository (yours, if you fork) now contains; adds, changes and deletes system files only, never your own files; refuses to run if you changed a system file; update mode with a progress screen; backup, rollback and self-updating updater; when GitHub rate-limits requests it tells you how long to wait and sends nothing until then ([guide](docs/UPDATES.md)) |
-| Context | Token budgeting per request; `/compact` shrinks a long conversation (the model writes the summary in one separate request; a mechanical summary is the fallback) and Nexdra does it by itself at 95% of the selected model's context window (adjustable with `/compact auto`) |
-| Interface | Full-screen workspace (default on a terminal) and a classic line interface; JSON-Lines machine interface (`nexdra-host`) |
-| State | Checksummed event log, snapshots, conversations, rollback journal and diff viewer, memory, crash recovery tool |
-| Platform | Portable and installed modes, Bootstrap and Bootloader scripts (POSIX shell), Termux-aware storage handling |
 
 ## Architecture at a glance
 
@@ -74,12 +88,24 @@ environments and what each status rests on are in [TEST_REPORT.md](TEST_REPORT.m
 
 ## Installation
 
-Full instructions, including Android/Termux: [docs/INSTALLATION.md](docs/INSTALLATION.md). In short:
+Full instructions, including Android/Termux: [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+**From a GitHub release** (Linux and Termux; needs `curl` or `wget`, `sha256sum` and `tar`):
 
 ```sh
-unzip nexdra-<version>.zip && cd nexdra-<version>
-sh START-NEXDRA-UNIX.sh        # or: sh nexdra   (builds on first use, then starts)
+curl -fsSLO https://raw.githubusercontent.com/nnn308964-cpu/nexdra/main/scripts/get-nexdra.sh
+sh get-nexdra.sh                 # or: sh get-nexdra.sh --version X.Y.Z --dir ~/nexdra
 ```
+
+The script downloads the release archive and `SHA256SUMS` from this repository's Releases page, refuses the archive if its checksum does
+not match, and unpacks it without running anything. Read the script before you run it; it is short. Then start Nexdra:
+
+```sh
+cd ~/nexdra-<version> && sh START-NEXDRA-UNIX.sh   # builds on first use, then starts
+```
+
+**How each kind of install is updated:** an install from a release (or from the zip) is updated with `nexdra update` (`/update` inside
+Nexdra). A git clone is updated with `git pull`; `nexdra update` refuses to touch a git checkout.
 
 ### Getting the source
 
@@ -147,7 +173,7 @@ nexdra run "add a unit test for parse()" --workspace . --permission-mode acs
 - Only some providers have been run against the live service by the maintainers; the others are tested against local
   mock servers. See [docs/FEATURES.md](docs/FEATURES.md).
 - No adapters for external resources (mail, repositories, APIs) ship in this release.
-- No installers or signed packages: the archive is unsigned.
+- No signed packages: the release archive is unsigned; `get-nexdra.sh` verifies it against the published `SHA256SUMS` only.
 
 The full list is in [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md).
 

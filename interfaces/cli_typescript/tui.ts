@@ -6,7 +6,7 @@
 import type { Readable, Writable } from "node:stream";
 import { newParseState, parseKeys, type Key } from "./keys.ts";
 import { diag } from "./diag.ts";
-import { cellWidth, displayWidth, filterCommands, menuActive, rowText, windowOf, type Command } from "./menu.ts";
+import { cellWidth, displayWidth, menuActive, menuEntries, rowText, windowOf, type ArgItem, type Command, type MenuEntry } from "./menu.ts";
 
 export type TermIn = Readable & { isTTY?: boolean; setRawMode?: (on: boolean) => unknown };
 export type TermOut = Writable & { columns?: number; isTTY?: boolean };
@@ -157,9 +157,9 @@ export class Painter {
   }
 }
 
-function menuRows(t: Terminal, matches: Command[], sel: number): string[] {
+function menuRows(t: Terminal, matches: MenuEntry[], sel: number, label: string): string[] {
   const width = t.cols - 1;
-  if (matches.length === 0) return [t.style(DIM, rowText(false, "", "no matching command", 0, width))];
+  if (matches.length === 0) return [t.style(DIM, rowText(false, "", label === "COMMANDS" ? "no matching command" : "nothing starts with that", 0, width))];
   const nameWidth = Math.max(...matches.map((c) => c.name.length));
   const { start, end } = windowOf(matches.length, sel, MAX_MENU_ROWS);
   const rows: string[] = [];
@@ -167,11 +167,17 @@ function menuRows(t: Terminal, matches: Command[], sel: number): string[] {
     const text = rowText(i === sel, matches[i].name, matches[i].description, nameWidth, width);
     rows.push(i === sel ? t.style(REVERSE, text) : text);
   }
-  rows.push(t.style(DIM, rowText(false, "", `COMMANDS ${start + 1}-${end} / ${matches.length}  Up/Down navigate, Enter select, Tab complete, Esc close`, 0, width)));
+  rows.push(t.style(DIM, rowText(false, "", `${label} ${start + 1}-${end} / ${matches.length}  Up/Down navigate, Enter select, Tab complete, Esc close`, 0, width)));
   return rows;
 }
 
-export type ReadLineOptions = { prompt: string; commands: Command[]; history?: string[] };
+export type ReadLineOptions = {
+  prompt: string;
+  commands: Command[];
+  history?: string[];
+  /** The items a command offers after its name (argument completion); null or unset: none. */
+  args?: (command: string, words: string[]) => ArgItem[] | null;
+};
 
 /** One unit of the edit buffer: a typed character, or a whole multi-line paste shown as a short label. Editing keys
  * move and delete whole units, so a paste is never half-deleted and its newlines never submit the line. */
@@ -206,7 +212,7 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
   const shown = () => buf.map((a) => a.shown).join("");
   const promptWidth = displayWidth(o.prompt);
   const menuOn = o.commands.length > 0;
-  const matches = () => (menuOn && menuActive(text()) && !hidden ? filterCommands(o.commands, text()) : null);
+  const matches = () => (menuOn && !hidden ? menuEntries(o.commands, text(), o.args ?? (() => null)) : null);
   const edited = () => {
     sel = 0;
     hidden = false;
@@ -226,7 +232,7 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
     const total = promptWidth + buf.reduce((n, a) => n + a.width, 0);
     const at = promptWidth + buf.slice(0, cur).reduce((n, a) => n + a.width, 0);
     try {
-      p.draw(prompt + shown(), total, at, m ? menuRows(t, m, sel) : []);
+      p.draw(prompt + shown(), total, at, m ? menuRows(t, m, sel, menuActive(text()) ? "COMMANDS" : "ITEMS") : []);
       menuVisible = true;
     } catch (e) {
       menuVisible = false;
@@ -300,8 +306,7 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
       }
       case "tab":
         if (m && m.length > 0) {
-          const c = m[sel];
-          set(c.name + (c.takesArgs ? " " : ""));
+          set(m[sel].insert);
           edited();
         }
         break;
@@ -314,8 +319,7 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
           // because the line is no longer a bare "/word" when it has a trailing space, and otherwise the next Enter
           // submits it. Commands that take arguments get a trailing space.
           // When the line already is exactly that command, there is nothing to insert: Enter submits it.
-          const c = m[sel];
-          const insert = c.name + (c.takesArgs ? " " : "");
+          const insert = m[sel].insert;
           if (insert !== text()) {
             set(insert);
             edited();

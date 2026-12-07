@@ -379,3 +379,18 @@ Owner instruction: replace the old storage method. `state::memory` is deleted; `
 
 ## D-memory-3: the model is the author of memory (autonomy by default)
 Owner instruction: AI is fully responsible for managing and authoring memory. Model-authored memories commit without confirmation and a post-run curator pass runs by default; deletion stays user-authorized because it is irreversible and is the main lever for a prompt-injected model to cause harm. Both defaults are switchable (`NEXDRA_MEMORY_AUTONOMY=supervised`, `NEXDRA_MEMORY_CURATOR=off`).
+## D-157 Model assistance is on by default (supersedes the "off by default" part of D-091)
+Since 0.16.0 model-ordered capability search and the model-backed intent interpreter are on unless `NEXDRA_MODEL_ASSIST=0`,
+`NEXDRA_MODEL_RANKING=0` or `NEXDRA_INTENT_MODEL=0` (or `--no-model-ranking` / `--no-model-assist`). Their limits are unchanged: ranking
+only reorders, the interpreter only proposes, trusted code validates, nothing is granted or run, and a failure or a slow answer (10 s for
+ranking, 8 s for intent) falls back to the deterministic result. The cost (extra short calls, capability summaries sent to the provider)
+is disclosed once per state directory by a notice and in SECURITY.md.
+## D-158 Argument completion is local and comes from the registries
+The items a command offers after its name are read from the same registries the runtime uses (`nexdra-host complete`, the extension
+manager), never from a hand-written list and never from the model. Each command registers one source (`complete.ts`); an unusable item is
+listed with the reason instead of being hidden.
+## D-159 Declared adapters are data in the user area and stay DRAFT
+`/adapters add|edit` writes a declaration (`<config>/adapters/<id>.json`, format_version 1) with secret aliases, hosts and operation
+effects, shows it or the field-by-field difference first, and saves only with a confirmation and a reason (audited). There is no runtime for
+declared adapters yet, so a declaration can never reach ACTIVE; executing one needs netguard-enforced networking and a connection test,
+which do not exist yet.

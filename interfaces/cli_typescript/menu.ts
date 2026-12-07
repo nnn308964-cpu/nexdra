@@ -21,6 +21,53 @@ export function menuActive(buffer: string): boolean {
   return /^\/[^\s]*$/.test(buffer);
 }
 
+/** One item a command offers after its name (a subcommand, an MCP server, a tool, an adapter...). `blocked` says why it
+ * cannot be used now (disabled, not supported here, a draft): such an item is still listed, marked, never hidden. */
+export type ArgItem = { name: string; kind: string; description: string; blocked?: string };
+
+/** What the menu shows: a row name, its description, and the whole line that choosing it produces. */
+export type MenuEntry = { name: string; description: string; insert: string };
+
+/** The argument being typed: "/mcp ge" -> command "/mcp", words before it [], prefix "ge", head "/mcp ". Null when the line
+ * is not "/command " followed by arguments on one line. */
+export function argContext(buffer: string): { command: string; words: string[]; prefix: string; head: string } | null {
+  const m = /^(\/[A-Za-z][\w-]*) (.*)$/s.exec(buffer);
+  if (!m || buffer.includes("\n")) return null;
+  const rest = m[2];
+  const cut = rest.lastIndexOf(" ");
+  const prefix = rest.slice(cut + 1);
+  const before = cut >= 0 ? rest.slice(0, cut) : "";
+  return { command: m[1].toLowerCase(), words: before.split(" ").filter(Boolean), prefix, head: `${m[1]} ${cut >= 0 ? rest.slice(0, cut + 1) : ""}` };
+}
+
+/** Items whose name starts with `prefix` (case-insensitive), in alphabetical order. Deterministic: no model, no ranking. */
+export function filterArgs(items: ArgItem[], prefix: string): ArgItem[] {
+  const q = prefix.toLowerCase();
+  return items.filter((i) => i.name.toLowerCase().startsWith(q)).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.kind.localeCompare(b.kind));
+}
+
+/** The description column of an argument row: kind first, so a tool, a skill and an adapter can be told apart. */
+export function argDescription(i: ArgItem): string {
+  return `${i.kind.padEnd(14)} ${i.blocked ? `[blocked: ${i.blocked}] ` : ""}${i.description}`.trimEnd();
+}
+
+/** The menu for the current line: commands while the command word is typed, then (after the space) the items that command
+ * offers, from `argsFor` (null when the command offers none). Null when no menu applies. */
+export function menuEntries(all: Command[], buffer: string, argsFor: (command: string, words: string[]) => ArgItem[] | null): MenuEntry[] | null {
+  if (menuActive(buffer)) return filterCommands(all, buffer).map((c) => ({ name: c.name, description: c.description, insert: c.name + (c.takesArgs ? " " : "") }));
+  const ctx = argContext(buffer);
+  if (!ctx) return null;
+  const items = argsFor(ctx.command, ctx.words);
+  if (!items) return null;
+  // A subcommand is followed by its own arguments, so it gets a trailing space; a name is usually the last word.
+  // When the word typed already is an item, choosing it changes nothing: Enter then submits the line as typed.
+  return filterArgs(items, ctx.prefix).map((i) => ({
+    name: i.name,
+    description: argDescription(i),
+    insert: i.name.toLowerCase() === ctx.prefix.toLowerCase() && ctx.prefix !== "" ? buffer : ctx.head + i.name + (i.kind === "subcommand" ? " " : ""),
+  }));
+}
+
 /** Window of at most `max` items that keeps `index` visible. */
 export function windowOf(total: number, index: number, max: number): { start: number; end: number } {
   if (total <= max) return { start: 0, end: total };

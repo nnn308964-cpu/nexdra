@@ -9,7 +9,9 @@ import { renderCommandError, renderDiff } from "./render.ts";
 import { MAX_RERUNS, nextArgs, offerFor, type Choice } from "./offers.ts";
 import { runSession, statusAfterSeconds, type SessionParams, type SessionOutcome } from "./session.ts";
 import { ServeConnection } from "./serveclient.ts";
-import type { Command } from "./menu.ts";
+import type { ArgItem, Command } from "./menu.ts";
+import { argItems } from "./complete.ts";
+import { runManager } from "./extmgr.ts";
 import { pick, readLine, readSecret, type Terminal } from "./tui.ts";
 import type { HostLine } from "./render.ts";
 import { ActivityMonitor } from "./activity.ts";
@@ -52,7 +54,9 @@ export const COMMANDS: Command[] = [
   { name: "/tokens", description: "Token usage of the last request (provider-reported): /tokens, /tokens on|off", takesArgs: true },
   { name: "/budget", description: "Optional hard token limit per request: /budget, /budget configure <tokens>|off", takesArgs: true },
   { name: "/execution", description: "The last request's outcome: /execution status|resume|stop", takesArgs: true },
-  { name: "/tools", description: "Session tool reference memory (ten slots): /tools memory, /tools memory clear", takesArgs: true },
+  { name: "/tools", description: "Tools: /tools list (every tool and whether it can run here), /tools memory, /tools memory clear", takesArgs: true },
+  { name: "/adapters", description: "Adapters (how Nexdra reaches a resource): list | show <id> | add (step by step) | edit <id> | remove <id>", takesArgs: true },
+  { name: "/workflows", description: "Workflows in your configuration folder: /workflows lists them", takesArgs: true },
   { name: "/compact", description: "Shrink this conversation: older messages become a short summary, the latest stay as they are (local, no model call). Nexdra also does it by itself at 95% of the model's context window; /compact auto <1-100>|off changes that", takesArgs: true },
   { name: "/context", description: "Where the context goes: /context, then all|usage|breakdown|driver|limits|cloud|history|optimize (local, read-only, no model call)", takesArgs: true },
   { name: "/memory", description: "What Nexdra remembers: /memory, then stats|search <q>|recent|retrieved|inspect <id>|sources|health (local, read-only, no model call)", takesArgs: true },
@@ -476,9 +480,29 @@ export function budgetCommand(s: ReplState, arg: string): void {
   say(s, "Usage: /budget | /budget show | /budget configure <tokens>|off");
 }
 
+/** Prints the items of one completion kind (tools, workflows) as a table: name, kind, description, and why it is blocked. */
+function listKind(s: ReplState, d: Deps, kind: string, empty: string): void {
+  const r = d.hostCall(["complete", "--kind", kind, ...cfg(s)]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const items = arr(r.line?.items);
+  if (!items.length) return say(s, empty);
+  const w = Math.min(28, Math.max(...items.map((i) => String(i.name).length)));
+  for (const i of items) say(s, `  ${String(i.name).padEnd(w)}  ${i.blocked ? `[blocked: ${i.blocked}] ` : ""}${String(i.description ?? "")}`);
+}
+
+/** The items a command offers after its name, for the menu (see complete.ts). Never calls the model. */
+export function completionSource(s: ReplState, d: Deps): (command: string, words: string[]) => ArgItem[] | null {
+  return (command, words) => argItems({ host: (a) => d.hostCall(a) as never, manager: runManager, config: s.config }, command, words);
+}
+
+export function workflowsCommand(s: ReplState, d: Deps): void {
+  listKind(s, d, "workflows", "No workflows. A workflow is a folder with a workflow.json in the workflows folder of your configuration directory.");
+}
+
 export function toolsCommand(s: ReplState, arg: string, d: Deps): void {
   const w = arg.trim().split(/\s+/).filter(Boolean);
-  if (w[0] !== "memory") return say(s, "Usage: /tools memory | /tools memory clear");
+  if (w[0] === "list" || w.length === 0) return listKind(s, d, "tools", "No tools are registered.");
+  if (w[0] !== "memory") return say(s, "Usage: /tools list | /tools memory | /tools memory clear");
   if (w[1] === "clear") {
     s.lastToolMemory = undefined;
     if (s.conversation) d.hostCall(["toolmem", "clear", "--conversation", s.conversation, ...cfg(s), ...(s.state ? ["--state", s.state] : [])]);
@@ -1123,6 +1147,59 @@ export function resourceCommand(s: ReplState, d: Deps, which: "resource" | "secr
   s.out.write(text.endsWith("\n") ? text : text + "\n");
 }
 
+const flags0 = (w: string[]): string[] => w.filter((x) => x.startsWith("--"));
+
+/** /adapters: the host keeps the declarations (user area) and the audit log; this only asks and shows. A change is shown
+ * first and saved only after the person confirms here, with a reason. No secret VALUE is ever asked for: only its alias. */
+export async function adaptersCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  const w = splitWords(arg);
+  const sub = w[0] ?? "list";
+  const host = (args: string[]): HostReply => d.hostCall(["adapters", ...args, ...cfg(s)]);
+  const show = (r: HostReply): boolean => {
+    if (!r.ok) {
+      say(s, renderCommandError(String(r.error)));
+      return false;
+    }
+    const t = String(r.line?.text ?? "");
+    s.out.write(t.endsWith("\n") ? t : t + "\n");
+    return r.line?.preview === true;
+  };
+  if (sub === "list") return void show(host(["list"]));
+  if (sub === "show") return w[1] ? void show(host(["show", "--id", w[1]])) : say(s, "Usage: /adapters show <id>");
+  if (flags0(w).includes("--confirm")) return void show(host([w[0], ...(w[0] !== "add" && w[1] ? ["--id", w[1]] : []), ...w.slice(w[0] === "add" ? 1 : 2)]));
+  if (!["add", "edit", "remove"].includes(sub)) return say(s, "Usage: /adapters list | show <id> | add | edit <id> [--hosts ...] | remove <id>");
+  const flags = w.slice(sub === "add" ? 1 : 2);
+  const args = [sub, ...(sub === "add" ? [] : w[1] ? ["--id", w[1]] : []), ...flags];
+  if (sub !== "add" && !w[1]) return say(s, `Usage: /adapters ${sub} <id>`);
+  if (sub === "add" && !flags.includes("--id")) {
+    // Step by step. Each answer is checked by the host when the preview is made.
+    const steps: [string, string, string][] = [
+      ["--id", "Adapter id (lower-case letters, digits, '-'): ", ""],
+      ["--description", "What it is for: ", ""],
+      ["--types", "Resource types (comma separated, e.g. repository): ", ""],
+      ["--auth", "Authentication (none, api_key, password, oauth, ssh_key, certificate, custom): ", "none"],
+      ["--secrets", "Secret NAMES it needs, comma separated (e.g. GITHUB_TOKEN; never the value; empty for none): ", ""],
+      ["--hosts", "Hosts it may contact, comma separated (e.g. api.github.com): ", ""],
+      ["--operations", "Operations as id:effect (effects: read_only, write, external_side_effect, destructive), comma separated: ", ""],
+    ];
+    for (const [flag, q, def] of steps) {
+      const a = await ask(s, q, def);
+      if (a === null) return say(s, "Cancelled. Nothing was saved.");
+      if (a.trim()) args.push(flag, a.trim());
+    }
+  }
+  if (!show(host(args))) return; // an error, or nothing to confirm
+  if (s.term.input.isTTY !== true) return say(s, "Nothing was saved (confirm at a terminal, or add --confirm --reason TEXT).");
+  const ok = await pick(s.term, "Save this change?", [
+    { label: "no", description: "keep everything as it is", value: false },
+    { label: "yes", description: "save it (recorded in the adapters audit log)", value: true },
+  ]);
+  if (!ok) return say(s, "Nothing was saved.");
+  const reason = flags.includes("--reason") ? "" : await ask(s, "Reason (recorded in the audit log): ");
+  if (reason === null) return say(s, "Cancelled. Nothing was saved.");
+  show(host([...args, "--confirm", ...(reason ? ["--reason", reason] : [])]));
+}
+
 export async function conversationsCommand(s: ReplState, d: Deps): Promise<void> {
   const st = s.state ? ["--state", s.state] : [];
   const r = d.hostCall(["conversations", ...st]);
@@ -1193,6 +1270,8 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/skills": skillsCommand((t) => say(s, t), arg); break;
     case "/budget": budgetCommand(s, arg); break;
     case "/tools": toolsCommand(s, arg, d); break;
+    case "/adapters": await adaptersCommand(s, d, arg); break;
+    case "/workflows": workflowsCommand(s, d); break;
     case "/execution": await executionCommand(s, d, arg); break;
     case "/thinking": introspectCommand(s, d, "thinking", arg); break;
     case "/resource": resourceCommand(s, d, "resource", arg); break;
@@ -1222,7 +1301,7 @@ async function replLoop(s: ReplState, d: Deps): Promise<number> {
   if (s.term.input.isTTY) await offerMissing(depsEnv(s, d)); // only on a real terminal; the answer is remembered
   let interrupts = 0;
   for (;;) {
-    const r = await readLine(s.term, { prompt: "nexdra> ", commands: COMMANDS, history: s.history });
+    const r = await readLine(s.term, { prompt: "nexdra> ", commands: COMMANDS, history: s.history, args: completionSource(s, d) });
     if (r.kind === "eof") return 0;
     if (r.kind === "interrupt") {
       if (++interrupts >= 2) return 0;

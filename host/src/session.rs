@@ -664,7 +664,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         task_tool.enable_discovery(discover.bindings(), Some(card_dirs));
         // Children discover the other read-only kinds too (not tools beyond their allow-list, not agents).
         task_tool.enable_child_sources(cat.sources_except(&["tool", "agent"]));
-        let ranking = std::env::var("NEXDRA_MODEL_RANKING").map(|v| v == "1").unwrap_or(false);
+        let ranking = crate::model_assist::ranking_enabled();
         task_tool.enable_child_ranking(ranking);
         if ranking {
             cat.set_ranker(Some(nexdra_agent_loop::ranker::model_ranker(model.clone(), Arc::downgrade(&cat), bus.clone(), Default::default())));
@@ -751,7 +751,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         ..AgentConfig::default()
     };
     let agent = Agent { exec, principal: agent_principal, model: model.clone(), bus: bus.clone(), config };
-    // Unified routing (deterministic unless NEXDRA_INTENT_MODEL=1): handlers for resources (RAL), tools, workflows/skills
+    // Unified routing (model-assisted by default; deterministic with NEXDRA_INTENT_MODEL=0): handlers for resources (RAL), tools, workflows/skills
     // (the existing capability catalogue) and administration (the existing slash commands). Every handler only PROPOSES: it
     // grants and executes nothing, and the request itself always goes on to the model. The decision is logged (metadata
     // only). A named resource that cannot be used is explained to the person; an administration request gets a hint
@@ -766,8 +766,12 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             router.add_handler(Box::new(crate::route_handlers::CatalogHandler::workflows(cat.clone())));
         }
         router.add_handler(Box::new(crate::route_handlers::AdminHandler));
-        // Opt-in model-backed interpretation: the model only proposes; trusted code validates and resolves.
-        let interp = (std::env::var("NEXDRA_INTENT_MODEL").map(|v| v == "1").unwrap_or(false)).then(|| crate::intent_model::ModelInterpreter { model: model.clone(), timeout_secs: 20 });
+        // Model-backed interpretation (on by default, NEXDRA_INTENT_MODEL=0 turns it off): the model only proposes; trusted
+        // code validates and resolves, and a failed or slow answer falls back to the deterministic decision.
+        let interp = crate::model_assist::intent_enabled().then(|| crate::intent_model::ModelInterpreter { model: model.clone(), timeout_secs: crate::model_assist::INTENT_TIMEOUT_SECS });
+        if (interp.is_some() || crate::model_assist::ranking_enabled()) && crate::model_assist::take_first_use_notice(&state_dir) {
+            ui.emit(Value::obj().with("type", Value::str("notice")).with("text", Value::str(crate::model_assist::NOTICE)));
+        }
         let routed = router.route(&o.prompt, interp.as_ref().map(|i| i as &dyn nexdra_uire::Interpreter));
         nexdra_uire::record(&state_dir, conversation_id.as_deref().unwrap_or(&session), &routed);
         match &routed.route {

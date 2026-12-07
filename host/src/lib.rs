@@ -2,8 +2,10 @@
 //! stay in the kernel, tools in the Executor, intelligence in the Python module.
 
 pub mod acs_admin;
+pub mod adapters_admin;
 pub mod builtin_hooks;
 pub mod compact;
+pub mod complete;
 pub mod ctxcmd;
 pub mod deps_admin;
 pub mod features_admin;
@@ -13,6 +15,7 @@ pub mod intel;
 pub mod intent_model;
 pub mod introspect;
 pub mod lock;
+pub mod model_assist;
 pub mod models;
 pub mod persist;
 pub mod pyfind;

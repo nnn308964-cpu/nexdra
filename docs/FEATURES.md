@@ -55,8 +55,8 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 - **Behaviour.** Streaming, tool calling, image input, usage reporting, `Retry-After` handling, retry and fallback
   (`NEXDRA_FALLBACK_*`). A model registry (`model_registry.json`, locked for concurrent processes) stores tri-state
   capabilities. Discovery lists a provider's models (`/models`, `nexdra models --provider`). The router ranks candidates by
-  declared capability, mode and quality tier. Optional model-assisted ranking of *capability search results* is a separate
-  feature (`--model-ranking`).
+  declared capability, mode and quality tier. Model-assisted ranking of *capability search results* is a separate
+  feature, on by default since 0.16.0 (`NEXDRA_MODEL_RANKING=0` or `--no-model-ranking` turns it off).
 - **Usage.** `/provider`, `/models`, `/model`; or `NEXDRA_PROVIDER`, `NEXDRA_API_KEY`, `NEXDRA_MODEL`, `NEXDRA_BASE_URL`.
 - **Status.** Tested against local mock servers. Live OpenRouter use (discovery, replies, conversation recall) was reported by
   the project owner on Android/Termux; no logs are included. Gemini, Anthropic, OpenAI-compatible, Groq, Ollama Cloud and
@@ -189,8 +189,9 @@ adapters, and protection of secrets from other processes of the same user are No
 
 ## 17. Unified intent routing
 
-Deterministic router with handlers for resources, tools, workflows/skills and administration commands; optional model
-interpreter (`NEXDRA_INTENT_MODEL=1`, **Experimental**, tested with a scripted model only). Handlers only propose. Logged by
+Deterministic router with handlers for resources, tools, workflows/skills and administration commands; model
+interpreter, on by default since 0.16.0 (`NEXDRA_INTENT_MODEL=0` turns it off; **Experimental**, tested with a scripted model only;
+a failed answer or one slower than 8 seconds falls back to the deterministic decision). Handlers only propose. Logged by
 `/intent` without request text.
 
 ## 18. Rollback and diff

@@ -99,9 +99,10 @@ maximum, 64 active delegations. Built-in rules (for example `default-write-works
 | `NEXDRA_FALLBACK_PROVIDER`, `_API_KEY`, `_MODEL`, `_BASE_URL` | Fallback provider |
 | `NEXDRA_CONTEXT_TOKENS` | Context budget |
 | `NEXDRA_ALL_TOOLS=1` | Offer every tool up front |
-| `NEXDRA_MODEL_RANKING=1` | Model-assisted ranking of capability search results |
+| `NEXDRA_MODEL_ASSIST=0` | Turn off both model assists below (they are on by default since 0.16.0). The first request that uses them shows a one-time notice |
+| `NEXDRA_MODEL_RANKING=0` | Turn off model-assisted ranking of capability search results (on by default; one short call per new search, at most 20; a failed answer or one slower than 10 seconds keeps the deterministic order). Capability summaries are sent to your model provider; this can add cost and latency |
 | `NEXDRA_ACS_AUTO_ACQUIRE=0` | Strict ACS: the model must call `request_capability` itself |
-| `NEXDRA_INTENT_MODEL=1` | Model-backed intent proposals (Experimental; one extra short model call per request that has candidates) |
+| `NEXDRA_INTENT_MODEL=0` | Turn off model-backed intent proposals (on by default, Experimental; one extra short model call per request that has candidates, none otherwise; it only proposes, and a failed answer or one slower than 8 seconds falls back to the deterministic routing) |
 | `NEXDRA_PLAN_PREVIEW=1` | Show the capability plan before each request |
 | `NEXDRA_UI=0`, `NEXDRA_CLASSIC=1` | Use the classic interface |
 | `NEXDRA_VIEW=developer\|standard` | Output view |

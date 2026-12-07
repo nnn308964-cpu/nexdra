@@ -34,7 +34,7 @@ nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME]
            [--max-steps N] [--deadline SECONDS] [--extensions DIR] [--skills DIR] [--agents DIR]
            [--resume SESSION] [--providers FILE] [--register provider/model] [--config DIR]
            [--no-stream] [--no-plan] [--all-tools] [--yes] [--json] [--developer]
-           [--context-tokens N] [--model-ranking]
+           [--context-tokens N] [--no-model-ranking] [--no-model-assist]
 ```
 
 | Option | Meaning |
@@ -49,7 +49,8 @@ nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME]
 | `--no-stream` | The reply arrives all at once |
 | `--yes` | Approve every approval request automatically. **Unsafe.** Without a terminal, requests are otherwise declined |
 | `--json` | Machine-readable JSON Lines output ([contracts](contracts/README.md)); never uses the workspace |
-| `--model-ranking` | Ask the model to order capability search results (one short call per new search, at most 20; also `NEXDRA_MODEL_RANKING=1`) |
+| `--no-model-ranking` | Do not ask the model to order capability search results. Ranking is **on by default** since 0.16.0 (one short call per new search, at most 20; a failed or slow answer keeps the deterministic order). Also `NEXDRA_MODEL_RANKING=0`. `--model-ranking` is still accepted and forces it on |
+| `--no-model-assist` | Turn off both model assists: ranking and the model-backed understanding of requests (also `NEXDRA_MODEL_ASSIST=0`). See [CONFIGURATION.md](CONFIGURATION.md) |
 
 Exit status: 0 only when the outcome is `completed`; 3 otherwise; 1 for usage or startup errors.
 
@@ -117,6 +118,16 @@ Every permission change needs a reason and is audited. `auto_max_risk` is the hi
 
 ## 2. Slash commands (interactive)
 
+**Completing a command's items.** After a command name and a space, the menu lists what that command offers, and narrows with every letter
+(prefix match, any letter case, alphabetical): `/mcp ge` shows the MCP servers and their tools whose names start with `ge`; `/adapters `
+shows the subcommands and the adapters; `/adapters show g` the adapters starting with `g`. Each row shows the item's kind (subcommand,
+MCP server, tool, skill, hook, workflow, adapter) and a short description. An item that cannot be used now stays in the list marked
+`[blocked: reason]` (a disabled hook, a server missing an environment variable, an adapter that is only a draft, a tool not supported on
+this system). Up/Down move, Tab or Enter choose, Esc closes. The lists are read from the real registries each time (cached for five
+seconds), so anything added later appears by itself; completion never calls the model. Commands with completion: `/mcp`, `/adapters`,
+`/skills`, `/hooks`, `/workflows`, `/tools`, `/permission`, `/mode`, `/view`, `/acs`, `/rules`, `/update`, `/rollback`, `/compact`.
+A new command gets completion by registering one source in `interfaces/cli_typescript/complete.ts`.
+
 Type `/` for a filtered menu listing every command, six rows at a time: Up/Down move through all of them (the window scrolls; the title shows the position, e.g. `COMMANDS 1-6 / 40`), the first Enter inserts the highlighted command into the input line (commands that take arguments get a trailing space) so it can be inspected or edited, the next Enter submits it, Tab completes, Esc closes the menu without submitting. Anything that is not a slash command is a
 request to the agent. Requests in a row continue one conversation until `/new`.
 
@@ -155,7 +166,10 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/tokens [on\|off]` | Token usage of the last request: provider-reported input/output, attributed per model; "unavailable" when the provider reported nothing |
 | `/budget [show\|configure <tokens>\|configure off]` | Optional hard token ceiling per request (input plus output); unset by default |
 | `/execution [status\|resume\|stop]` | Outcome of the last request; `resume` asks the agent to continue it in the same conversation |
+| `/tools [list]` | Every registered tool with its description; a tool not supported on this system is marked blocked |
 | `/tools memory [clear]` | Session tool reference memory of the last request: ten slots, LFU with LRU tie-break, real counters. Clearing touches only this display
+| `/adapters [list\|show <id>\|add\|edit <id>\|remove <id>]` | Adapters (how Nexdra reaches a resource). `list` shows compiled-in adapters (none ships yet) and declared ones with their status; `show` the details (resource types, auth, secret **names**, hosts, operations and effects, last connection test). `add` asks step by step (or takes `--id --description --types --auth --secrets --hosts --operations id:effect,... --timeout-ms`), shows the result and saves only after you confirm and give a reason. `edit <id> --hosts ...` shows the difference first. Declarations are kept in `<config>/adapters/` (yours; updates never touch it); every change goes to `<config>/adapters/audit.jsonl`. **A declared adapter stays DRAFT**: declared adapters have no runtime yet, so a declaration grants nothing, contacts nothing and reads no secret |
+| `/workflows` | The workflows in `<config>/workflows/` (a folder with a `workflow.json` each); an invalid one is listed with the reason |
 | `/thinking [summary\|plan\|steps\|tools\|context\|tokens\|history]` | What the agent did, from observed events only (local) |
 | `/resource [register\|inspect\|usage\|advance\|activate\|disable\|enable\|revoke\|remove\|audit\|rules]` | Resources (no adapter ships; see [FEATURES.md](FEATURES.md)) |
 | `/secrets` | Secrets are referenced by alias and never shown |
@@ -174,7 +188,7 @@ Workspace extras: mouse wheel (`NEXDRA_MOUSE=1`), plan preview before each reque
 
 The machine interface; output is JSON Lines. `nexdra-host run --prompt TEXT --workspace DIR [options]` is what `nexdra run`
 calls. Other commands: `version`, `sessions`, `conversations [--open ID]`, `inspect`, `provider`, `models`, `model`, `rules`,
-`config`, `features`, `hooks`, `acs`, `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`, `usermem`, `toolmem`,
+`config`, `features`, `hooks`, `acs`, `adapters`, `complete --kind tools|workflows|hooks|adapters` (the items argument completion offers, as JSON), `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`, `usermem`, `toolmem`,
 `context`, `suspended`, and `compact --resume SESSION [--keep N] [--summarize] [--if-over TOKENS | --percent P [--fallback TOKENS]] [--state DIR] [--config DIR]`
 (shrinks the saved conversation that `--resume` continues; with `--summarize` the summary is written by the model in a separate request and the reply names the new session to continue from, `method` is `model` or `mechanical`; without it the mechanical summary is used and no model is called).
 `nexdra-recover report|sessions|session <state>` needs only the state folder. The contract is in

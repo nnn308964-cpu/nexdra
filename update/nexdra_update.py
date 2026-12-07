@@ -1651,7 +1651,22 @@ def cmd_status(inst: Install, args) -> dict:
     out["update_mode"] = update_mode_active(inst.root)
     out["updater_version"] = UPDATER_VERSION
     out["rate_limit"] = _source(inst, args).rate_state()  # None when GitHub is not making us wait; read from disk, no request
+    official = official_repository(inst.root)
+    out["official_repo"] = official
+    out["official_source"] = bool(official) and out["source"].get("repo", "").lower() == official.lower()
     return out
+
+
+def official_repository(root: str) -> str:
+    """The only official repository, as release.conf states it (empty when the file is missing)."""
+    try:
+        with open(os.path.join(root, "release.conf"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("repository="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
 
 
 def cmd_retry(inst: Install, args) -> dict:
@@ -2127,6 +2142,8 @@ def render(cmd: str, d: dict) -> str:
     if cmd == "status":
         i = d["installed"]
         L.append("Nexdra %s   source %s (%s)" % (d["version"], d["source"]["repo"], d["source"]["ref"] if d["source"]["channel"] == "branch" else "latest release"))
+        if d.get("official_repo") and not d.get("official_source"):
+            L.append("UNOFFICIAL SOURCE: updates come from %s, not from the only official repository %s." % (d["source"]["repo"], d["official_repo"]))
         L.append("installed from commit %s" % (i["sha"][:10] if i.get("sha") else "unknown (adopted as found)"))
         L.append("system files tracked: %d   updates: %s   read-only protection: %s" % (d["tracked"], "OFF (detached)" if d["detached"] else "on", "on" if d["protected"] else "off"))
         if d.get("update_mode"):

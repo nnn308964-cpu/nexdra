@@ -38,7 +38,7 @@ step "update release-manifest tests" python3 update/tests/test_manifest.py
 step "distribution manifest contract tests" python3 tests/distribution/test_manifest_contract.py
 step "python conformance"    python3 tests/contracts/run_conformance.py
 step "typescript conformance" node tests/contracts/run_conformance.ts
-step "cli tests (node)"      node --test interfaces/cli_typescript/test/cli.test.ts interfaces/cli_typescript/test/tui.test.ts interfaces/cli_typescript/test/repl.test.ts interfaces/cli_typescript/test/history.test.ts interfaces/cli_typescript/test/e2e.test.ts interfaces/cli_typescript/test/status.test.ts interfaces/cli_typescript/test/wrapper.test.ts interfaces/cli_typescript/test/depsui.test.ts interfaces/cli_typescript/test/activity.test.ts interfaces/cli_typescript/test/protocolv2.test.ts interfaces/cli_typescript/test/serveclient.test.ts interfaces/cli_typescript/test/ui.test.ts interfaces/cli_typescript/test/workspace.test.ts
+step "cli tests (node)"      node --test interfaces/cli_typescript/test/cli.test.ts interfaces/cli_typescript/test/tui.test.ts interfaces/cli_typescript/test/repl.test.ts interfaces/cli_typescript/test/history.test.ts interfaces/cli_typescript/test/e2e.test.ts interfaces/cli_typescript/test/status.test.ts interfaces/cli_typescript/test/wrapper.test.ts interfaces/cli_typescript/test/depsui.test.ts interfaces/cli_typescript/test/activity.test.ts interfaces/cli_typescript/test/protocolv2.test.ts interfaces/cli_typescript/test/serveclient.test.ts interfaces/cli_typescript/test/ui.test.ts interfaces/cli_typescript/test/workspace.test.ts interfaces/cli_typescript/test/complete.test.ts
 step "distribution manifest is current" bash -c 'cp manifests/files.sha256 /tmp/nx-files.before && sh scripts/gen_manifests.sh >/dev/null && cmp -s manifests/files.sha256 /tmp/nx-files.before || { echo "manifests/files.sha256 is stale: run sh scripts/gen_manifests.sh"; cp /tmp/nx-files.before manifests/files.sha256; exit 1; }'
 step "bootstrap tests (dash)"   bash -c 'command -v dash >/dev/null && dash bootstrap/tests/test_bootstrap.sh dash'
 step "bootstrap tests (bash)"   bash bootstrap/tests/test_bootstrap.sh bash
@@ -56,6 +56,7 @@ step "bootloader menu follows build state (pty)" python3 -I bootloader/tests/men
 step "design tokens in sync" python3 -I scripts/gen_tokens.py --check
 step "bootloader link tests (node)" node --test interfaces/cli_typescript/test/bootlink.test.ts
 step "audit script tests"    python3 scripts/test_audit.py
+step "release installer tests (get-nexdra.sh)" python3 scripts/test_get_nexdra.py
 step "sbom tests"           python3 scripts/test_sbom.py
 step "sbom (no third-party dependencies)" python3 scripts/sbom.py --check
 step "install script (installs and runs a copy)" python3 -W ignore scripts/test_install.py

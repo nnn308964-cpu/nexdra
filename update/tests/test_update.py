@@ -286,6 +286,20 @@ class SourceSettings(Env):
         self.assertFalse(os.path.exists(os.path.join(self.cfg, "update.json")))
 
 
+class OfficialSource(Env):
+    def test_status_names_an_unofficial_source(self):
+        os.makedirs(os.path.join(self.root, "update"), exist_ok=True)
+        with open(os.path.join(self.root, "release.conf"), "w") as f:
+            f.write("product=Nexdra\nrepository=owner/official\n")
+        json.dump({"repo": "owner/official", "ref": "main", "channel": "branch", "api_base": "https://api.github.com"}, open(os.path.join(self.root, "update", "source.json"), "w"))
+        st = nu.cmd_status(self.inst, self.args())
+        self.assertTrue(st["official_source"])
+        self.assertNotIn("UNOFFICIAL", nu.render("status", st))
+        st = nu.cmd_status(self.inst, self.args(repo="someone/fork"))
+        self.assertFalse(st["official_source"])
+        self.assertIn("UNOFFICIAL SOURCE: updates come from someone/fork, not from the only official repository owner/official", nu.render("status", st))
+
+
 class FakeGitHub(BaseHTTPRequestHandler):
     zip_bytes = b""
     sha = "a" * 40

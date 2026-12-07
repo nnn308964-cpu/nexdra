@@ -266,6 +266,20 @@ impl Ui for ServeUi {
     }
 }
 
+/// Model assistance is on by default (see `nexdra_host::model_assist`). The flags are read by the session through the
+/// environment; they are set here, before any thread starts. `--model-ranking` is kept for compatibility (it forces ranking on).
+fn apply_model_assist_flags(args: &Args) {
+    if args.flag("model-ranking") {
+        std::env::set_var("NEXDRA_MODEL_RANKING", "1");
+    }
+    if args.flag("no-model-ranking") {
+        std::env::set_var("NEXDRA_MODEL_RANKING", "0");
+    }
+    if args.flag("no-model-assist") {
+        std::env::set_var("NEXDRA_MODEL_ASSIST", "0");
+    }
+}
+
 fn v2_error(msg: &str) {
     out(&Value::obj().with("v", Value::Num(2.0)).with("type", Value::str("error")).with("message", Value::str(msg)));
 }
@@ -275,9 +289,7 @@ fn v2_error(msg: &str) {
 /// engine takes an exclusive lock on its state directory, so more than one needs a state directory per request; the
 /// default is therefore 1 and further requests wait in the queue (QUEUED) instead of failing on the lock.
 fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
-    if args.flag("model-ranking") {
-        std::env::set_var("NEXDRA_MODEL_RANKING", "1");
-    }
+    apply_model_assist_flags(args);
     let window = args.get("window").and_then(|v| v.parse::<usize>().ok()).filter(|n| *n >= 1).unwrap_or(DEFAULT_WINDOW);
     let mut sched = Scheduler::new(Arc::new(SystemClock::new()));
     sched.max_running = args.get("max-running").and_then(|v| v.parse::<usize>().ok()).filter(|n| *n >= 1).unwrap_or(1);
@@ -522,6 +534,8 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             "dry-run",
             "enable",
             "model-ranking",
+            "no-model-ranking",
+            "no-model-assist",
             "allow-unsigned",
             "approve",
             "color",
@@ -640,7 +654,7 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "usermem" | "toolmem")
+    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "usermem" | "toolmem" | "adapters")
         || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -962,6 +976,30 @@ fn real_main() -> Result<(), String> {
             out(&nexdra_host::acs_admin::acs_command(sub, &cfg.dir, &input)?);
             Ok(())
         }
+        "adapters" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let g = |k: &str| args.get(k).map(String::from);
+            let input = nexdra_host::adapters_admin::AdapterInput {
+                id: g("id"),
+                description: g("description"),
+                resource_types: g("types"),
+                auth: g("auth"),
+                secrets: g("secrets"),
+                hosts: g("hosts"),
+                operations: g("operations"),
+                timeout_ms: g("timeout-ms"),
+                reason: g("reason"),
+                origin: g("origin"),
+                confirm: args.flag("confirm"),
+            };
+            out(&nexdra_host::adapters_admin::adapters_command(sub, &cfg.dir, &input)?);
+            Ok(())
+        }
+        "complete" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            out(&nexdra_host::complete::complete(args.get("kind").unwrap_or(""), &cfg.dir, args.get("extensions").map(std::path::Path::new))?);
+            Ok(())
+        }
         "deps" => {
             out(&nexdra_host::deps_admin::deps_command(sub, args.get("id"), args.flag("approve"))?);
             Ok(())
@@ -992,10 +1030,7 @@ fn real_main() -> Result<(), String> {
             Ok(())
         }
         "run" => {
-            if args.flag("model-ranking") {
-                // Read by the session; set here, before any thread starts. Off unless asked for.
-                std::env::set_var("NEXDRA_MODEL_RANKING", "1");
-            }
+            apply_model_assist_flags(&args);
             let opts = run_options(&args, state)?;
             let ui = StdioUi::start(Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300)));
             let result = run_session(opts, ui)?;

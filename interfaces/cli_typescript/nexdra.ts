@@ -65,7 +65,7 @@ be analyzed) still ask. ask = every write or command asks. read = nothing but re
 interactively; without a terminal they are declined. --yes approves every request automatically (unsafe; use deliberately).`;
 
 type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
-const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "allow-unsigned"]);
+const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned"]);
 
 function parseArgs(argv: string[]): Opts {
   const o: Opts = { positional: [], values: new Map(), flags: new Set() };
@@ -114,7 +114,7 @@ async function run(o: Opts): Promise<number> {
   const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "max-tokens", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
   if (o.flags.has("allow-test-providers")) hostArgs.push("--allow-test-providers");
   if (o.flags.has("no-stream")) hostArgs.push("--no-stream");
-  if (o.flags.has("model-ranking")) hostArgs.push("--model-ranking");
+  for (const f of ["model-ranking", "no-model-ranking", "no-model-assist"]) if (o.flags.has(f)) hostArgs.push(`--${f}`);
   const json = o.flags.has("json");
   const tty = process.stdin.isTTY === true && !json ? createInterface({ input: process.stdin, output: process.stderr }) : null;
   const ask = (): Promise<boolean | "session"> =>

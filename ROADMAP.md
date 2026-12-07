@@ -3,6 +3,9 @@
 Only **Planned** items are listed; nothing here exists in the current release. There are no dates. Priorities may change.
 Implemented features and their statuses are in [docs/FEATURES.md](docs/FEATURES.md).
 
+The owner's integration request of 2026-12-06 is tracked item by item, with what is done and what each open item depends on, in
+[docs/INTEGRATION_STATUS.md](docs/INTEGRATION_STATUS.md).
+
 ## Before a stable release
 1. Signed release archives and published checksums (the project is licensed under GPLv3; see `LICENSE`).
 2. A green full check on every platform claimed as supported. A workflow runs in `.github`; its Linux full check and the Windows command-line

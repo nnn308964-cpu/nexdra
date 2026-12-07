@@ -1,0 +1,62 @@
+# Integration request of 2026-12-06: status per item
+
+The owner's request "complete the Nexdra wiring" (written against 0.15.9, commit 9acbf0c) lists many items. This page records, for every
+acceptance criterion, what was done, in which release, and what is still open with its dependency. It is a working document: update a row
+when its state changes, and never mark a row done without the test that shows it.
+
+Status words: **Done** (implemented and covered by an automated test named in the row), **Partial** (part of the row is done; the rest is
+named), **Open** (not started), **Blocked** (cannot be done safely before another row; the blocker is named).
+
+## Done in 0.16.0
+
+| Criterion | What was done | Tests |
+|---|---|---|
+| A new install runs tool ranking and intent understanding with no setup | Both are on by default; `NEXDRA_MODEL_ASSIST=0`, `NEXDRA_MODEL_RANKING=0`, `NEXDRA_INTENT_MODEL=0`, `--no-model-ranking`, `--no-model-assist` turn them off. A one-time notice (per state directory) says what is sent to the provider and that cost and latency can grow | `host/src/model_assist.rs` unit tests; `host/tests/host.rs` `model_assisted_ranking_is_on_by_default_through_the_real_host_and_can_be_turned_off` |
+| A model failure does not stop the system | Unchanged mechanism, shorter wait: a failed or slow intent answer (8 s, was 20 s) falls back to the deterministic router; ranking keeps the deterministic order on failure or after 10 s | existing `intent_model.rs` and ranker tests |
+| `/mcp ge`, `/adapters ge` after the space list that command's items starting with `ge` | `menu.ts` (`argContext`, `filterArgs`, `menuEntries`), `complete.ts` (one registered source per command), both interfaces | `interfaces/cli_typescript/test/complete.test.ts` (logic, sources, emulated terminal) |
+| A new tool, skill, adapter or MCP server appears in completion with no setup | Sources read the live registries: `nexdra-host complete --kind tools|workflows|hooks|adapters`, the extension manager for MCP servers and skills | `host/src/complete.rs` tests; `complete.test.ts` |
+| `/adapters` lists, shows, adds and edits from the interface | `nexdra-host adapters list|show|add|edit|remove`; `/adapters` asks step by step, previews, saves only after confirmation with a reason; audit log in `<config>/adapters/audit.jsonl` | `host/src/adapters_admin.rs` tests |
+| Releases page with zip and checksums, published by a workflow on a tag | `.github/workflows/release.yml` (tag must equal `release.conf`; runs only in the official repository; marks alpha as pre-release; states "unsigned" and "no sandbox") | The workflow has **not run yet**: it runs when the owner pushes the tag |
+| One install command from GitHub that checks the checksum before anything runs (Linux, Termux) | `scripts/get-nexdra.sh` (POSIX sh; refuses a mismatched or unlisted archive; never runs what it downloaded) | `scripts/test_get_nexdra.py` (good, tampered, unlisted, existing directory) on Linux; **not run on Termux** |
+| README starts with the problem sentence; each main feature is paired with its problem and its limit | README rewritten; "Key capabilities" became "Problems it solves" (three columns); Philosophy follows it | review only |
+| A short page per problem in docs, English only | `docs/problems/` (seven pages) | review only |
+| The official repository is named as the only one in README, SECURITY and the release text; unofficial update sources are flagged | README, SECURITY.md, release workflow text; `nexdra update status` prints `UNOFFICIAL SOURCE` when the source differs from `release.conf` | `update/tests/test_update.py` `OfficialSource` |
+
+## Partial
+
+| Criterion | Done | Still open |
+|---|---|---|
+| `/adapters` ... the model can prepare a draft with the user's approval | `--origin model-draft` is recorded; a draft never activates | A model tool that proposes a draft as a pending request (needs the pending-request cards below) |
+| A blocked item is shown marked in completion | Disabled hooks, servers missing an environment variable, draft adapters and tools not supported on this OS are marked | Marking items denied by the permission rules themselves (rules match category and target, not item names, so this needs a per-item permission query) |
+| `/mcp add`, `/skills add`, `/hooks add`: unified list/show/add/edit for every kind | `/adapters` has the full set; `/mcp add`, `/mcp new`, `/skills new` exist | `show`/`edit` for MCP servers, skills, hooks and workflows; `/skills add`, `/hooks add` |
+| README: screenshot or short recording; repository Topics; good-first-issue Issues | | Needs the owner: a real recording, and repository settings (Topics, Issues) that this change cannot make |
+
+## Open (in the order the request gives, security first)
+
+| Priority | Item | Dependency or note |
+|---|---|---|
+| 1 | OS sandbox (Bubblewrap on Linux, a different answer per platform; Termux has no user namespaces on most devices) | Everything that runs downloaded or model-written code waits for this |
+| 1 | All tool and adapter connections through netguard | netguard is a library; there is no adapter runtime yet. Network tools must be moved behind it one by one |
+| 1 | Admission control in the host (limits per provider and per user: requests, concurrency, rate) | Request lifecycle and tracing are wired since 0.15.5 |
+| 1 | Snapshot of the workspace before shell commands, restore in one command | Rollback today covers the write tool only |
+| 1 | Redacting secrets from conversations and snapshots before they are saved, and a command that cleans saved ones | |
+| 1 | Retention policy and `/storage` | |
+| 2 | Real adapters (GitHub, mail, public APIs) reaching ACTIVE | Needs the netguard-enforced adapter runtime |
+| 2 | Resuming a plan after a crash without repeating an effectful step | |
+| 2 | Scheduler as a permanent service under the same permissions | Verify the `serve` wiring first |
+| 2 | `/trust` (trusted GitHub sources; default: the official repository only) | Part of installing from GitHub |
+| 2 | `/doctor` inside Nexdra (providers, connections, secrets) | The Bootloader already has `doctor` |
+| 3 | Semantic memory search (embeddings), graph search in normal runs | Must stay dependency-free |
+| 3 | MCP tested against real servers (disconnects, slowness, hostile servers, version skew) | |
+| 3 | Live tests per provider | Needs keys; results go to TEST_REPORT.md with release and environment |
+| 3 | Windows, macOS, Linux ARM64 testing; recording the owner's Android run in TEST_REPORT.md | The owner's Android run must be recorded with the release, device and Termux versions before it can be listed |
+| 3 | `/preset` (ACS mode per project folder) | After the ACS modes |
+| - | Hidden secret entry window, `{{secret:NAME}}` substitution, redaction of secret values from tool output, encrypting `credentials.json` | FileVault exists; the window and the substitution do not |
+| - | `/connections` screen (start/stop without restart, login by token or device code, test, missing programs, per-tool switches, filters) | Hot start/stop of MCP servers is the first piece |
+| - | Installing from a GitHub link (quarantine, inspection, commit pinning, update/remove/undo) | **Blocked** by the OS sandbox |
+| - | `create` commands (model builds an item into a draft folder, tested, activated on approval) | Generated code runs only after the sandbox exists |
+| - | System files vs user files for every new feature; data format versions and migration; name collisions between user and system items; the update test that creates one item of every kind and runs apply/rollback/restore | Declared adapters already live in `<config>/adapters/` with `format_version`; the cross-feature test needs the other features |
+| - | ACS modes (Standard, Strict, Read-only, Edit, Review, Turbo, Unattended) and Turbo's limits | Turbo depends on the shell snapshot; before the sandbox it stays inside the workspace and warns `isolation: none` |
+| - | Mode changes from the conversation (Host-side recognition, keyboard-only confirmation cards, model proposals as pending requests, injection test) | Design accepted in the request; the confirmation card must be drawn by the host |
+| - | Pending requests shown inside the conversation (`/pending`, counter, expiry, no bulk approval of relaxations) | Same host-drawn card |
+| - | Explain files (one per feature, generated index, read-only `nexdra_help` tool, CI check against COMMANDS.md, `/help-files on|off`, token measurement) | |

@@ -3,6 +3,9 @@
 This document describes the security model of Nexdra (Alpha), what it does and does not protect against, and how to
 report a vulnerability. Nexdra has **not** had an independent security review.
 
+**The only official repository is <https://github.com/nnn308964-cpu/nexdra>.** Releases, checksums and updates come only from it. A copy,
+fork or archive published anywhere else is not official; `nexdra update status` names any other update source as unofficial.
+
 ## 1. Reporting a vulnerability
 
 Do not open a public Issue for a vulnerability. Use GitHub's private **Report a vulnerability** form at
@@ -92,6 +95,10 @@ user is **not** stopped; that cannot be prevented portably.
 
 Titles of conversations are the first request's text in plain files; do not paste secrets into prompts. Transcripts can contain
 secrets that tools returned and nothing scrubs them.
+
+Model assistance is on by default: to order capability search results and to understand requests, short capability
+summaries (names and one-line descriptions of tools, skills, workflows and resources) and the request text are sent to the selected model
+provider in extra short calls. The model only reorders or proposes; it cannot grant or run anything. `NEXDRA_MODEL_ASSIST=0` turns it off.
 
 ## 8. Trust boundaries
 

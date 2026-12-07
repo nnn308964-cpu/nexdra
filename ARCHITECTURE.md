@@ -164,8 +164,8 @@ others) and a loop guard prevents recursive publication. Event types include `to
 The **Catalog** (`runtime/tool_registry/src/catalog.rs`) is the single discovery surface. Sources register capabilities of
 kind `tool`, `skill`, `workflow`, `agent`, `hook` with an id, summary, status and requirements. The agent starts with
 `discover_capabilities`, searches, then loads one capability at a time; a tool loads together with its usage *skill* (text;
-a skill never grants permission). Ranking is deterministic and may optionally be refined by a model (`--model-ranking`),
-which can only reorder. See [docs/EXTENDING_NEXDRA.md](docs/EXTENDING_NEXDRA.md).
+a skill never grants permission). Ranking is deterministic and is refined by a model by default (`NEXDRA_MODEL_RANKING=0`
+turns it off), which can only reorder; a failed or slow answer keeps the deterministic order. See [docs/EXTENDING_NEXDRA.md](docs/EXTENDING_NEXDRA.md).
 
 **Agents**: the main agent can delegate to specialists described by **Agent Cards** (`agent.json`). A child runs a full agent
 loop under a narrower derived principal and a tool allow-list, and returns a result contract. A child needing an answer
@@ -236,7 +236,7 @@ sources, and `scripts/check.sh` fails if they drift.
 
 `runtime/uire` defines the intent contract (strictly parsed, schema version 1) and a router. Handlers are trusted code that
 resolve candidates from existing subsystems: RAL resources, the capability catalogue (tools; workflows and skills) and the
-administration commands. An optional model interpreter (`NEXDRA_INTENT_MODEL=1`) may only *propose*; a proposal is validated
+administration commands. A model interpreter (on by default; `NEXDRA_INTENT_MODEL=0` turns it off) may only *propose*; a proposal is validated
 and resolved by the handlers, and any failure falls back to deterministic routing. Decisions are logged without request text
 (`/intent`).
 
