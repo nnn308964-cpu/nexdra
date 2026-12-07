@@ -92,6 +92,14 @@ For 0.15.x this is what was run, by whom, and what it shows:
 Not run for 0.15.x by the maintainers: an Android/Termux device, Linux ARM64, macOS, live model providers, the real GitHub rate limit (it was
 simulated with a local server), and the Rust unit tests on any machine other than GitHub's runners.
 
+## 4c. Unreleased changes after 0.16.0 (request limits)
+
+Linux x86_64, this development session, rustc 1.97.0, Python 3 and Node from the image. Result belongs to the working tree of the change that adds `host/src/admission.rs`; it is **not** a CI result until the Actions page for that commit shows one.
+
+- **Passed:** `bash scripts/check.sh` ran to the end with every step ok (Rust: 956 tests, 0 failed; Python, TypeScript, manifests, version consistency, project audit) **except** the step "bootloader build progress board (pty)" in that run. That step sends SIGINT to a process group; the run was started in the background (`nohup ... &`), where SIGINT is ignored, so its interrupt check failed. The same step started in the foreground passed (exit 0) three times, and the same background launch fails again on demand: a launch artifact, not a defect, but this report does not claim the single-command gate was green in one run.
+- **New tests:** `host/src/admission.rs` (13), `host/src/limits.rs` (6), `host/tests/admission_e2e.rs` (4, real host binary, scripted model, separate processes), `runtime/request_manager/tests/admission.rs` (+1), `interfaces/cli_typescript/test/cli.test.ts` and `repl.test.ts` (+1 test, +1 assertion). One test was shown to fail when the fix it guards is removed (`a_new_process_credits_the_time_that_passed_since_the_saved_admissions`).
+- **Not tested:** a real provider; a limit combined with a real provider's own rate limit; two terminal requests running at the same instant (concurrency is not shared across processes); Windows, macOS, Android/Termux.
+
 ## 5. Not Tested
 
 - Windows and macOS (the PowerShell and CMD launchers are present but were never run).

@@ -4,8 +4,8 @@
 //! STATUS: this wires the lifecycle (compare-and-transition, legal moves only, one terminal state) AND the durable journal of the same
 //! crate into the host: an accepted request is written to `<state>/requests/journal.log` (checksummed, synced) and every later move is
 //! journaled before it is applied. When the host starts and finds a request that was running when the previous process died, it reports it
-//! (it is never re-run automatically: its tools may already have had effects). The admission controller and the scheduler are still NOT used:
-//! the host runs one request at a time with one model account at a time, so there is nothing to admit or queue yet.
+//! (it is never re-run automatically: its tools may already have had effects). The scheduler is used by `serve`; admission control is not part of the
+//! tracker: it sits in front of the model (`crate::admission`) and is active only when the person has set a limit (`nexdra limits`).
 //! A move the state machine refuses, or a journal that cannot be written, is reported as an event and never stops the request: tracking
 //! observes, it does not decide.
 

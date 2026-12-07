@@ -26,6 +26,22 @@ impl ScopeKey {
             ScopeKey::Account(a) => format!("account:{a}"),
         }
     }
+    /// The inverse of [`ScopeKey::label`]; `None` for anything that is not a label (used when rate windows are read back from disk).
+    pub fn parse(label: &str) -> Option<ScopeKey> {
+        if label == "global" {
+            return Some(ScopeKey::Global);
+        }
+        let (kind, name) = label.split_once(':')?;
+        if name.is_empty() {
+            return None;
+        }
+        match kind {
+            "provider" => Some(ScopeKey::Provider(name.to_string())),
+            "quota_group" => Some(ScopeKey::QuotaGroup(name.to_string())),
+            "account" => Some(ScopeKey::Account(name.to_string())),
+            _ => None,
+        }
+    }
 }
 
 /// `max_requests` admissions per rolling `window_ms` (for example 10 per 60 000).

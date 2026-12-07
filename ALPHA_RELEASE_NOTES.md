@@ -101,7 +101,7 @@ key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](do
 5. Windows and macOS: Not Tested. Linux ARM64: not run.
 6. Live-provider coverage is incomplete; MCP has only been tested against a mock server.
 7. No resource adapters; the network guard is not wired to anything.
-8. Of the `request_manager` crate the host uses the lifecycle, the journal and (in `serve`) the scheduler; admission control is not used.
+8. Of the `request_manager` crate the host uses the lifecycle, the journal and (in `serve`) the scheduler. Admission control is used for model calls only when the person sets a limit (`nexdra limits`; see docs/FEATURES.md §22a); nothing is limited by default.
 9. The CI workflow in `.github` runs on every push, but its results are not all green (see [TEST_REPORT.md](TEST_REPORT.md)): the Windows job runs
    without the Rust host, so the tests that need the host fail there by design, and it is informational.
 10. First start builds `nexdra-host` from source (needs Rust and takes time, especially on phones).

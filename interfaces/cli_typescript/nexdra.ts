@@ -31,6 +31,7 @@ const USAGE = `usage:
   nexdra provider add --name N --kind gemini|openrouter|openai|anthropic|groq|ollama-cloud|cloudflare|custom [--account-id ID (cloudflare)]
                       [--base-url URL] [--key-env VAR | --key-stdin] [--config DIR]
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
+  nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra config repair [--config DIR]   set aside a damaged config file and restore the last good copy
   nexdra provider list|remove [--name N] [--config DIR]
   nexdra models --provider N [--cached] [--config DIR]   discover the models a provider offers
@@ -281,6 +282,13 @@ async function main(): Promise<number> {
     if (sub === "show" || sub === "reset") return simple("network", o4, [sub, ...passthrough(o4, ["config"])]);
     if (sub === "set" && o4.positional.length === 2) return simple("network", o4, ["set", "--key", o4.positional[0], "--value", o4.positional[1], ...passthrough(o4, ["config"])]);
     throw new Error("usage: nexdra network [show] | set KEY VALUE | reset   (keys: idle_timeout_s, total_factor, max_stream_s, retries_same, continue_min_chars, status_after_s, stream_fallback, partial_continue)");
+  }
+  if (cmd === "limits") {
+    const sub = rest[0] ?? "show";
+    const o5 = parseArgs(rest.slice(1));
+    if (sub === "show" || sub === "reset") return simple("limits", o5, [sub, ...passthrough(o5, ["config"])]);
+    if (sub === "set" && o5.positional.length === 2) return simple("limits", o5, ["set", "--key", o5.positional[0], "--value", o5.positional[1], ...passthrough(o5, ["config"])]);
+    throw new Error("usage: nexdra limits [show] | set KEY VALUE | reset   (keys: max_wait_s, global.requests_per_minute, global.max_concurrent, provider.NAME.requests_per_minute, provider.NAME.max_concurrent; the value off removes a limit)");
   }
   if (cmd === "provider" || cmd === "model") {
     const sub = rest[0];

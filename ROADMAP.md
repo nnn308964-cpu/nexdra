@@ -32,4 +32,4 @@ The owner's integration request of 2026-12-06 is tracked item by item, with what
 ## Extensibility
 - Real resource adapters (mail, repositories, APIs) on top of RAL.
 - Verification against real MCP servers.
-- Wire admission control of the `request_manager` crate into the host; the lifecycle and journal (0.15.5) and the scheduler in `serve` are wired.
+- Admission control: per-attempt permits inside the intelligence module (today the host admits one permit per model call; the module's retries and fallback are not separate attempts), shared concurrency across host processes, and a quota-group setting. The lifecycle and journal (0.15.5), the scheduler in `serve` and per-call admission with `nexdra limits` are wired.

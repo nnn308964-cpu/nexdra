@@ -69,6 +69,7 @@ nexdra run "add a test for parse()" --permission-mode acs --json
 | `nexdra model select --provider N --model ID [--no-tools]` | Select the model; `--no-tools` marks one that cannot use tools |
 | `nexdra model show` | Show the selection |
 | `nexdra network [show]` / `set KEY VALUE` / `reset` | Timeouts, retries and continuation (`network.json`). Keys: `idle_timeout_s` (5–600), `total_factor` (1–60), `max_stream_s` (30–3600), `retries_same` (0–5), `continue_min_chars` (50–100000), `status_after_s` (1–60), `stream_fallback`, `partial_continue` (true/false) |
+| `nexdra limits [show]` / `set KEY VALUE` / `reset` | Request limits (`limits.json`): how many model requests may run per minute and at once, overall and per provider; nothing is limited until you set a limit. Keys: `max_wait_s` (0–3600), `global.requests_per_minute` (1–100000), `global.max_concurrent` (1–1000), `provider.NAME.requests_per_minute`, `provider.NAME.max_concurrent`; the value `off` removes a limit. See [CONFIGURATION.md](CONFIGURATION.md) §3a |
 | `nexdra config repair [--config DIR]` | Set aside a damaged config file and restore the last good copy |
 
 ### Permissions (`acs`, `rules`)
@@ -174,7 +175,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/resource [register\|inspect\|usage\|advance\|activate\|disable\|enable\|revoke\|remove\|audit\|rules]` | Resources (no adapter ships; see [FEATURES.md](FEATURES.md)) |
 | `/secrets` | Secrets are referenced by alias and never shown |
 | `/intent` | How requests were routed (recorded decisions, no request text) |
-| `/acs`, `/network`, `/features`, `/hooks`, `/sessions`, `/inspect`, `/recover`, `/config`, `/version` | Front doors to the command-line commands of the same name (`nexdra acs ...`, `nexdra network ...`, ...): same implementation and output, e.g. `/acs plan --task "refactor the parser"`, `/network show`, `/hooks list` |
+| `/acs`, `/network`, `/limits`, `/features`, `/hooks`, `/sessions`, `/inspect`, `/recover`, `/config`, `/version` | Front doors to the command-line commands of the same name (`nexdra acs ...`, `nexdra network ...`, `nexdra limits ...`, ...): same implementation and output, e.g. `/acs plan --task "refactor the parser"`, `/network show`, `/hooks list` |
 | `/clear`, `/exit` | Clear the screen; quit (Ctrl-D also quits) |
 
 Interactive behaviour: Enter sends; a multi-line paste arrives as one block; Up/Down recall history (persisted in

@@ -25,7 +25,7 @@ claims of its section A were re-checked against the source (2026-11-24); the tab
 ## Wired into the host (since 0.15.5)
 The lifecycle (`StateStore`) and a durable `Journal` are used by `host/src/request_track.rs` for every request: states are recorded as the request
 moves, an interrupted request is reported at the next start and is never re-run by itself (its tools may already have had effects). Admission
-control is still **not** used by the host (the scheduler and the V2 protocol are used by `nexdra-host serve`; the list below says what is not built). This was compiled by CI (Linux, and ARM as a compile check);
+control is used by the host for model calls when the person sets a limit (`host/src/admission.rs`, settings in `limits.json`; the scheduler and the V2 protocol are used by `nexdra-host serve`; the list below says what is not built). The host takes one permit per model CALL: the intelligence module's own retries and its fallback to another model happen inside that call and are not separate attempts, so the per-attempt rule below holds for the controller itself, not for the module's internal retries. Concurrency is counted inside one host process; rate windows are saved to `<state>/requests/admission.json` and restored by the next process. This was compiled by CI (Linux, and ARM as a compile check);
 it was not run on an Android device by the maintainers.
 
 ## Not built yet (in dependency order)

@@ -22,6 +22,14 @@ named), **Open** (not started), **Blocked** (cannot be done safely before anothe
 | A short page per problem in docs, English only | `docs/problems/` (seven pages) | review only |
 | The official repository is named as the only one in README, SECURITY and the release text; unofficial update sources are flagged | README, SECURITY.md, release workflow text; `nexdra update status` prints `UNOFFICIAL SOURCE` when the source differs from `release.conf` | `update/tests/test_update.py` `OfficialSource` |
 
+## Done after 0.16.0 (not yet in a release)
+
+| Criterion | What was done | Tests |
+|---|---|---|
+| Admission control in the host: limits per provider and overall on requests, concurrency and rate | `host/src/admission.rs` puts the `request_manager` admission controller in front of every model call (agent, delegated agents, ranking, intent, compaction); `host/src/limits.rs` and `nexdra limits` / `/limits` set `limits.json`; a reached limit waits up to `max_wait_s`, then refuses with the scope and the time of the next free slot; rate windows persist across host processes and credit the time that passed. Nothing is wrapped or written until a limit is set | `host/src/admission.rs` and `host/src/limits.rs` unit tests; `host/tests/admission_e2e.rs` (real host, scripted model, separate processes); `runtime/request_manager/tests/admission.rs` `scope_labels_round_trip_and_garbage_is_not_a_scope`; `interfaces/cli_typescript/test/cli.test.ts` and `repl.test.ts` |
+
+Not part of this row (stays Open): admitting each retry the module makes, shared concurrency across host processes, and "per user" beyond the single local user (a provider is also its account).
+
 ## Partial
 
 | Criterion | Done | Still open |
@@ -37,7 +45,7 @@ named), **Open** (not started), **Blocked** (cannot be done safely before anothe
 |---|---|---|
 | 1 | OS sandbox (Bubblewrap on Linux, a different answer per platform; Termux has no user namespaces on most devices) | Everything that runs downloaded or model-written code waits for this |
 | 1 | All tool and adapter connections through netguard | netguard is a library; there is no adapter runtime yet. Network tools must be moved behind it one by one |
-| 1 | Admission control in the host (limits per provider and per user: requests, concurrency, rate) | Request lifecycle and tracing are wired since 0.15.5 |
+| 1 | Admission control: per-attempt permits inside the intelligence module, concurrency shared by several host processes | Per-call admission is done (see "Done after 0.16.0"); these two remain |
 | 1 | Snapshot of the workspace before shell commands, restore in one command | Rollback today covers the write tool only |
 | 1 | Redacting secrets from conversations and snapshots before they are saved, and a command that cleans saved ones | |
 | 1 | Retention policy and `/storage` | |

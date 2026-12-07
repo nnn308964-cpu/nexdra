@@ -497,7 +497,23 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             Delta::Reset => ui.emit(Value::obj().with("type", Value::str("delta_reset"))),
         })));
     }
-    let model = Arc::new(client);
+    let raw_model = Arc::new(client);
+    // Request limits (limits.json). Nothing is wrapped, and nothing changes, until the person sets a limit.
+    let model: Arc<dyn nexdra_agent_loop::ModelClient> = {
+        let limits = UserConfig::locate(o.config_dir.as_deref()).map(|c| c.limits()).unwrap_or_default();
+        if let Some(w) = &limits.warning {
+            warn(&ui, w);
+        }
+        if limits.any() {
+            let fallback = std::env::var("NEXDRA_PROVIDER").ok().filter(|v| !v.is_empty());
+            let admitted = crate::admission::AdmittedModelClient::from_limits(raw_model.clone(), &limits, fallback, Some(state_dir.join("requests").join("admission.json")), Some(bus.clone()));
+            let ui = ui.clone();
+            admitted.set_notice(Some(Arc::new(move |t: &str| ui.emit(Value::obj().with("type", Value::str("notice")).with("text", Value::str(t))))));
+            Arc::new(admitted)
+        } else {
+            raw_model.clone()
+        }
+    };
 
     let task_manager = Arc::new(TaskManager::new(bus.clone(), TaskLimits::default()));
     // Checkpoints belong to the conversation, not to the (new each time) session id.
@@ -866,7 +882,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
                 .unwrap_or(0);
             let tools_used = run.steps.iter().any(|st| !st.tool_calls.is_empty());
             if !digest.is_empty() && crate::smalltalk::curator_worthwhile(&o.prompt, exchange_chars, tools_used) {
-                model.set_delta_sink(None);
+                raw_model.set_delta_sink(None);
                 let curator_bus = Arc::new(EventBus::new());
                 let curator = Agent {
                     exec: agent.exec.clone(),

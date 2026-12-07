@@ -654,7 +654,7 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "usermem" | "toolmem" | "adapters")
+    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters")
         || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -933,6 +933,28 @@ fn real_main() -> Result<(), String> {
             };
             let mut v = Value::obj().with("type", Value::str("network")).with("settings", net.to_value()).with("file", Value::str(&cfg.dir.join("network.json").display().to_string()));
             if let Some(w) = &net.warning {
+                v = v.with("warning", Value::str(w));
+            }
+            out(&v);
+            Ok(())
+        }
+        "limits" => {
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let lim = match sub {
+                "show" | "" => cfg.limits(),
+                "set" => {
+                    let k = args.get("key").ok_or("--key is required")?;
+                    cfg.limits_set(k, args.get("value").ok_or("--value is required")?)?
+                }
+                "reset" => cfg.limits_reset()?,
+                other => return Err(format!("unknown limits command '{}': use show, set or reset", other)),
+            };
+            let mut v = Value::obj()
+                .with("type", Value::str("limits"))
+                .with("settings", lim.to_value())
+                .with("active", Value::Bool(lim.any()))
+                .with("file", Value::str(&cfg.dir.join("limits.json").display().to_string()));
+            if let Some(w) = &lim.warning {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);

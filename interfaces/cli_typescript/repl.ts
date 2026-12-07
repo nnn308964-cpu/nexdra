@@ -66,6 +66,7 @@ export const COMMANDS: Command[] = [
   { name: "/intent", description: "How requests were routed: /intent shows recorded routing decisions (local, no model call)", takesArgs: true },
   { name: "/acs", description: "Capability grants and ACS policy: show | plan --task <text> | policy | grant | revoke | audit | adopt ... (same as: nexdra acs ...)", takesArgs: true },
   { name: "/network", description: "Network behaviour: /network, then show | set <key> <value> | reset (same as: nexdra network ...)", takesArgs: true },
+  { name: "/limits", description: "Request limits: /limits, then show | set <key> <value> | reset (same as: nexdra limits ...)", takesArgs: true },
   { name: "/features", description: "Feature packages and registries: list | validate | install | enable | disable | search ... (same as: nexdra features ...)", takesArgs: true },
   { name: "/hooks", description: "Hooks and their order: list | disable --id ID --reason TEXT | enable --id ID (same as: nexdra hooks ...)", takesArgs: true },
   { name: "/sessions", description: "List the recorded sessions (same as: nexdra sessions)", takesArgs: true },
@@ -1120,7 +1121,7 @@ export function splitWords(line: string): string[] {
 /** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
 /** Runs the same command line as `nexdra <name> <arg>` and shows what it printed. One implementation of each command:
  * the slash command is a front door to the command-line one, so the two cannot drift apart. */
-const CLI_NEEDS_CONFIG = new Set(["acs", "network", "features", "hooks", "config"]);
+const CLI_NEEDS_CONFIG = new Set(["acs", "network", "limits", "features", "hooks", "config"]);
 const CLI_NEEDS_STATE = new Set(["sessions", "recover", "inspect"]);
 export function cliCommand(s: ReplState, name: string, arg: string): void {
   const words = splitWords(arg);
@@ -1277,7 +1278,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/resource": resourceCommand(s, d, "resource", arg); break;
     case "/secrets": resourceCommand(s, d, "secrets", arg); break;
     case "/intent": resourceCommand(s, d, "intent", arg); break;
-    case "/acs": case "/network": case "/features": case "/hooks": case "/sessions": case "/inspect": case "/recover": case "/config": case "/version":
+    case "/acs": case "/network": case "/limits": case "/features": case "/hooks": case "/sessions": case "/inspect": case "/recover": case "/config": case "/version":
       cliCommand(s, cmd.slice(1), arg); break;
     case "/clear": s.term.write("\x1b[2J\x1b[H"); break;
     case "/exit": case "/quit": return false;
