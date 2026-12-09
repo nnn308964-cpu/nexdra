@@ -504,6 +504,22 @@ class SnapshotRecoverySafety(tu.Env):
         self.assertEqual(read_text(destination), "replacement\n")
         self.assertFalse(os.stat(destination).st_mode & nu.stat.S_IWRITE, "failed replacement restores the destination's read-only mode")
 
+    def test_windows_remove_temporarily_clears_readonly_file(self):
+        destination = os.path.join(self.root, "readonly-remove.txt")
+        with open(destination, "w", encoding="utf-8") as f:
+            f.write("created by update\n")
+        os.chmod(destination, 0o444)
+        real_remove = os.remove
+
+        def windows_remove(path):
+            if not os.stat(path).st_mode & nu.stat.S_IWRITE:
+                raise PermissionError("simulated Windows read-only file")
+            return real_remove(path)
+
+        with mock.patch.object(nu, "IS_WINDOWS", True), mock.patch.object(nu.os, "remove", side_effect=windows_remove):
+            nu.Install._remove_file(destination)
+        self.assertFalse(os.path.lexists(destination))
+
     def test_snapshot_apply_refuses_insufficient_space_before_creating_a_journal(self):
         self.inst.state()
         archive = self.zip_of(tu.v2())

@@ -1713,7 +1713,7 @@ class Install:
         finally:
             if os.path.lexists(tmp):
                 try:
-                    self._remove_temporary(tmp)
+                    self._remove_file(tmp)
                 except OSError:
                     pass
 
@@ -1736,7 +1736,7 @@ class Install:
             raise
 
     @staticmethod
-    def _remove_temporary(path: str) -> None:
+    def _remove_file(path: str) -> None:
         if IS_WINDOWS and os.path.lexists(path):
             try:
                 os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
@@ -2232,12 +2232,12 @@ class Install:
                     self._replace_file_atomically(temporary, dst)
                 finally:
                     try:
-                        self._remove_temporary(temporary)
+                        self._remove_file(temporary)
                     except OSError:
                         pass
                 restored += 1
             else:
-                os.remove(dst)
+                self._remove_file(dst)
                 removed += 1
         self.save_state(st_before)
         journal["status"] = "rolled_back"
