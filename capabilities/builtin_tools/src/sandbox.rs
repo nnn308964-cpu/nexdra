@@ -520,15 +520,21 @@ mod tests {
         std::fs::write(shared.join("cat.txt"), "A-CAT").unwrap();
         let run_with = |c: &Config, script: &str| {
             let mut cmd = Command::new(&exe);
-            cmd.arg("-p").arg(seatbelt_profile(c, &ws, Some(&home), &|p| p.exists())).args(["sh", "-c", script]);
-            cmd.output().unwrap()
+            // The command runs in the workspace, as the Shell tool does: a working directory outside the profile cannot even be read.
+            cmd.arg("-p").arg(seatbelt_profile(c, &ws, Some(&home), &|p| p.exists())).args(["sh", "-c", script]).current_dir(&ws);
+            let out = cmd.output().unwrap();
+            // One line per run that the CI annotation collector picks up (it greps for "panicked"), so a failure is readable without a login.
+            println!(
+                "seatbelt panicked-detail: script={:?} status={} stderr={:?} stdout={:?}",
+                script,
+                out.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&out.stderr).replace('\n', " | "),
+                String::from_utf8_lossy(&out.stdout).replace('\n', " | ")
+            );
+            out
         };
         let c = plain(Mode::Seatbelt);
         let o = run_with(&c, "echo ok > inside.txt && cat inside.txt");
-        if !o.status.success() {
-            // One line that the CI annotation collector picks up (it greps for "panicked"), so the cause is readable without a login.
-            println!("seatbelt panicked-detail: status={:?} stderr={:?} stdout={:?}", o.status, String::from_utf8_lossy(&o.stderr).replace('\n', " | "), String::from_utf8_lossy(&o.stdout));
-        }
         assert!(o.status.success(), "the shell must start and write in the workspace: {}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(std::fs::read_to_string(ws.join("inside.txt")).unwrap().trim(), "ok");
         let secret = run_with(&c, &format!("cat {}/secret.txt", other.display()));
