@@ -4,7 +4,9 @@
 //! Files in the config directory (`--config`, `NEXDRA_CONFIG_DIR`, `$XDG_CONFIG_HOME/nexdra` or `~/.config/nexdra`):
 //!   providers.json     list of providers in the intelligence module's format; NEVER contains a key
 //!   selection.json     the selected provider and model
-//!   credentials.json   keys the user chose to store here, plaintext, mode 0600 (directory 0700). Not encrypted.
+//!   credentials.json   keys the user chose to store here, plaintext, mode 0600 (directory 0700). Not encrypted, until the person runs
+//!                      `nexdra config encrypt-credentials`: the keys then live in credentials.sealed (AES-256 + signature through OpenSSL,
+//!                      key material in credentials-keys/) and the plaintext file and its backup are removed.
 //! A key can instead be referenced by environment variable name (`key_env`); then nothing secret is stored.
 
 use nexdra_kernel::json::{self, Value};
@@ -220,11 +222,32 @@ impl UserConfig {
     }
 
     fn credentials(&self) -> Result<Vec<(String, String)>, String> {
-        let Some(v) = self.read_json("credentials.json")? else { return Ok(vec![]) };
+        let v = if self.sealed_path().exists() {
+            // Encrypted at rest: if it cannot be opened (no OpenSSL, changed or foreign file) there are NO keys, never a plaintext guess.
+            let raw = std::fs::read(self.sealed_path()).map_err(|e| format!("credentials.sealed: {}", e))?;
+            let plain = self.sealer()?.unseal(&raw).map_err(|e| format!("the stored keys cannot be opened and were not modified: {}", e))?;
+            json::parse(&String::from_utf8(plain).map_err(|_| "the stored keys are not valid text".to_string())?).map_err(|e| format!("the stored keys are damaged: {}", e))?
+        } else {
+            let Some(v) = self.read_json("credentials.json")? else { return Ok(vec![]) };
+            v
+        };
         match v {
             Value::Obj(m) => Ok(m.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()),
             _ => Err("credentials.json must be an object".into()),
         }
+    }
+
+    fn sealed_path(&self) -> PathBuf {
+        self.dir.join("credentials.sealed")
+    }
+
+    fn sealer(&self) -> Result<nexdra_kernel::ossl::Sealer, String> {
+        nexdra_kernel::ossl::Sealer::open(&self.dir.join("credentials-keys"))
+    }
+
+    /// True once the keys are kept encrypted (`nexdra config encrypt-credentials`).
+    pub fn credentials_encrypted(&self) -> bool {
+        self.sealed_path().exists()
     }
 
     fn save_credentials(&self, creds: &[(String, String)]) -> Result<(), String> {
@@ -232,10 +255,66 @@ impl UserConfig {
         for (k, v) in creds {
             o = o.with(k, Value::str(v));
         }
+        if self.credentials_encrypted() {
+            return self.write_sealed(&o);
+        }
         self.write("credentials.json", &o, true)
     }
 
-    /// Adds or replaces a provider. `key`: Some = store it (plaintext, 0600) and reference it as NEXDRA_KEY_<NAME>;
+    fn write_sealed(&self, o: &Value) -> Result<(), String> {
+        self.ensure_dir()?;
+        let sealed = self.sealer()?.seal(json::to_string(o).as_bytes())?;
+        let tmp = self.dir.join(".credentials.sealed.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new();
+            f.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                f.mode(0o600);
+            }
+            let mut f = f.open(&tmp).map_err(|e| format!("credentials.sealed: {}", e))?;
+            f.write_all(&sealed).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&tmp, self.sealed_path()).map_err(|e| format!("credentials.sealed: {}", e))
+    }
+
+    /// Moves the stored keys from the plaintext file into the encrypted one. The encrypted copy is opened again and compared BEFORE
+    /// anything is removed; only then the plaintext file and its backup are deleted. Returns what was done, one line.
+    /// Limit: the key material sits in this configuration directory too, so this protects a copied or backed-up file, not another
+    /// process of the same user (see SECURITY.md); deleting a file does not wipe it from the disk.
+    pub fn encrypt_credentials(&self) -> Result<String, String> {
+        if self.credentials_encrypted() {
+            return Ok("the stored keys are already encrypted".into());
+        }
+        let plain = self.credentials()?;
+        if plain.is_empty() && !self.dir.join("credentials.json").exists() {
+            return Ok("there are no stored keys to encrypt (keys in environment variables are not stored by Nexdra)".into());
+        }
+        let mut o = Value::obj();
+        for (k, v) in &plain {
+            o = o.with(k, Value::str(v));
+        }
+        self.write_sealed(&o)?;
+        let mut back = self.credentials().inspect_err(|_| {
+            let _ = std::fs::remove_file(self.sealed_path());
+        })?;
+        let mut want = plain.clone();
+        back.sort();
+        want.sort();
+        if back != want {
+            let _ = std::fs::remove_file(self.sealed_path());
+            return Err("the encrypted copy did not read back the same, so nothing was changed".into());
+        }
+        for f in ["credentials.json", "credentials.json.bak"] {
+            let _ = std::fs::remove_file(self.dir.join(f));
+        }
+        Ok(format!("{} key(s) are now stored encrypted in credentials.sealed; the plaintext file and its backup were removed", plain.len()))
+    }
+
+    /// Adds or replaces a provider. `key`: Some = store it (plaintext, 0600, or encrypted once `encrypt_credentials` was run) and reference it as NEXDRA_KEY_<NAME>;
     /// `key_env`: reference an environment variable instead. Both None = no key (local servers).
     pub fn add_provider(&self, name: &str, kind: &str, base_url: Option<&str>, key_env: Option<&str>, key: Option<&str>) -> Result<ProviderEntry, String> {
         if !valid_name(name) {
@@ -581,6 +660,42 @@ mod tests {
         c.add_provider("b", "groq", None, None, Some("gsk-2")).unwrap();
         let m = std::fs::metadata(c.dir.join("credentials.json.bak")).unwrap().permissions().mode() & 0o777;
         assert_eq!(m, 0o600);
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    // Unix only (storing keys needs file permissions and the sealing module needs an OS random source); skipped without OpenSSL 3.
+    #[cfg(unix)]
+    #[test]
+    fn encrypting_the_credentials_moves_them_keeps_every_key_readable_and_refuses_a_tampered_file() {
+        if nexdra_kernel::ossl::check(&nexdra_kernel::ossl::binary()).is_err() {
+            eprintln!("skipped: OpenSSL 3 is not available");
+            return;
+        }
+        let c = cfg("encrypt");
+        c.add_provider("a", "groq", None, None, Some("gsk-secret-AAAA")).unwrap();
+        c.add_provider("b", "groq", None, None, Some("gsk-secret-BBBB")).unwrap();
+        assert!(c.dir.join("credentials.json").exists() && !c.credentials_encrypted());
+        let msg = c.encrypt_credentials().unwrap();
+        assert!(msg.contains("2 key(s)"), "{}", msg);
+        assert!(c.credentials_encrypted());
+        assert!(!c.dir.join("credentials.json").exists() && !c.dir.join("credentials.json.bak").exists(), "no plaintext copy stays behind");
+        let raw = std::fs::read(c.dir.join("credentials.sealed")).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("gsk-secret"), "the file holds no readable key");
+        assert!(c.has_stored_key("a") && c.has_stored_key("b"));
+        let env = c.module_env().unwrap();
+        assert!(env.iter().any(|(_, v)| v == "gsk-secret-AAAA") && env.iter().any(|(_, v)| v == "gsk-secret-BBBB"));
+        // later keys go into the encrypted file, never back into a plaintext one
+        c.add_provider("c", "groq", None, None, Some("gsk-secret-CCCC")).unwrap();
+        assert!(!c.dir.join("credentials.json").exists() && c.has_stored_key("c"));
+        assert!(c.encrypt_credentials().unwrap().contains("already"));
+        assert!(c.remove_provider("a").unwrap());
+        assert!(!c.has_stored_key("a") && c.has_stored_key("b"), "removing a provider keeps working with the encrypted file");
+        // a changed file is refused: no keys, never a guess
+        let mut bad = std::fs::read(c.dir.join("credentials.sealed")).unwrap();
+        let last = bad.len() - 1;
+        bad[last] ^= 0xff;
+        std::fs::write(c.dir.join("credentials.sealed"), bad).unwrap();
+        assert!(c.module_env().unwrap_err().contains("cannot be opened"), "a tampered file must not be read");
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 

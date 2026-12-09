@@ -827,6 +827,13 @@ fn real_main() -> Result<(), String> {
             out(&v.with("type", Value::str("inspect")));
             Ok(())
         }
+        "config" if sub == "encrypt-credentials" => {
+            // The person's own command: keep stored provider keys encrypted instead of in plaintext (see UserConfig::encrypt_credentials).
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let msg = cfg.encrypt_credentials()?;
+            out(&Value::obj().with("type", Value::str("config_credentials")).with("encrypted", Value::Bool(cfg.credentials_encrypted())).with("message", Value::str(&msg)));
+            Ok(())
+        }
         "config" if sub == "repair" => {
             let cfg = UserConfig::locate(args.get("config"))?;
             let lines = cfg.repair()?;

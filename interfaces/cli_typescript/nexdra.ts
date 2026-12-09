@@ -39,6 +39,7 @@ const USAGE = `usage:
   nexdra doctor [--config DIR] [--state DIR]   check the running system: providers and keys, saved secrets, storage, python/node/openssl, sandbox (local, read-only; prints no key)
   nexdra sandbox   whether the optional Bubblewrap sandbox for shell commands is on and usable (turn it on with NEXDRA_SANDBOX=bwrap; Linux only; off by default)
   nexdra storage [show] | set KEY DAYS|off | reset | prune [--apply]   what uses the state directory, and an optional retention policy (retention.json; nothing is removed until a policy is set and prune --apply is run)
+  nexdra config encrypt-credentials [--config DIR]   keep stored provider keys encrypted (credentials.sealed) instead of in a plaintext file; needs OpenSSL 3
   nexdra config repair [--config DIR]   set aside a damaged config file and restore the last good copy
   nexdra provider list|remove [--name N] [--config DIR]
   nexdra models --provider N [--cached] [--config DIR]   discover the models a provider offers
@@ -308,9 +309,9 @@ async function main(): Promise<number> {
   }
   if (cmd === "update") return runUpdateCli(rest);
   if (cmd === "config") {
-    if (rest[0] !== "repair") throw new Error("usage: nexdra config repair [--config DIR]");
+    if (rest[0] !== "repair" && rest[0] !== "encrypt-credentials") throw new Error("usage: nexdra config repair | encrypt-credentials [--config DIR]");
     const o3 = parseArgs(rest.slice(1));
-    return simple("config", o3, ["repair", ...passthrough(o3, ["config"])]);
+    return simple("config", o3, [rest[0], ...passthrough(o3, ["config"])]);
   }
   if (cmd === "network") {
     const sub = rest[0] ?? "show";

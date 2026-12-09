@@ -156,6 +156,11 @@ fn provider_checks(cfg: &UserConfig, out: &mut Vec<Check>) {
             out.push(check(&id, Status::Ok, format!("key: {}; endpoint: {}", key, if p.base_url.is_empty() { "built-in" } else { &p.base_url }), None));
         }
     }
+    if cfg.dir.join("credentials.json").exists() && !cfg.credentials_encrypted() {
+        out.push(check("credentials_at_rest", Status::Warn, "stored provider keys are in a plaintext file (owner-only permissions)", Some("nexdra config encrypt-credentials   (needs OpenSSL 3)")));
+    } else if cfg.credentials_encrypted() {
+        out.push(check("credentials_at_rest", Status::Ok, "stored provider keys are encrypted (credentials.sealed)", None));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -21,6 +21,7 @@ development and are kept as history; statements in them describe the state at th
 - **`nexdra trust` / `/trust`** (`host/src/trust.rs`): the list of GitHub repositories that may be used as a source. Default: only the official repository from `release.conf`; others only when the person adds them. Nothing consults it yet (the installer from a GitHub link is still to be built).
 - **`nexdra preset` / `/preset`** (`host/src/preset.rs`): a permission mode per project folder (ACS Only, Traditional, Hybrid), used when a session starts there without `--permission-mode`. Kept in the person's configuration, never inside the project. A notice tells the person when a session used it.
 - **CI: a macOS job** (`.github/workflows/ci.yml`, informational like the other platform jobs) runs the Seatbelt live test (`sandbox.rs`), `request_access`, the secret-placeholder test, the architecture rules and the local-command tests on a real Mac runner. Until it has passed, the macOS sandbox stays Experimental.
+- **`nexdra config encrypt-credentials`** (`host/src/userconfig.rs`): opt-in encryption of the provider keys stored with Nexdra (`credentials.sealed`; the plaintext file and its backup are removed after a verified read-back). `nexdra doctor` warns while keys are still in plaintext.
 - Verified: see the section "Unreleased changes after 0.16.0" in TEST_REPORT.md.
 
 ## 0.16.0 Alpha

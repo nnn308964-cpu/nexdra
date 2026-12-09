@@ -47,6 +47,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | Conversation compaction (`/compact`, automatic at 95% of the model window) | Tested (TypeScript and Rust unit tests; an end-to-end test with a scripted model); summary written by the model, mechanical fallback | §21 |
 | Request lifecycle and journal | Tested (unit); compiled for ARM as a check, not run on a device | §22 |
 | `{{secret:NAME}}` in shell commands, hidden `nexdra secrets set`, secret values removed from shell output | Tested (unit tests, including values cut across output chunks); the end-to-end shell test is Unix only and ran only in CI; the vault does not open on Windows | SECURITY.md |
+| `nexdra config encrypt-credentials` (provider keys encrypted at rest) | Opt-in; unit test Unix only, ran in CI; not available on Windows | SECURITY.md |
 | `nexdra preset` / `/preset` (permission mode per project) | Tested (unit tests and the command through the real binary on Windows); its effect on a real session was not run | COMMANDS.md |
 | `nexdra trust` / `/trust` (trusted GitHub sources) | Tested (unit tests and the real binary on Windows); **not yet used by anything** | COMMANDS.md |
 | `nexdra doctor` / `/doctor` | Tested (4 unit tests and one run of the built binary on Windows); not run on Linux; does not test live provider connections | COMMANDS.md |

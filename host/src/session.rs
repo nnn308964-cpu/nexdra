@@ -284,9 +284,17 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // change them. If the configuration directory contains the workspace, only the individual files can be protected.
     if let Ok(cfg_canon) = std::fs::canonicalize(&rules_dir) {
         if workspace.starts_with(&cfg_canon) {
-            for f in
-                [acs::CONFIG_FILE, acs::LAST_GOOD_FILE, acs::AUDIT_FILE, nexdra_kernel::rules::RULES_FILE, nexdra_kernel::rules::LAST_GOOD_FILE, nexdra_kernel::rules::AUDIT_FILE, "credentials.json"]
-            {
+            for f in [
+                acs::CONFIG_FILE,
+                acs::LAST_GOOD_FILE,
+                acs::AUDIT_FILE,
+                nexdra_kernel::rules::RULES_FILE,
+                nexdra_kernel::rules::LAST_GOOD_FILE,
+                nexdra_kernel::rules::AUDIT_FILE,
+                "credentials.json",
+                "credentials.sealed",
+                "credentials-keys",
+            ] {
                 let _ = engine.protect_path(&cfg_canon.join(f));
             }
             warn(&ui, "permissions: the configuration directory contains the workspace; its policy files are protected one by one");
