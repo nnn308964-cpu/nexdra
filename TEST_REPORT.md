@@ -9,7 +9,7 @@
 > | 4b | The **0.15.x** releases, each row naming its release or commit | Windows 10 and GitHub Actions, as listed per row |
 > | 5 | What has **never** been tested, for any release | - |
 > | 6 | Package verification of an earlier release archive | - |
-> | 4d | Unified update routing and conservative cleanup, on the current feature-branch working tree | Linux aarch64 sandbox, tool versions in section 1 |
+> | 4d | Unified update routing and conservative cleanup, including the corrective follow-up to the first CI run | Linux aarch64 sandbox, tool versions in section 1 |
 
 Results are kept in four separate groups: **Passed**, **Failed**, **Skipped**, **Not Tested**. Nothing is counted as passed
 that was not run. Earlier per-version test notes were condensed into this report; the development history is in
@@ -20,7 +20,7 @@ that was not run. Earlier per-version test notes were condensed into this report
 | Environment | Who ran it | What it covers |
 |---|---|---|
 | Linux x86_64, Ubuntu 24.04.5 LTS, kernel 6.18, rustc 1.97.0, Python 3.13.18, Node 22.23.5, dash and bash | Maintainers, 2026-12-03 (re-run after the build-board and menu changes) | The full automated gate (`bash scripts/check.sh`), below |
-| Linux aarch64 sandbox, kernel 6.18.38, rustc 1.97.1, Python 3.12.3, Node 22.23.4, GNU bash 5.2.21 | Manus, 2026-12-09 | Unified update/cleanup tests and full gate for the working tree based on `ebfc01325b9234126d9927af1647f8c8361d2e5d` (section 4d) |
+| Linux aarch64 sandbox, kernel 6.18.38, rustc 1.97.1, Python 3.12.3, Node 22.23.4, GNU bash 5.2.21 | Manus, 2026-12-09 | Initial full gate on the working tree based on `ebfc01325b9234126d9927af1647f8c8361d2e5d`, then a corrective full gate based on CI commit `dd6a01a6af57aefd20f6b78dfde020273befb232`; see section 4d |
 | Android 32-bit / Termux (Rust stable 1.99, Node 26, as reported) | Project owner (reported, no logs in the archive) | Partial, see section 5 |
 
 ## 2. Passed (Linux x86_64, one run of `bash scripts/check.sh`, exit status 0, no step failed)
@@ -102,15 +102,15 @@ Linux x86_64, this development session, rustc 1.97.0, Python 3 and Node from the
 - **New tests:** `host/src/admission.rs` (13), `host/src/limits.rs` (6), `host/tests/admission_e2e.rs` (4, real host binary, scripted model, separate processes), `runtime/request_manager/tests/admission.rs` (+1), `interfaces/cli_typescript/test/cli.test.ts` and `repl.test.ts` (+1 test, +1 assertion). One test was shown to fail when the fix it guards is removed (`a_new_process_credits_the_time_that_passed_since_the_saved_admissions`).
 - **Not tested:** a real provider; a limit combined with a real provider's own rate limit; two terminal requests running at the same instant (concurrency is not shared across processes); Windows, macOS, Android/Termux.
 
-## 4d. Unified update routing and cleanup (0.16.0 feature-branch working tree)
+## 4d. Unified update routing and conservative cleanup (unreleased feature branch)
 
-**Environment:** Linux aarch64 sandbox, kernel 6.18.38, rustc 1.97.1, Python 3.12.3, Node 22.23.4, GNU bash 5.2.21. Run by Manus on 2026-12-09. This working tree is based on `ebfc01325b9234126d9927af1647f8c8361d2e5d`; results apply to the tested working tree, not to a later commit or CI run.
+The initial full gate ran on the Linux aarch64 sandbox, kernel 6.18.38, with rustc 1.97.1, Python 3.12.3, Node 22.23.4, and GNU bash 5.2.21. Manus ran it on 2026-12-09 against the working tree based on `ebfc01325b9234126d9927af1647f8c8361d2e5d`. That run passed before the corrective follow-up described below. It reported 862 Rust tests passed, no failures, and one ignored; the Python and Node totals were 301 tests (one skipped) and 179 passed.
 
-**Passed:** `sh scripts/gen_manifests.sh` completed and the distribution manifest was current. The full `bash scripts/check.sh` completed with exit code 0. Rust tests reported 862 passed, 0 failed, and 1 ignored. The general Python suite ran 301 tests with 1 skipped. The full Node CLI suite passed 179 tests. Python and TypeScript protocol conformance each passed 42 vectors with no mismatches. Bootstrap passed 72 tests under dash and 72 under bash; architecture detection passed 24 under each shell; Bootloader passed 73 under each shell; rescue passed 13 tests.
+The first GitHub Actions run for commit `dd6a01a6af57aefd20f6b78dfde020273befb232` failed the required Linux gate. In `test_missing_upstream_and_diverged_history_are_refused`, Git could not create a local test commit because the fixture had no author identity. The Windows informational job also failed during rollback: Windows refused to replace a read-only `CHANGELOG.md`. The follow-up sets identity only in the temporary test repository and clears a read-only destination only for atomic replacement, restoring the old mode if replacement fails. The Windows behavior has a Linux-hosted test that simulates Windows; it is not a Windows run.
 
-The gate's updater suites passed: snapshot update (35), unified Git routing and cleanup (28), strict integrity (17), mode and self-update (17), post-update (14), notes (19), update release manifest (7), and distribution manifest contract (9). Release audit and version consistency passed. The separate focused TypeScript REPL run passed 32 tests. Rust formatting, build, Clippy, release build, audits, installation checks, pseudo-terminal tests, and all other gate stages completed successfully. Clippy ran with rustc 1.97.1, while the repository-pinned compiler is 1.97.0.
+On the corrected working tree based on `dd6a01a6af57aefd20f6b78dfde020273befb232`, `bash scripts/check.sh` completed with exit code 0 on the same Linux aarch64 sandbox. Rust reported 956 passed, 0 failed, and 1 ignored. The general Python suite ran 301 tests with 1 skipped, and the Node CLI suite passed 179 tests. Python and TypeScript conformance each passed 42 vectors with no mismatches. The updater suites passed: snapshot update (35), unified routing and cleanup (29), strict integrity (17), mode and self-update (17), post-update (14), notes (19), update release manifest (7), and distribution manifest contract (9; one skipped). Bootstrap passed 72 tests under each of dash and bash; architecture detection passed under both shells; Bootloader passed 73 under each shell; rescue passed 13. Formatting, build, Clippy, release build, audits, installation checks, and pseudo-terminal stages passed. Clippy used rustc 1.97.1; the pinned compiler is 1.97.0.
 
-**Not tested for this change:** Windows, macOS, Android/Termux ARM32 or ARM64, Linux ARM64 device execution, private repositories, large real snapshots, or a real concurrent multi-process update. The sandbox runs Linux aarch64; it does not establish device or Android support.
+After the corrective working-tree run, Windows CI for the fix has not yet run. macOS, Android/Termux ARM32 or ARM64, Linux ARM64 device execution, private repositories, large real snapshots, and real concurrent multi-process updates were not tested. The sandbox is Linux aarch64; it does not establish Android or device support.
 
 ## 5. Not Tested
 

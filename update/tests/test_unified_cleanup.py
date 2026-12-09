@@ -57,6 +57,8 @@ class GitRepository(unittest.TestCase):
         run_git(self.source, "commit", "-qm", "Initial test release")
         subprocess.run(["git", "clone", "-q", "--bare", self.source, self.bare], check=True)
         subprocess.run(["git", "clone", "-q", self.bare, self.root], check=True)
+        run_git(self.root, "config", "user.name", "Updater Test")
+        run_git(self.root, "config", "user.email", "test@example.invalid")
         run_git(self.root, "remote", "set-url", "origin", "https://example.invalid/owner/nexdra.git")
         self.inst = nu.Install(self.root, self.cfg)
         os.makedirs(os.path.join(self.root, "local"), exist_ok=True)
@@ -474,6 +476,34 @@ class Cleanup(tu.Env):
 
 
 class SnapshotRecoverySafety(tu.Env):
+    def test_windows_replace_temporarily_clears_readonly_destination_and_restores_it_on_failure(self):
+        destination = os.path.join(self.root, "readonly.txt")
+        source = os.path.join(self.root, "replacement.tmp")
+        with open(destination, "w", encoding="utf-8") as f:
+            f.write("original\n")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write("replacement\n")
+        os.chmod(destination, 0o444)
+        real_replace = os.replace
+
+        def windows_replace(src, dst):
+            if not os.stat(dst).st_mode & nu.stat.S_IWRITE:
+                raise PermissionError("simulated Windows read-only destination")
+            return real_replace(src, dst)
+
+        with mock.patch.object(nu, "IS_WINDOWS", True), mock.patch.object(nu.os, "replace", side_effect=windows_replace):
+            nu.Install._replace_file_atomically(source, destination)
+        self.assertEqual(read_text(destination), "replacement\n")
+
+        with open(source, "w", encoding="utf-8") as f:
+            f.write("second replacement\n")
+        os.chmod(destination, 0o444)
+        with mock.patch.object(nu, "IS_WINDOWS", True), mock.patch.object(nu.os, "replace", side_effect=PermissionError("simulated failure")):
+            with self.assertRaises(PermissionError):
+                nu.Install._replace_file_atomically(source, destination)
+        self.assertEqual(read_text(destination), "replacement\n")
+        self.assertFalse(os.stat(destination).st_mode & nu.stat.S_IWRITE, "failed replacement restores the destination's read-only mode")
+
     def test_snapshot_apply_refuses_insufficient_space_before_creating_a_journal(self):
         self.inst.state()
         archive = self.zip_of(tu.v2())

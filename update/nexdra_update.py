@@ -56,6 +56,7 @@ INSTALLATION_TYPES = ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL", 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+IS_WINDOWS = os.name == "nt"
 
 
 class InstallationDetector:
@@ -1707,7 +1708,41 @@ class Install:
             f.write(data)
         mode = 0o755 if executable else 0o644
         os.chmod(tmp, mode & (~0o222 if protect else 0o777))
-        os.replace(tmp, p)
+        try:
+            self._replace_file_atomically(tmp, p)
+        finally:
+            if os.path.lexists(tmp):
+                try:
+                    self._remove_temporary(tmp)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _replace_file_atomically(source: str, destination: str) -> None:
+        """On Windows, clear a read-only target just for replace; restore its mode if replace fails."""
+        prior_mode = None
+        if IS_WINDOWS and os.path.lexists(destination):
+            prior_mode = os.stat(destination).st_mode
+            if not prior_mode & stat.S_IWRITE:
+                os.chmod(destination, prior_mode | stat.S_IWRITE)
+        try:
+            os.replace(source, destination)
+        except OSError:
+            if prior_mode is not None and not prior_mode & stat.S_IWRITE:
+                try:
+                    os.chmod(destination, prior_mode)
+                except OSError as e:
+                    raise UpdateError("file replacement failed and the destination's read-only mode could not be restored (%s)" % e)
+            raise
+
+    @staticmethod
+    def _remove_temporary(path: str) -> None:
+        if IS_WINDOWS and os.path.lexists(path):
+            try:
+                os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+            except OSError:
+                pass
+        os.remove(path)
 
     def cleanup_policy(self) -> dict:
         cfg = read_json(os.path.join(self.cfg, "update.json"), {}) or {}
@@ -2194,10 +2229,10 @@ class Install:
                     shutil.copy2(backup, temporary)
                     if not self.file_matches(temporary, expected):
                         raise UpdateError("snapshot backup for %s changed during restore; no further files were changed" % rel)
-                    os.replace(temporary, dst)
+                    self._replace_file_atomically(temporary, dst)
                 finally:
                     try:
-                        os.remove(temporary)
+                        self._remove_temporary(temporary)
                     except OSError:
                         pass
                 restored += 1
