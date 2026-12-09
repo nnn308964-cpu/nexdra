@@ -8,6 +8,7 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [access](access.md) | How an isolated shell command is allowed to see the person's own folders, files and pictures, only with their yes. | nexdra access | 246 |
 | [acs-styles](acs-styles.md) | Named presets of the permission policy: standard, strict, read-only, edit, review, turbo, unattended. | nexdra acs | 268 |
 | [acs](acs.md) | The Autonomous Capability System: how you obtain capabilities, and how the person controls them. | nexdra acs | 194 |
+| [behavior](behavior.md) | Persistent rules about how you want Nexdra to work, kept for future conversations; they guide, they never grant permissions. | nexdra behavior | 325 |
 | [create](create.md) | Drafting a skill package safely: scaffold a valid skeleton, edit it, check it; the person installs it. | nexdra create | 200 |
 | [credentials](credentials.md) | Stored provider keys can be kept encrypted instead of in a plaintext file. | nexdra config | 138 |
 | [doctor](doctor.md) | A read-only health check of the running system, with the command that fixes each problem. | nexdra doctor | 134 |
@@ -30,4 +31,4 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 141 |
 | [workspace](workspace.md) | Which folder the agent works in, a stable identity for it, and who owns each file the agent touched. | nexdra workspace | 415 |
 
-All pages together: about 4319 tokens; this index: about 869 tokens.
+All pages together: about 4644 tokens; this index: about 913 tokens.

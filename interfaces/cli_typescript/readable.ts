@@ -61,6 +61,7 @@ const LIST_COLUMNS: Record<string, string[]> = {
   providers: ["id", "kind", "model", "key_status"],
   models: ["id", "provider", "context", "price"],
   adapters: ["id", "status", "description"],
+  behavior_rules: ["id", "scope", "enabled", "text", "priority", "task_type"],
   workspaces: ["workspace_id", "workspace_type", "status", "root_path"],
   files: ["path", "owner", "agent_edits", "exists"],
 };
@@ -197,7 +198,13 @@ export function renderExplain(l: Record<string, Json>): string[] {
   return [`${scalar(l.path, "", 200)}`, `  owner:       ${scalar(l.owner)}`, `  may modify:  ${yn(l.may_modify)}`, `  why:         ${scalar(l.reason, "", 300)}`];
 }
 
-const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { acs_settings: renderAcsSettings, inspect: renderInspect, workspace: renderWorkspace, workspace_explain: renderExplain };
+/** `nexdra behavior show`: exactly what the model is told, line by line. */
+export function renderBehaviorPrompt(l: Record<string, Json>): string[] {
+  const text = typeof l.text === "string" ? l.text.trimEnd() : "";
+  return text ? text.split(String.fromCharCode(10)) : ["No behavioral rules apply here: the model is told nothing extra."];
+}
+
+const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { behavior_prompt: renderBehaviorPrompt, acs_settings: renderAcsSettings, inspect: renderInspect, workspace: renderWorkspace, workspace_explain: renderExplain };
 
 /** The readable text of one host reply. Never throws and never returns JSON. */
 export function readable(line: Json, width = 80): string {

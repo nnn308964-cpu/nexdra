@@ -398,6 +398,19 @@ async function main(): Promise<number> {
     if (sub === "set" && o11.positional.length === 1) return simple("preset", o11, ["set", "--mode", o11.positional[0], ...ws, ...passthrough(o11, ["config"])]);
     throw new Error("usage: nexdra preset [show] | set acs|traditional|hybrid | clear   (for the project in the current folder)");
   }
+  if (cmd === "behavior") {
+    // Persistent behavioral rules: how the person wants the agent to work in future conversations (not permissions, not memory).
+    const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "list";
+    const o13 = parseArgs(rest[0] && !rest[0].startsWith("--") ? rest.slice(1) : rest);
+    const ws = ["--workspace", val(o13, "workspace") ?? process.cwd()];
+    const cfg = passthrough(o13, ["config"]);
+    const usage = "usage: nexdra behavior [list] | add TEXT [--scope global|project|task] [--task-type KIND] [--topic T] [--priority N] | edit ID [TEXT] [--priority N] | enable|disable|delete ID | undo | show";
+    if (sub === "list" || sub === "undo" || sub === "show") return simple("behavior", o13, [sub, ...ws, ...cfg]);
+    if (sub === "add" && o13.positional.length >= 1) return simple("behavior", o13, ["add", "--text", o13.positional.join(" "), ...passthrough(o13, ["scope", "task-type", "topic", "priority"]), ...ws, ...cfg]);
+    if (sub === "edit" && o13.positional.length >= 1) return simple("behavior", o13, ["edit", "--id", o13.positional[0], ...(o13.positional.length > 1 ? ["--text", o13.positional.slice(1).join(" ")] : []), ...passthrough(o13, ["priority", "topic"]), ...ws, ...cfg]);
+    if (["enable", "disable", "delete"].includes(sub) && o13.positional.length === 1) return simple("behavior", o13, [sub, "--id", o13.positional[0], ...ws, ...cfg]);
+    throw new Error(usage);
+  }
   if (cmd === "workspace") {
     // The Workspace Manager: identity and file provenance of the folder the agent works in (the current folder unless --workspace).
     const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "status";

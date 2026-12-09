@@ -5,6 +5,8 @@ pub mod access;
 pub mod acs;
 pub mod artifact;
 pub mod attachment;
+pub mod behavior;
+pub mod behavior_tool;
 pub mod diff;
 pub mod help;
 pub mod journal;
@@ -53,6 +55,11 @@ pub fn register_attachments(exec: &Executor) -> Result<(), String> {
 /// Registers `verify_service` (loopback-only check that a started service is running and answering).
 pub fn register_verify_service(exec: &Executor) -> Result<(), String> {
     exec.register(Arc::new(verify_service::VerifyServiceTool::new()))
+}
+
+/// Registers `manage_behavior` (the agent changes the person's behavioral rules, each change with the person's yes).
+pub fn register_behavior(exec: &Executor, engine: Arc<nexdra_kernel::permissions::PermissionEngine>, dir: std::path::PathBuf, project_id: String) -> Result<(), String> {
+    exec.register(Arc::new(behavior_tool::ManageBehaviorTool::new(engine, dir, project_id)))
 }
 
 /// Registers `request_access`: how the agent asks the person to let isolated shell commands see a folder outside the workspace.

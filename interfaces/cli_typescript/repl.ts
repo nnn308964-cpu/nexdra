@@ -35,6 +35,7 @@ export const COMMANDS: Command[] = [
   { name: "/remove", description: "Remove a provider and its stored key" },
   { name: "/allow", description: "Show or set the agent's permissions, e.g. /allow READ,WRITE", takesArgs: true },
   { name: "/workspace", description: "Show or set the working directory", takesArgs: true },
+  { name: "/behavior", description: "Rules about how you want Nexdra to work (kept for future conversations)", takesArgs: true },
   { name: "/new", description: "Start a new conversation (the agent forgets the current one)" },
   { name: "/conversations", description: "List your conversations, pick one to read and continue" },
   { name: "/resume", description: "Same as /conversations" },
@@ -124,6 +125,8 @@ export type ReplState = {
   agent?: string;
   /** Session whose saved conversation the next request continues. */
   resume?: string;
+  /** Behavioral rules the person set for this conversation only (`/behavior session TEXT`); sent with every request, never stored. */
+  sessionRules?: string[];
   /** Told when a request starts and ends (the Bootloader link waits for the end of a task before a graceful shutdown). */
   onBusy?: (busy: boolean) => void;
   /** False while the Bootloader has put this instance in drain or maintenance: new requests are refused. */
@@ -356,6 +359,25 @@ export function allowCommand(s: ReplState, arg: string): void {
   s.traditionalSet = true;
   say(s, `The agent may now: ${parts.join(", ")}. The runtime still asks you before anything that needs approval.`);
   if (parts.some((x) => ["EXECUTE", "DELETE", "INSTALL", "NETWORK", "ADMINISTRATION", "ACCESS_SECRET", "EXTERNAL_SIDE_EFFECT"].includes(x))) say(s, "note: these permissions let the agent act beyond reading and writing files; grant only what the task needs.");
+}
+
+/** /behavior: persistent behavioral rules through the host; `session TEXT` sets one for this conversation only (kept here, never stored). */
+export function behaviorSlash(s: ReplState, arg: string): void {
+  const [sub, ...rest] = splitWords(arg);
+  if (sub === "session") {
+    const text = rest.join(" ").trim();
+    const mine = s.sessionRules ?? [];
+    if (!text) return say(s, mine.length ? "Rules for this conversation only:" + String.fromCharCode(10) + mine.map((r, i) => `  ${i + 1}. ${r}`).join(String.fromCharCode(10)) : "No rules for this conversation only. Usage: /behavior session TEXT   (or /behavior session clear)");
+    if (text === "clear") {
+      s.sessionRules = [];
+      return say(s, "Conversation-only rules cleared.");
+    }
+    if (text.length > 600) return say(s, renderCommandError("a rule is at most 600 characters"));
+    s.sessionRules = [...(s.sessionRules ?? []), text];
+    return say(s, `For this conversation only (not stored): ${text}`);
+  }
+  const quoted = rest.map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(" ");
+  cliCommand(s, "behavior", `${sub ?? "list"} ${quoted} --workspace "${s.workspace}"`.trim());
 }
 
 /** /workspace: status, list, files and switch go through the Workspace Manager (the host); a bare path still just changes folder. */
@@ -733,6 +755,7 @@ export async function hasModel(s: ReplState, d: Deps): Promise<boolean> {
 export function chatHostArgs(s: ReplState, promptIn: string): string[] {
   const { prompt, names } = expandAttachments(promptIn);
   const hostArgs = [...(names.length ? ["--attachments", names.join(",")] : []), "--prompt", prompt, "--workspace", s.workspace, ...(s.traditionalSet ? ["--allow", s.allow.join(","), "--mode", s.mode ?? "dynamic"] : []), ...(s.agent ? ["--agent", s.agent] : []), ...cfg(s)];
+  for (const r of s.sessionRules ?? []) hostArgs.push("--session-rule", r);
   if (s.state) hostArgs.push("--state", s.state);
   if (s.resume) hostArgs.push("--resume", s.resume);
   const budget = prefsOf(s).budget;
@@ -1172,7 +1195,7 @@ export function splitWords(line: string): string[] {
 /** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
 /** Runs the same command line as `nexdra <name> <arg>` and shows what it printed. One implementation of each command:
  * the slash command is a front door to the command-line one, so the two cannot drift apart. */
-const CLI_NEEDS_CONFIG = new Set(["workspace", "acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files", "pending"]);
+const CLI_NEEDS_CONFIG = new Set(["behavior", "workspace", "acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files", "pending"]);
 const CLI_NEEDS_STATE = new Set(["workspace", "sessions", "recover", "inspect", "storage", "doctor", "access"]);
 export function cliCommand(s: ReplState, name: string, arg: string): void {
   const words = splitWords(arg);
@@ -1343,6 +1366,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/model": await modelCommand(s, d, arg); break;
     case "/allow": allowCommand(s, arg); break;
     case "/workspace": workspaceSlash(s, d, arg); break;
+    case "/behavior": behaviorSlash(s, arg); break;
     case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
     case "/conversations": case "/resume": await conversationsCommand(s, d); break;
     case "/mode": await modeCommand(s, arg); break;

@@ -129,6 +129,8 @@ pub struct RunOptions {
     pub attachments: Vec<String>,
     /// The person allowed this run to change Nexdra's own system files (`--allow-system-edit` or NEXDRA_ALLOW_SYSTEM_EDIT=1). Never set by a tool.
     pub allow_system_edit: bool,
+    /// Behavioral rules the person set for this conversation only (not stored): shown to the model with the stored ones.
+    pub session_rules: Vec<String>,
 }
 
 fn ev(bus: &EventBus, t: &str, p: Value) {
@@ -456,6 +458,12 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             nexdra_builtin_tools::register_attachments(&exec)?;
         }
     }
+    // Behavioral rules (how the person wants the agent to work, kept in the configuration folder): the agent can manage them in ordinary
+    // conversation through `manage_behavior`, every change with the person's yes.
+    let behavior_project = crate::persist::project_id(&state_dir, &workspace);
+    if !(crate::smalltalk::is_small_talk(&o.prompt) || o.summarize) {
+        nexdra_builtin_tools::register_behavior(&exec, engine.clone(), rules_dir.clone(), behavior_project.clone())?;
+    }
     nexdra_dev_tools::register_all(&exec, &state_dir.join("tasks"))?;
     nexdra_dev_tools::workflow::register(&exec)?;
     let mut memory_tool: Option<Arc<nexdra_memory_tools::MemoryTool>> = None;
@@ -563,6 +571,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         }
         if !small_talk {
             text.push_str(&persistent_memory_section(&state_dir, &workspace, &o.prompt));
+            text.push_str(&nexdra_builtin_tools::behavior::prompt_section(&nexdra_builtin_tools::behavior::Store::load(&rules_dir), &behavior_project, &o.session_rules));
         }
         text
     };

@@ -402,3 +402,39 @@ test("system files: Nexdra's own files can be read but not changed by the agent 
     writeFileSync(join(repo, "VERSION"), version);
   }
 });
+
+test("behavioral rules: add, scope, conflict, show what the model is told, undo; persisted in the configuration folder, not in a conversation", () => {
+  const home = mkdtempSync(join(tmpdir(), "nx-beh-"));
+  const proj = join(home, "proj");
+  mkdirSync(proj);
+  const cfgDir = join(home, "cfg");
+  const go = (...a: string[]) => spawnSync("node", [cli, "behavior", ...a, "--workspace", proj, "--config", cfgDir, "--state", join(home, "state"), "--json"], { encoding: "utf8", env: { ...process.env, HOME: home } });
+  const j = (r: ReturnType<typeof go>) => JSON.parse(r.stdout);
+  assert.deepEqual(j(go("list")).behavior_rules, []);
+  const a = j(go("add", "Answer in Arabic", "--topic", "language"));
+  assert.equal(a.changed, "added b1");
+  go("add", "Developer reports in English with an Arabic summary", "--scope", "task", "--task-type", "developer report", "--topic", "language");
+  go("add", "Check the files and dependencies first", "--scope", "project");
+  const list = j(go("list"));
+  assert.equal(list.behavior_rules.length, 3);
+  assert.ok(list.behavior_rules.every((r: { applies_here: boolean }) => r.applies_here), "a project rule made in this folder applies here");
+  assert.equal(list.conflicts[0].topic, "language");
+  assert.equal(list.conflicts[0].wins, "b2", "the more specific task rule wins the language conflict");
+  const shown = j(go("show")).text as string;
+  assert.ok(shown.indexOf("[this project]") < shown.indexOf("[when: developer report]") && shown.indexOf("[when: developer report]") < shown.indexOf("[always]"), "listed most specific first: " + shown);
+  assert.match(shown, /never give you a permission/);
+  // the file lives in the configuration folder (survives a new conversation and an update)
+  assert.ok(existsSync(join(cfgDir, "behavior.json")));
+  // a secret is refused; a duplicate is refused
+  assert.notEqual(go("add", "key is sk-abcdefghijklmnopqrstuvwx").status, 0); // audit-allow: deliberate fake key
+  assert.notEqual(go("add", "answer in arabic", "--topic", "language").status, 0);
+  go("disable", "b1");
+  assert.ok(!(j(go("show")).text as string).includes("[always]"), "a disabled rule is not shown to the model");
+  go("undo");
+  assert.ok((j(go("show")).text as string).includes("[always]"), "undo brings it back");
+  // a project rule does not apply in another project
+  const other = join(home, "other");
+  mkdirSync(other);
+  const elsewhere = JSON.parse(spawnSync("node", [cli, "behavior", "list", "--workspace", other, "--config", cfgDir, "--state", join(home, "state"), "--json"], { encoding: "utf8", env: { ...process.env, HOME: home } }).stdout);
+  assert.equal(elsewhere.behavior_rules.filter((r: { scope: string; applies_here: boolean }) => r.scope === "project" && r.applies_here).length, 0);
+});

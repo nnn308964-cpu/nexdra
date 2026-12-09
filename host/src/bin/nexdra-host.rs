@@ -649,6 +649,7 @@ fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) 
         python: nexdra_host::pyfind::find_python(args.get("python")),
         allow_test_providers: args.flag("allow-test-providers"),
         summarize: false,
+        session_rules: args.all("session-rule").into_iter().map(String::from).collect(),
         allow_system_edit: nexdra_host::system_files::edit_allowed(args.flag("allow-system-edit"), std::env::var("NEXDRA_ALLOW_SYSTEM_EDIT").ok().as_deref()),
         attachments: args.get("attachments").map(|s| s.split(',').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
     };
@@ -679,6 +680,7 @@ fn real_main() -> Result<(), String> {
             | "access"
             | "trust"
             | "workspace"
+            | "behavior"
             | "preset"
             | "help-files"
             | "pending"
@@ -1120,6 +1122,56 @@ fn real_main() -> Result<(), String> {
                 other => return Err(format!("unknown trust command '{}': use list, add, remove or check", other)),
             }
             out(&nexdra_host::trust::list_value(official.as_deref(), cfg.dir()));
+            Ok(())
+        }
+        "behavior" => {
+            // The person's own command for behavioral rules (see capabilities/builtin_tools/src/behavior.rs): list, add, edit, enable, disable, delete, undo.
+            use nexdra_builtin_tools::behavior::{prompt_section, Store};
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let project = nexdra_host::persist::project_id(&state, std::path::Path::new(args.get("workspace").unwrap_or(".")));
+            let mut store = Store::load(cfg.dir());
+            let id = || args.get("id").ok_or("--id is required");
+            let changed = match sub {
+                "list" | "" => None,
+                "add" => {
+                    let scope = args.get("scope").unwrap_or("global");
+                    let r = store.add(
+                        args.get("text").ok_or("--text is required")?,
+                        scope,
+                        args.get("project").unwrap_or(&project),
+                        args.get("task-type").unwrap_or(""),
+                        args.get("topic").unwrap_or(""),
+                        args.get("priority").and_then(|p| p.parse().ok()).unwrap_or(0),
+                        "command",
+                    )?;
+                    Some(format!("added {}", r.id))
+                }
+                "edit" => {
+                    let r = store.edit(id()?, args.get("text"), args.get("priority").and_then(|p| p.parse().ok()), args.get("topic"))?;
+                    Some(format!("changed {}", r.id))
+                }
+                "enable" | "disable" => {
+                    let r = store.set_enabled(id()?, sub == "enable")?;
+                    Some(format!("{}d {}", sub, r.id))
+                }
+                "delete" => Some(format!("deleted {}", store.delete(id()?)?.id)),
+                "undo" => Some(store.undo()?),
+                "show" => {
+                    out(&Value::obj().with("type", Value::str("behavior_prompt")).with("text", Value::str(&prompt_section(&store, &project, &[]))));
+                    return Ok(());
+                }
+                other => return Err(format!("unknown behavior command '{}': use list, add, edit, enable, disable, delete, undo or show", other)),
+            };
+            if changed.is_some() {
+                store.save(cfg.dir())?;
+            }
+            let ap = store.applicable(&project);
+            out(&Value::obj()
+                .with("type", Value::str("behavior"))
+                .with("changed", changed.map(|c| Value::str(&c)).unwrap_or(Value::Null))
+                .with("behavior_rules", Value::Arr(store.rules.iter().map(|r| r.to_value().with("applies_here", Value::Bool(ap.iter().any(|a| a.id == r.id)))).collect()))
+                .with("conflicts", Value::Arr(store.conflicts(&project).into_iter().map(|(t, w, l)| Value::obj().with("topic", Value::str(&t)).with("wins", Value::str(&w)).with("overridden", Value::Arr(l.iter().map(|x| Value::str(x)).collect()))).collect()))
+                .with("note", Value::str("Behavioral rules guide how the agent works; they never grant permissions. Where two conflict the more specific one (project, then task, then global) wins. `nexdra behavior undo` reverts the last change.")));
             Ok(())
         }
         "workspace" => {
