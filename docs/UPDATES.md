@@ -1,8 +1,8 @@
 # Updating Nexdra
 
-Applies to Nexdra (Alpha). The update system is **new in 0.14.0**. It is tested with local archives and a mock GitHub API, and the author ran
-`check`, `diff`, `apply`, `rollback` and a wrong-repository error once against the real public repository on a Windows machine. It has not
-been run on Termux or Linux (see [TEST_REPORT.md](../TEST_REPORT.md)).
+Applies to Nexdra (Alpha). The snapshot updater was introduced in 0.14.0. Historical platform testing is recorded in [TEST_REPORT.md](../TEST_REPORT.md).
+The unified Git/snapshot routing and cleanup changes have been exercised in the Linux sandbox; Windows, macOS, Android/Termux ARM64, and
+Android/Termux ARM32 have **not** been tested for this change. This statement is not a claim of support on those platforms.
 The design is explained in [architecture/UPDATE_SYSTEM.md](architecture/UPDATE_SYSTEM.md).
 
 ## The rule
@@ -47,7 +47,7 @@ Choose one:
   1. Undo your changes, then update:   nexdra update restore --all     (then run update apply again)
   2. Keep your changes the right way:  move them to local/ or into your own fork, then `nexdra update source set you/fork`
   3. Stop updating this install:       nexdra update detach
-  4. Discard your changes and update:  nexdra update apply --discard-changes   (a backup is made first; `update rollback` brings them back)
+  4. For portable/standalone installs only, replace changed system files: `nexdra update apply --discard-changes` (backed up first; `update rollback` restores them)
 ```
 
 You are told before you try: `update status`, `update verify` and `update check` all list or warn about changed system files, and with
@@ -62,11 +62,13 @@ whole folder and re-adopt).
 ## Everyday use
 
 ```
-nexdra update status        # version, source, and any system files you changed
-nexdra update check         # is there something newer upstream? (one small request)
-nexdra update diff          # exactly which files would be added, changed or removed
-nexdra update apply         # install it (asks nothing; use --dry-run first if you like)
+nexdra update status        # version, detected installation type, source, and local changes
+nexdra update check         # is there something newer upstream?
+nexdra update diff          # exactly which files/commits would change
+nexdra update apply         # selects Git or snapshot engine automatically
 nexdra update rollback      # undo the last update
+nexdra update recover       # safely resolve an interrupted update or rollback
+nexdra update cleanup --dry-run --verbose  # preview conservative post-update cleanup
 ```
 
 Inside Nexdra the same commands are `/update status`, `/update check`, `/update retry`, `/update diff`, `/update apply` (it shows what will
@@ -82,19 +84,22 @@ Nothing happens in the background. Nexdra never downloads or installs an update 
 
 | Command | What it does |
 |---|---|
-| `status` | Installed version and commit, the source, whether updates are on, and the system files you changed or removed |
-| `check` | Asks the source for its newest commit and `VERSION`; saves the answer. Needs the network |
+| `status` | Detected installation type, installed version/commit, source/upstream, local changes, and pending recovery |
+| `check` | Checks the snapshot source or fetches the configured Git upstream; saves the answer. Needs the network |
 | `retry` | Checks again, but only when a stored GitHub rate-limit wait is over; before that it shows the time left and sends nothing |
-| `diff` | Downloads the newest snapshot and lists what would change (`add`, `update`, `delete`, `conflict`) |
-| `apply` | Installs it, but only if no system file was changed here. Options: `--dry-run` (also refused when files were changed, so a preview never hides the problem), `--discard-changes` (back up and discard your changes, then update), `--allow-downgrade`, `--from-zip FILE`, `--repo`, `--ref`, `--channel` |
-| `rollback [--id ID]` | Restores the files the last (or a named) update changed, and removes the files it added |
-| `recover` | After an update that was cut off (power loss, killed process): restores the files it had started to change |
+| `diff` | Automatically uses Git commit/path comparison for a Git checkout or downloads a snapshot and lists file changes for portable/standalone installs |
+| `apply` | Automatically selects the engine. Git requires a clean checkout with a configured HTTPS remote/upstream and only fast-forwards; snapshot installs use the existing three-way updater. Snapshot-only options include `--discard-changes`, `--from-zip FILE`, `--repo`, `--ref`, and `--channel`; both engines support `--dry-run` |
+| `rollback [--id ID]` | Restores the previous snapshot backup or moves a Git checkout back to the pre-update commit, only while the updated Git commit is still at `HEAD` |
+| `recover` | Resumes or safely aborts recovery from an interrupted Git/snapshot update or rollback; it never uses `git reset --hard` or `git clean` |
 | `verify` | Compares every system file with what was installed; exit code 1 if something differs |
 | `restore PATH...` / `restore --all` | Puts changed or deleted system files back to the installed version (from a backup, the installed commit, or the newest snapshot if upstream did not change them) |
 | `source show\|set\|reset` | Which repository updates come from (see below) |
 | `detach` / `attach` | Switch updates off to keep your own changes / back on |
 | `protect` / `unprotect` | Make system files read-only so an accidental edit fails instead of blocking updates |
-| `history` | Past updates and the backups kept (the last 5) |
+| `history` | Past update transactions and available restore points |
+| `cleanup [--dry-run] [--verbose]` | Conservatively removes only verified updater caches and complete expired snapshot backups after a successful update; never sweeps installed distribution files or Git data |
+| `cleanup --status` / `cleanup --policy` | Show the last cleanup report, or the retention policy and protected paths |
+| `cleanup --keep-backups N` | Persist a rollback retention setting from 1 to 50 (default 5); `--dry-run` never saves a requested setting |
 | `selftest` | Runs the update system's own checks (used automatically before a new updater is trusted) |
 | `pending` / `done` | What the last update still asks of you (rebuild, restart) / clear that reminder |
 | `notify on\|off` | Opt in to one small check when Nexdra starts (at most every 12 hours); it prints a line if a newer version exists and never installs |
@@ -228,7 +233,32 @@ What it does:
 4. **Reminders survive.** The updater writes `.nexdra-install/pending.json`. Next time Nexdra starts it says so if a rebuild is still
    needed: the reminder clears itself once `target/release/nexdra-host` is newer than the update. A plain "restart" reminder ends with the
    start that you made after updating. `nexdra update status` shows what is waiting; `nexdra update done` clears it by hand.
-5. **Cleanup.** The downloaded snapshot is deleted; the last 5 backups are kept for `rollback`.
+5. **Cleanup.** Only after update verification succeeds, the updater removes verified cached snapshots and complete, unmodified snapshot backups beyond retention. It records `.nexdra-install/cleanup.json`; use `nexdra update cleanup --status` to inspect it. The default keeps 5 rollback backups (configurable from 1 to 50). Updater-stage backups, the final retained backup, Git history/refs, unknown data, and modified or unverified backups are preserved. Cleanup failures are reported as `PARTIAL` and do not undo a successful update.
+
+## One update interface, two safe engines
+
+All standard update commands first classify the install. A validated Git working tree routes to the Git engine; portable and standalone
+snapshot installs route to the existing snapshot engine. An unknown or conflicted root is reported without choosing an engine. The Git engine
+requires Git, a named branch, a configured HTTPS remote-tracking upstream, a clean index/worktree, and a fast-forward-only update. Dirty trees,
+diverged/ahead branches, unsafe remotes, changed target symlinks or submodules, changes in `update/ownership.json` user zones, missing release notes, and failed post-update checks
+stop the operation. Git commit signatures are not currently verified by this engine; status/diff say so. No automatic stash, `reset --hard`,
+or `git clean` is used. Git rollback is available only before the branch moves again; it retains the original Git commit as a restore point.
+
+## Post-update cleanup policy
+
+Cleanup manages only `.nexdra-install/cache/`, `.nexdra-install/backups/`, and its own interrupted-deletion staging directory. Snapshot cache
+archives are removed only when their SHA-256 integrity record matches; partial downloads are preserved for one hour and active updater work
+is serialized with cleanup. Old snapshot backups are removed only when the updater can validate their sealed metadata, complete file list, and
+backup contents; backups modified by hand, in legacy/incomplete formats, containing links/special files, or created for updater hand-off are
+preserved. The newest configured number of valid restore points remains, and cleanup always retains the transaction that just succeeded. The final valid restore point is never pruned. Cleanup does not try to
+infer obsolete distribution files from age or absence in the manifest, and does not touch user zones, `.git`, or arbitrary files.
+
+The cleanup journal lets a later `nexdra update cleanup` resume an already-authorized deletion after interruption. A dry run reports candidates,
+estimated bytes, scanned items, and exclusion reasons without deleting or changing the requested retention setting. `--verbose` lists all
+exclusion reasons; `--status` shows the latest recorded report (status, failures, and bytes freed).
+
+Snapshot updates also check available space before creating a journal or touching installed files. The estimate covers the files to back up,
+the new files to stage, and a 16 MiB reserve. Rollback verifies the sealed transaction metadata and file hashes before restoring any backup.
 
 Nexdra does not rebuild or restart itself: a rebuild takes minutes (on a phone, more than ten) and a restart would close your session, so
 both stay your decision.
@@ -262,7 +292,7 @@ instead of the installed one. This always works because it needs nothing from th
 python ~/nexdra-new/update/nexdra_update.py --root /path/to/your/nexdra apply --from-zip ~/nexdra-main.zip
 ```
 
-If it says system files were changed, add `--discard-changes` (your changes are backed up first). Your configuration, data, `local/` and
+If it says system files were changed on a portable or standalone install, add `--discard-changes` (your changes are backed up first). Git checkouts do not support this option; commit, move, or revert local changes yourself before retrying. Your configuration, data, `local/` and
 projects are never touched, whichever updater runs.
 
 ## After the update: rebuild, then open Nexdra
@@ -327,15 +357,14 @@ before anything is written.
 ## What protects you
 
 * **Nothing changes until `apply`**, and `--dry-run` shows the full plan first.
-* **Any change to a system file stops the update**, completely and before anything is written (see above). The only way past it without
-  undoing your changes is `--discard-changes`, which backs yours up first and can be rolled back.
+* **Any change to a system file stops the update**, completely and before anything is written (see above). On snapshot installs, `--discard-changes` backs up changed system files before replacing them. Git checkouts refuse all dirty working trees; preserve your changes yourself before retrying.
 * **Backup first, then change.** Every file an update replaces or deletes is copied to `.nexdra-install/backups/<id>/` before it is
   touched. The last 5 updates are kept. A failure in the middle puts everything back automatically; a crash is repaired by `recover`.
 * **Only one update at a time** (a lock file), and no update on top of an unfinished one.
 * **Safe archives.** Absolute paths, `..`, backslashes, drive letters, links, names that differ only by letter case, archives that
   are too large or have too many files, and snapshots without a `VERSION` file are refused before anything is written.
 * **No downgrade** unless you pass `--allow-downgrade`.
-* **Git checkouts are left to git.** If the install folder is a git working tree, the updater refuses (override with `--allow-git`).
+* **Git checkouts are routed automatically.** The Git engine uses a verified fast-forward only and blocks dirty/diverged trees; snapshot installs use the manifest/three-way updater. The legacy `--allow-git` flag does not bypass routing or safety checks.
 * **Your zones are never read, listed or touched**, and the updater cannot be pointed outside the install folder.
 
 ## First use
@@ -349,7 +378,8 @@ it). If you already customised things, use a fork, or keep the changes in `local
 
 * Unless you install a trusted key (see Signatures), the snapshot is trusted as far as GitHub's HTTPS and the commit it names are trusted
   (see [SECURITY.md](../SECURITY.md)). Pin an exact commit with `--ref <40-character sha>` if you want to review it first.
-* `restore` takes the original from a backup, from the installed commit, or (for an adopted install with no known commit) from the newest snapshot when upstream has not changed that file since. Where upstream has changed it, use `apply --discard-changes`.
+* `restore` takes the original from a backup, from the installed commit, or (for an adopted install with no known commit) from the newest snapshot when upstream has not changed that file since. Where upstream has changed it, portable/standalone installs can use `apply --discard-changes`; Git checkouts must resolve local changes manually.
 * The updater does not rebuild the runtime or restart Nexdra; it tells you when to.
-* Windows and macOS are Not Tested platforms (see [TEST_REPORT.md](../TEST_REPORT.md)); the updater itself was run on Windows during
-  development.
+* For the unified routing and cleanup change, only the Linux sandbox test run was performed. Windows, macOS, Android/Termux ARM64 and
+  Android/Termux ARM32 were not run here. In particular, Termux ARM32 compatibility is **not established**; do not infer support from the
+  standard-library design.

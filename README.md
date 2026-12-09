@@ -104,8 +104,10 @@ not match, and unpacks it without running anything. Read the script before you r
 cd ~/nexdra-<version> && sh START-NEXDRA-UNIX.sh   # builds on first use, then starts
 ```
 
-**How each kind of install is updated:** an install from a release (or from the zip) is updated with `nexdra update` (`/update` inside
-Nexdra). A git clone is updated with `git pull`; `nexdra update` refuses to touch a git checkout.
+**How each kind of install is updated:** use the same `nexdra update` command (or `/update` inside Nexdra) for a release install,
+portable copy, or Git checkout. The updater detects the installation and selects its snapshot or Git engine. Git updates require a clean
+branch with a configured HTTPS upstream and use verified fast-forwards only; dirty, detached, or diverged checkouts are refused without
+overwriting local work. See [docs/UPDATES.md](docs/UPDATES.md) for the full behavior and recovery commands.
 
 ### Getting the source
 
@@ -127,8 +129,8 @@ gh repo clone nnn308964-cpu/nexdra                           # 3. GitHub CLI
 | Forks | You add `upstream` yourself | You add `upstream` yourself | If you clone **your fork**, it sets `upstream` for you |
 | Best for | Trying Nexdra, CI, read-only use, Termux without keys | Contributors who push often | Contributors who already use `gh` (pull requests, issues) |
 
-On Termux, `pkg install git` (and `pkg install gh` for the third way). **A clone is a git checkout, so you update it with `git pull`**; the
-built-in updater (`nexdra update`) is for installs from the zip and refuses to touch a git checkout (see [docs/UPDATES.md](docs/UPDATES.md)).
+On Termux, `pkg install git` (and `pkg install gh` for the third way). A clone is a Git checkout; the same `nexdra update` command routes it
+through the Git engine (see [docs/UPDATES.md](docs/UPDATES.md)).
 Do not edit system files in a copy you want to keep updated; make changes in your own fork and follow it with
 `nexdra update source set yourname/nexdra`.
 

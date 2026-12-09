@@ -576,6 +576,16 @@ export function memoryCommand(s: ReplState, d: Deps, arg: string): void {
 }
 
 /** /update: runs the updater. `apply` first shows what would change and asks, so nothing is installed by a stray command. */
+/** Keep Git checkout guidance distinct from snapshot-only discard behavior. */
+export function updateBlockedMessage(result: Record<string, unknown>): string {
+  const count = String(result.local_changes);
+  if (result.engine === "git" || result.installation_type === "GIT_CHECKOUT") {
+    return `${count} local Git change(s) block the update. /update status lists them. Commit, move, or revert them yourself before retrying; Nexdra will not stash or overwrite them, and --discard-changes is not supported for Git checkouts.`;
+  }
+  return `${count} of Nexdra's own files were changed here, so a snapshot update would refuse to overwrite them. /update status lists them; /update apply --discard-changes replaces them (backed up first).`;
+}
+
+/** /update: runs the updater. `apply` first shows what would change and asks, so nothing is installed by a stray command. */
 export async function updateCommand(s: ReplState, arg: string): Promise<void> {
   const words = splitWords(arg);
   const sub = words[0] || "guide";
@@ -610,7 +620,7 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
     }
     if (c.code !== 0 || !j) return show(j && typeof j.error === "string" ? j.error : c.text || "The update check failed.");
     show(`Installed: ${String(j.installed_version)}   Available: ${String(j.remote_version ?? "?")}`);
-    if (j.blocked) return show(`${String(j.local_changes)} of Nexdra's own files were changed here, so an update would refuse to overwrite them. /update status lists them; /update apply --discard-changes replaces them (backed up first).`);
+    if (j.blocked) return show(updateBlockedMessage(j));
     if (j.available === false) return show("Nexdra is up to date.");
     return applyFlow(rest);
   }

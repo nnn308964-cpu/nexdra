@@ -19,7 +19,7 @@ JSON; errors use the layout `error: <what> [CODE]` with optional `why:` and `nex
 | `nexdra ui` | Force the full-screen workspace (falls back to the classic interface, with the reason, when the terminal cannot support it) |
 | `nexdra classic` / `nexdra --classic` | The classic line interface. Also `NEXDRA_UI=0` or `NEXDRA_CLASSIC=1` |
 | `nexdra version` | Print the version (source: the `VERSION` file) |
-| `nexdra update status\|check\|retry\|diff\|apply\|rollback\|recover\|verify\|restore\|source\|detach\|attach\|protect\|history` | Update the harness from GitHub (system files only; your files are never touched). `update source set owner/name` follows your own fork. Full guide: [UPDATES.md](UPDATES.md) |
+| `nexdra update status\|check\|retry\|diff\|apply\|rollback\|recover\|cleanup\|verify\|restore\|source\|detach\|attach\|protect\|history` | Update the harness from GitHub (system files only; your files are never touched). `update cleanup --dry-run` previews safe cache and backup pruning; `update source set owner/name` follows your own fork. Full guide: [UPDATES.md](UPDATES.md) |
 | `nexdra help` | Usage text |
 
 Global flags: `--developer` (add engine lines to the output; same as `NEXDRA_VIEW=developer`) and `--standard`.

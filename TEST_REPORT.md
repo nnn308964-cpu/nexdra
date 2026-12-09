@@ -6,9 +6,10 @@
 > |---|---|---|
 > | 1-3 | The last **complete** Linux gate (`scripts/check.sh`), run on an earlier build of the 0.13-0.14 line (the exact version was not recorded in this report) | Linux x86_64, the tool versions listed in section 1 |
 > | 4a | The update system as of **0.14.0** | Windows 10, Python 3.12 |
-> | 4b | The **0.15.x** releases, each row naming its release or commit; this is the current state | Windows 10 and GitHub Actions, as listed per row |
+> | 4b | The **0.15.x** releases, each row naming its release or commit | Windows 10 and GitHub Actions, as listed per row |
 > | 5 | What has **never** been tested, for any release | - |
 > | 6 | Package verification of an earlier release archive | - |
+> | 4d | Unified update routing and conservative cleanup, on the current feature-branch working tree | Linux aarch64 sandbox, tool versions in section 1 |
 
 Results are kept in four separate groups: **Passed**, **Failed**, **Skipped**, **Not Tested**. Nothing is counted as passed
 that was not run. Earlier per-version test notes were condensed into this report; the development history is in
@@ -19,6 +20,7 @@ that was not run. Earlier per-version test notes were condensed into this report
 | Environment | Who ran it | What it covers |
 |---|---|---|
 | Linux x86_64, Ubuntu 24.04.5 LTS, kernel 6.18, rustc 1.97.0, Python 3.13.18, Node 22.23.5, dash and bash | Maintainers, 2026-12-03 (re-run after the build-board and menu changes) | The full automated gate (`bash scripts/check.sh`), below |
+| Linux aarch64 sandbox, kernel 6.18.38, rustc 1.97.1, Python 3.12.3, Node 22.23.4, GNU bash 5.2.21 | Manus, 2026-12-09 | Unified update/cleanup tests and full gate for the working tree based on `ebfc01325b9234126d9927af1647f8c8361d2e5d` (section 4d) |
 | Android 32-bit / Termux (Rust stable 1.99, Node 26, as reported) | Project owner (reported, no logs in the archive) | Partial, see section 5 |
 
 ## 2. Passed (Linux x86_64, one run of `bash scripts/check.sh`, exit status 0, no step failed)
@@ -73,10 +75,10 @@ Rust additions of 0.14.0 (output continuation, loop guard, session tool memory, 
 remaining Python and TypeScript changes were compiled and run by CI on Linux and by the author's Python and Node runs; their results
 are not summarised here. Read the CI results for the exact commit.
 
-## 4b. Releases 0.15.0 - 0.15.6 (read this section first for the current state)
+## 4b. Releases 0.15.0 - 0.15.6 (historical results)
 
 Sections 2 and 3 describe the last **complete** gate run, made on an earlier build (before 0.15.x); its numbers were not re-measured for 0.15.x.
-For 0.15.x this is what was run, by whom, and what it shows:
+For those releases, this is what was run, by whom, and what it shows:
 
 | What | Where | Result |
 |---|---|---|
@@ -99,6 +101,16 @@ Linux x86_64, this development session, rustc 1.97.0, Python 3 and Node from the
 - **Passed:** `bash scripts/check.sh` ran to the end with every step ok (Rust: 956 tests, 0 failed; Python, TypeScript, manifests, version consistency, project audit) **except** the step "bootloader build progress board (pty)" in that run. That step sends SIGINT to a process group; the run was started in the background (`nohup ... &`), where SIGINT is ignored, so its interrupt check failed. The same step started in the foreground passed (exit 0) three times, and the same background launch fails again on demand: a launch artifact, not a defect, but this report does not claim the single-command gate was green in one run.
 - **New tests:** `host/src/admission.rs` (13), `host/src/limits.rs` (6), `host/tests/admission_e2e.rs` (4, real host binary, scripted model, separate processes), `runtime/request_manager/tests/admission.rs` (+1), `interfaces/cli_typescript/test/cli.test.ts` and `repl.test.ts` (+1 test, +1 assertion). One test was shown to fail when the fix it guards is removed (`a_new_process_credits_the_time_that_passed_since_the_saved_admissions`).
 - **Not tested:** a real provider; a limit combined with a real provider's own rate limit; two terminal requests running at the same instant (concurrency is not shared across processes); Windows, macOS, Android/Termux.
+
+## 4d. Unified update routing and cleanup (0.16.0 feature-branch working tree)
+
+**Environment:** Linux aarch64 sandbox, kernel 6.18.38, rustc 1.97.1, Python 3.12.3, Node 22.23.4, GNU bash 5.2.21. Run by Manus on 2026-12-09. This working tree is based on `ebfc01325b9234126d9927af1647f8c8361d2e5d`; results apply to the tested working tree, not to a later commit or CI run.
+
+**Passed:** `sh scripts/gen_manifests.sh` completed and the distribution manifest was current. The full `bash scripts/check.sh` completed with exit code 0. Rust tests reported 862 passed, 0 failed, and 1 ignored. The general Python suite ran 301 tests with 1 skipped. The full Node CLI suite passed 179 tests. Python and TypeScript protocol conformance each passed 42 vectors with no mismatches. Bootstrap passed 72 tests under dash and 72 under bash; architecture detection passed 24 under each shell; Bootloader passed 73 under each shell; rescue passed 13 tests.
+
+The gate's updater suites passed: snapshot update (35), unified Git routing and cleanup (28), strict integrity (17), mode and self-update (17), post-update (14), notes (19), update release manifest (7), and distribution manifest contract (9). Release audit and version consistency passed. The separate focused TypeScript REPL run passed 32 tests. Rust formatting, build, Clippy, release build, audits, installation checks, pseudo-terminal tests, and all other gate stages completed successfully. Clippy ran with rustc 1.97.1, while the repository-pinned compiler is 1.97.0.
+
+**Not tested for this change:** Windows, macOS, Android/Termux ARM32 or ARM64, Linux ARM64 device execution, private repositories, large real snapshots, or a real concurrent multi-process update. The sandbox runs Linux aarch64; it does not establish device or Android support.
 
 ## 5. Not Tested
 

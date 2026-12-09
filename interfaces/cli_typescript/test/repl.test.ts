@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { offerFor } from "../offers.ts";
 import { Terminal } from "../tui.ts";
-import { handleLine, repl, type Deps, type ReplState } from "../repl.ts";
+import { handleLine, repl, updateBlockedMessage, type Deps, type ReplState } from "../repl.ts";
+import { updateAppliedFromHistory } from "../updater.ts";
 import type { HostLine } from "../render.ts";
 import { fakeTerminal } from "./emulator.ts";
 
@@ -36,6 +37,23 @@ function setup(replies: (args: string[], stdin?: string) => { ok: boolean; line:
 }
 
 const ok = (line: HostLine) => ({ ok: true, line, error: "" });
+
+test("Git update history uses its shared timestamp for the TypeScript auto-relaunch handoff", () => {
+  const gitTransaction = { engine: "git", at: 200, from: "1.0.0", to: "1.1.0", changed: 2, changed_paths: ["VERSION", "app/core.txt"] };
+  assert.equal(updateAppliedFromHistory([gitTransaction], 199), true);
+  assert.equal(updateAppliedFromHistory([gitTransaction], 201), false);
+  assert.equal(updateAppliedFromHistory([{ ...gitTransaction, stage: "updater" }], 199), false);
+  assert.equal(updateAppliedFromHistory([], 0), false);
+});
+
+test("blocked update guidance distinguishes Git checkouts from snapshot installs", () => {
+  const git = updateBlockedMessage({ engine: "git", local_changes: 2 });
+  assert.ok(git.includes("local Git change(s) block the update"));
+  assert.ok(git.includes("will not stash or overwrite them"));
+  assert.ok(git.includes("--discard-changes is not supported"));
+  const snapshot = updateBlockedMessage({ installation_type: "PORTABLE_INSTALL", local_changes: 1 });
+  assert.ok(snapshot.includes("--discard-changes replaces them (backed up first)"));
+});
 
 test("the / menu inserts /exit with the first Enter, the second Enter runs it and the REPL ends cleanly", async () => {
   const t = setup(() => ok({ type: "x" }));

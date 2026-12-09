@@ -17,5 +17,5 @@ nexdra update rollback
 **Limits.**
 
 - The update archive is **not signed** (no signing key is published yet). It is checked against the repository's file manifest, not against a signature.
-- A git clone is updated with `git pull`; `nexdra update` refuses to touch a git checkout.
+- The same update commands route clean Git checkouts through the Git engine and portable/standalone installs through the snapshot engine. Git updates require a configured HTTPS upstream and a clean fast-forward; dirty or diverged checkouts are refused without overwriting local work. Use `nexdra update recover` after an interrupted Git transaction.
 - Updates from a source other than the official repository are shown as an unofficial source in `nexdra update status`.
