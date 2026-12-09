@@ -16,13 +16,13 @@ named), **Open** (not started), **Blocked** (cannot be done safely before anothe
 | `/mcp ge`, `/adapters ge` after the space list that command's items starting with `ge` | `menu.ts` (`argContext`, `filterArgs`, `menuEntries`), `complete.ts` (one registered source per command), both interfaces | `interfaces/cli_typescript/test/complete.test.ts` (logic, sources, emulated terminal) |
 | A new tool, skill, adapter or MCP server appears in completion with no setup | Sources read the live registries: `nexdra-host complete --kind tools|workflows|hooks|adapters`, the extension manager for MCP servers and skills | `host/src/complete.rs` tests; `complete.test.ts` |
 | `/adapters` lists, shows, adds and edits from the interface | `nexdra-host adapters list|show|add|edit|remove`; `/adapters` asks step by step, previews, saves only after confirmation with a reason; audit log in `<config>/adapters/audit.jsonl` | `host/src/adapters_admin.rs` tests |
-| Releases page with zip and checksums, published by a workflow on a tag | `.github/workflows/release.yml` (tag must equal `release.conf`; runs only in the official repository; marks alpha as pre-release; states "unsigned" and "no sandbox") | The workflow has **not run yet**: it runs when the owner pushes the tag |
+| Releases page with zip and checksums, published by a workflow on a tag, or automatically after CI passes on a new version | `.github/workflows/release.yml` (tag must equal `release.conf`; runs only in the official repository; marks alpha as pre-release; states "unsigned" and "no sandbox") | The workflow has **not run yet**: it runs when the owner pushes the tag |
 | One install command from GitHub that checks the checksum before anything runs (Linux, Termux) | `scripts/get-nexdra.sh` (POSIX sh; refuses a mismatched or unlisted archive; never runs what it downloaded) | `scripts/test_get_nexdra.py` (good, tampered, unlisted, existing directory) on Linux; **not run on Termux** |
 | README starts with the problem sentence; each main feature is paired with its problem and its limit | README rewritten; "Key capabilities" became "Problems it solves" (three columns); Philosophy follows it | review only |
 | A short page per problem in docs, English only | `docs/problems/` (seven pages) | review only |
 | The official repository is named as the only one in README, SECURITY and the release text; unofficial update sources are flagged | README, SECURITY.md, release workflow text; `nexdra update status` prints `UNOFFICIAL SOURCE` when the source differs from `release.conf` | `update/tests/test_update.py` `OfficialSource` |
 
-## Done after 0.16.0 (not yet in a release)
+## Done after 0.16.0 (shipped in the release that follows it; see CHANGELOG.md)
 
 | Criterion | What was done | Tests |
 |---|---|---|

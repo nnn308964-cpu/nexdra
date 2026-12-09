@@ -1,12 +1,22 @@
 name: Release
 
-# Publishes a GitHub Release when a version tag (v<version>) is pushed. The tag must match release.conf; the archives and
-# SHA256SUMS come from scripts/release_build.sh (committed files only). Nothing is signed: no release signing key exists yet,
-# and the release text says so. Releases are marked pre-release while the channel is alpha.
+# Publishes a GitHub Release. Three ways in, all with the same checks:
+#   1. AUTOMATIC: when the CI workflow finishes successfully on main and release.conf names a version that has NO tag yet, this workflow
+#      creates the annotated tag v<version> on that exact commit and publishes the release. A push that does not change the version
+#      publishes nothing (a tag is never moved); so "releasing" is: bump the version (sh scripts/set_version.sh X.Y.Z), write
+#      updates/X.Y.Z/OVERVIEW.md, push, and let CI pass.
+#   2. A version tag (v<version>) pushed by hand.
+#   3. workflow_dispatch with an existing tag.
+# The tag must match release.conf; the archives and SHA256SUMS come from scripts/release_build.sh (committed files only). Nothing is
+# signed: no release signing key exists yet, and the release text says so. Releases are marked pre-release while the channel is alpha.
 
 on:
   push:
     tags: ["v*"]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -20,16 +30,27 @@ jobs:
   release:
     name: Build and publish the release
     runs-on: ubuntu-latest
+    # After CI: only when it succeeded (the Windows, macOS and ARM jobs are informational and do not decide this).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.event.inputs.tag || github.event.workflow_run.head_sha || github.ref }}
           fetch-depth: 0
       - name: The tag matches release.conf and the release explains itself
         id: meta
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
           v=$(sed -n 's/^version=//p' release.conf | head -n 1)
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            tag="v$v"
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "tag $tag already exists: nothing to publish for this push (bump the version in release.conf to release)"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            tag="${{ github.event.inputs.tag || github.ref_name }}"
+          fi
           channel=$(sed -n 's/^channel=//p' release.conf | head -n 1)
           repo=$(sed -n 's/^repository=//p' release.conf | head -n 1)
           [ "$tag" = "v$v" ] || { echo "::error::tag $tag does not match release.conf version $v"; exit 1; }
@@ -37,13 +58,16 @@ jobs:
           [ -f "updates/$v/OVERVIEW.md" ] || { echo "::error::updates/$v/OVERVIEW.md is missing"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Build the archives and SHA256SUMS
+        if: steps.meta.outputs.skip != 'true'
         run: bash scripts/release_build.sh
       - name: Write the release text
+        if: steps.meta.outputs.skip != 'true'
         run: |
           v="${{ steps.meta.outputs.version }}"
           {
-            echo "> **Alpha (${{ steps.meta.outputs.channel }}).** No operating-system sandbox: commands you approve run with your account's rights."
+            echo "> **Alpha (${{ steps.meta.outputs.channel }}).** Shell commands you approve run with your account's rights unless you turn on the optional sandbox (NEXDRA_SANDBOX=auto: Linux and macOS only; none on Windows or Android/Termux)."
             echo "> The archives are **not signed** (no release signing key is published yet); verify them against SHA256SUMS."
             echo "> The only official repository is https://github.com/${GITHUB_REPOSITORY}. Copies published anywhere else are not official."
             echo
@@ -62,7 +86,16 @@ jobs:
             cat "updates/$v/OVERVIEW.md"
           } > dist/RELEASE_NOTES.md
           cp scripts/get-nexdra.sh dist/get-nexdra.sh
+      - name: Create the annotated tag on the tested commit (automatic path only)
+        if: steps.meta.outputs.skip != 'true' && github.event_name == 'workflow_run'
+        run: |
+          tag="${{ steps.meta.outputs.tag }}"
+          git config user.name "github-actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Nexdra ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.channel }}), published automatically after CI passed on this commit" "${{ github.event.workflow_run.head_sha }}"
+          git push origin "refs/tags/$tag"
       - name: Publish
+        if: steps.meta.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
