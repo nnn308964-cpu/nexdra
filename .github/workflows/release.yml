@@ -30,8 +30,9 @@ jobs:
   release:
     name: Build and publish the release
     runs-on: ubuntu-latest
-    # After CI: only when it succeeded (the Windows, macOS and ARM jobs are informational and do not decide this).
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # After CI: the decision is the Linux full check (see the gate below); the Windows, macOS and ARM jobs are informational, and a
+    # cancelled or failed informational job must not stop a release the real check approved.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,13 @@ jobs:
         run: |
           v=$(sed -n 's/^version=//p' release.conf | head -n 1)
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            # Gate: the Linux full check of exactly this CI run must have succeeded.
+            ok=$(curl -fsS -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/${{ github.event.workflow_run.id }}/jobs?per_page=50"               | python3 -c "import json,sys; print(any(j['name']=='Full check (Linux)' and j['conclusion']=='success' for j in json.load(sys.stdin)['jobs']))")
+            if [ "$ok" != "True" ]; then
+              echo "the Linux full check of this CI run did not succeed: nothing is released"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             tag="v$v"
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
               echo "tag $tag already exists: nothing to publish for this push (bump the version in release.conf to release)"
