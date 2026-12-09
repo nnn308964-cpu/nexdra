@@ -6,6 +6,8 @@ development and are kept as history; statements in them describe the state at th
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Unreleased
+- **Argument completion for every slash command** (`complete.ts`): fixed lists (subcommands, categories, modes, network and limit keys), live lists read from the real replies (rules, packages, hooks, pending requests, trusted sources, folders, conversations, sessions, providers) fetched only after the subcommand is typed, and option hints such as `--reason`. A test fails when a command has neither a completion source nor a declared reason for having none. `/secrets` offers names only.
+- Lists now show the columns that matter for each command (rules, sessions, conversations, packages, hooks, pending, folders, sources, providers) with a count.
 - **No raw JSON for a person** (`interfaces/cli_typescript/readable.ts`): every command of the command line and every slash command that fronts one now prints readable text (tables for lists, `key: value` for objects, "(none)" for empty lists, a follow-up hint), through one generic renderer that also catches unexpected reply shapes and never shows a credential; nested values in event lines are summarised instead of printed as JSON. `--json`, typed by the person, still gives the raw reply; the host's JSON Lines contract is unchanged.
 
 ## 0.17.0 Alpha

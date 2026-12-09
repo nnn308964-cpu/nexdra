@@ -48,10 +48,27 @@ function isRecord(v: Json): v is Record<string, Json> {
 
 const HIDDEN_KEYS = new Set(["type", "note", "next", "file"]);
 
-/** A list of objects as a table that fits `width` columns (columns are cut, never wrapped). */
-export function table(rows: Record<string, Json>[], width: number): string[] {
+/** The columns worth showing for the lists the commands return, in reading order. Any other list falls back to the keys it has. */
+const LIST_COLUMNS: Record<string, string[]> = {
+  rules: ["id", "action", "category", "pattern", "priority", "enabled"],
+  sessions: ["session_id", "state", "outcome", "started_at"],
+  conversations: ["conversation_id", "title", "requests", "outcome", "updated_at"],
+  features: ["id", "version", "enabled"],
+  hooks: ["id", "event", "disabled"],
+  pending: ["id", "mode", "path", "duration_seconds"],
+  grants: ["path", "mode", "expires"],
+  sources: ["repo", "trust", "note"],
+  providers: ["id", "kind", "model", "key_status"],
+  models: ["id", "provider", "context", "price"],
+  adapters: ["id", "status", "description"],
+};
+
+/** A list of objects as a table that fits `width` columns (columns are cut, never wrapped). `name` picks the preferred columns. */
+export function table(rows: Record<string, Json>[], width: number, name = ""): string[] {
   const cols: string[] = [];
-  for (const r of rows) for (const k of Object.keys(r)) if (!cols.includes(k) && !HIDDEN_KEYS.has(k)) cols.push(k);
+  const preferred = (LIST_COLUMNS[name] ?? []).filter((c) => rows.some((r) => r[c] !== undefined));
+  if (preferred.length) cols.push(...preferred);
+  else for (const r of rows) for (const k of Object.keys(r)) if (!cols.includes(k) && !HIDDEN_KEYS.has(k)) cols.push(k);
   // Prefer scalar columns, keep the order of first appearance, and never more than fits.
   const scalarCols = cols.filter((c) => rows.some((r) => r[c] !== null && typeof r[c] !== "object"));
   const chosen = (scalarCols.length ? scalarCols : cols).slice(0, 8);
@@ -68,10 +85,10 @@ export function table(rows: Record<string, Json>[], width: number): string[] {
   return [line(chosen.map((c) => c.toUpperCase().replace(/_/g, " "))), ...rows.map((r) => line(chosen.map((c) => cell(r, c))))];
 }
 
-function renderValue(v: Json, indent: string, width: number, out: string[]): void {
+function renderValue(v: Json, indent: string, width: number, out: string[], name = ""): void {
   if (Array.isArray(v)) {
     if (v.length === 0) return void out.push(`${indent}(none)`);
-    if (v.every(isRecord)) return void out.push(...table(v as Record<string, Json>[], width - indent.length).map((l) => indent + l.slice(2)));
+    if (v.every(isRecord)) return void out.push(...table(v as Record<string, Json>[], width - indent.length, name).map((l) => indent + l.slice(2)));
     return void out.push(`${indent}${v.map((x) => brief(x, "", 80)).join(", ")}`);
   }
   if (!isRecord(v)) return void out.push(`${indent}${scalar(v)}`);
@@ -80,8 +97,8 @@ function renderValue(v: Json, indent: string, width: number, out: string[]): voi
   for (const [k, x] of entries) {
     const label = k.replace(/_/g, " ");
     if (Array.isArray(x) && x.length > 0 && x.every(isRecord)) {
-      out.push(`${indent}${label}:`);
-      renderValue(x, indent + "  ", width, out);
+      out.push(`${indent}${label} (${x.length}):`);
+      renderValue(x, indent + "  ", width, out, k);
     } else if (isRecord(x)) {
       out.push(`${indent}${label}:`);
       renderValue(x, indent + "  ", width, out);

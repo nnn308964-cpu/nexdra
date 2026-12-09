@@ -17,6 +17,10 @@ export type CompletionSpec = {
   names?: (env: SourceEnv, words: string[]) => ArgItem[];
   /** Subcommands whose argument is a name from `names` (e.g. show, edit). Default: every position offers the names. */
   namedBy?: string[];
+  /** Options offered once a subcommand is typed (e.g. `--reason TEXT`); they start with `--`, so they only show when the person types it. */
+  /** Names are read (and the host asked) only after a subcommand is typed, so typing the command alone costs no call. */
+  afterSubcommand?: boolean;
+  options?: { name: string; description: string }[];
   /** Cache key part when the names depend on the words typed (e.g. /mcp add lists the catalog). Default: one list per command. */
   variant?: (words: string[]) => string;
 };
@@ -62,8 +66,9 @@ export function argItems(env: SourceEnv, command: string, words: string[]): ArgI
   if (!spec) return null;
   const out: ArgItem[] = [];
   if (words.length === 0 && spec.subcommands) out.push(...spec.subcommands.map((s) => ({ name: s.name, kind: s.kind ?? "subcommand", description: s.description })));
-  const wantNames = spec.names && (words.length === 0 || !spec.namedBy || spec.namedBy.includes(words[0]));
+  const wantNames = spec.names && !(spec.afterSubcommand && words.length === 0) && (words.length === 0 || !spec.namedBy || spec.namedBy.includes(words[0]));
   if (wantNames && spec.names) out.push(...cached(`${command} ${spec.variant ? spec.variant(words) : ""}`, () => spec.names!(env, words)));
+  if (spec.options && words.length > 0) out.push(...spec.options.map((o) => ({ name: o.name, kind: "option", description: o.description })));
   return out.length ? out : null;
 }
 
@@ -125,6 +130,8 @@ registerCompletion("/compact", { subcommands: sub([["auto", "automatic compactio
 // ---- commands with fixed subcommands or values (completion for the rest of the list) ----------------------------------
 const CATEGORIES: [string, string][] = [["READ", "read files"], ["WRITE", "write files"], ["EXECUTE", "run commands"], ["NETWORK", "use the network"], ["DELETE", "delete files"], ["INSTALL", "install packages"]];
 const ON_OFF: [string, string][] = [["on", "turn on"], ["off", "turn off"]];
+const NETWORK_KEYS: [string, string][] = [["idle_timeout_s", "seconds of silence before a stream is cut (5-600)"], ["total_factor", "total time as a multiple of the idle timeout (1-60)"], ["max_stream_s", "longest single stream in seconds (30-3600)"], ["retries_same", "retries on the same provider (0-5)"], ["continue_min_chars", "shortest partial reply worth continuing"], ["stream_fallback", "true or false: fall back to a plain request"], ["partial_continue", "true or false: continue a cut reply"], ["status_after_s", "seconds before a waiting notice (1-60)"]];
+const LIMIT_KEYS: [string, string][] = [["max_wait_s", "longest wait for a free slot"], ["global.requests_per_minute", "requests per minute, all providers"], ["global.max_concurrent", "simultaneous requests, all providers"], ["provider.NAME.requests_per_minute", "per provider, per minute"], ["provider.NAME.max_concurrent", "per provider, simultaneous"]];
 const showSetReset: [string, string][] = [["show", "current settings"], ["set", "change one: set KEY VALUE"], ["reset", "restore the defaults"]];
 
 registerCompletion("/models", { subcommands: sub([["status", "background refresh state"], ["card", "details of one model"], ["compare", "compare models"], ["discover", "find models at your providers"], ["refresh", "refresh the model list now"], ["filter", "models matching a need"], ["free", "free models"], ["economical", "low-cost models"], ["local", "models on this machine"], ["list", "all known models"], ["benchmark", "measure a model"]]) });
@@ -166,3 +173,49 @@ export function completionDeclared(command: string): boolean {
   const c = command.toLowerCase();
   return REGISTRY.has(c) || NO_COMPLETION.has(c);
 }
+
+// ---- items read from the real lists (what the person has now), never typed from memory --------------------------------
+/** Rows of one host list as menu items. `rows` is the reply key, `id` the field to offer, `desc` builds the description. */
+function listItems(env: SourceEnv, args: string[], rows: string, id: string, kind: string, desc: (r: Record<string, unknown>) => string): ArgItem[] {
+  const r = env.host([...args, ...(env.config ? ["--config", env.config] : [])]);
+  const list = (r.line?.[rows] as Record<string, unknown>[] | undefined) ?? [];
+  return list.filter((x) => x && x[id] !== undefined && x[id] !== "").map((x) => ({ name: String(x[id]), kind, description: desc(x).slice(0, 80) }));
+}
+const s = (v: unknown) => (v === undefined || v === null ? "" : String(v));
+
+const rulesItems = (env: SourceEnv) => listItems(env, ["rules", "list"], "rules", "id", "rule", (r) => `${s(r.action)} ${s(r.category)} ${s(r.pattern)}`);
+const featureItems = (env: SourceEnv) => listItems(env, ["features", "list"], "features", "id", "package", (r) => `v${s(r.version)}${r.enabled === false ? " (disabled)" : ""}`);
+const pendingItems = (env: SourceEnv) => listItems(env, ["pending", "list"], "pending", "id", "request", (r) => `${s(r.mode)} ${s(r.path)}`);
+const trustItems = (env: SourceEnv) => listItems(env, ["trust", "list"], "sources", "repo", "source", (r) => s(r.note));
+const accessItems = (env: SourceEnv) => listItems(env, ["access", "list"], "grants", "path", "folder", (r) => s(r.mode));
+const sessionItems = (env: SourceEnv) => listItems(env, ["sessions"], "sessions", "session_id", "session", (r) => `${s(r.state)} ${s(r.outcome)}`.trim());
+const conversationItems = (env: SourceEnv) => listItems(env, ["conversations"], "conversations", "conversation_id", "conversation", (r) => `${s(r.title)} (${s(r.requests)} requests)`);
+const providerItems = (env: SourceEnv) => listItems(env, ["provider", "list"], "providers", "id", "provider", (r) => `${s(r.kind ?? r.type)} ${s(r.model)}`.trim());
+
+const BOTH = ["acs", "traditional", "hybrid"];
+registerCompletion("/rules", { ...REGISTRY.get("/rules")!, afterSubcommand: true, names: rulesItems, namedBy: ["edit", "delete", "enable", "disable"] });
+registerCompletion("/features", { ...REGISTRY.get("/features")!, afterSubcommand: true, names: featureItems, namedBy: ["upgrade", "enable", "disable", "rollback", "remove"] });
+registerCompletion("/pending", { ...REGISTRY.get("/pending")!, afterSubcommand: true, names: pendingItems, namedBy: ["approve", "reject"] });
+registerCompletion("/trust", { ...REGISTRY.get("/trust")!, afterSubcommand: true, names: trustItems, namedBy: ["remove", "check"] });
+registerCompletion("/access", { ...REGISTRY.get("/access")!, afterSubcommand: true, names: accessItems, namedBy: ["revoke"] });
+registerCompletion("/resume", { names: conversationItems });
+registerCompletion("/conversations", { names: conversationItems });
+registerCompletion("/inspect", { names: sessionItems });
+registerCompletion("/remove", { names: providerItems });
+registerCompletion("/providers", { names: providerItems });
+registerCompletion("/preset", { subcommands: sub([["show", "this project's mode"], ["clear", "remove it"], ["set", "set it: set acs|traditional|hybrid"]]), names: () => BOTH.map((name) => ({ name, kind: "value", description: "permission mode" })), namedBy: ["set"] });
+registerCompletion("/hooks", { ...REGISTRY.get("/hooks")!, afterSubcommand: true, names: (env) => hostItems(env, "hooks"), namedBy: ["enable", "disable", "show"] });
+registerCompletion("/acs", { ...REGISTRY.get("/acs")!, afterSubcommand: true, names: (_e, w) => (["mode", "new-agent-mode"].includes(w[0]) ? BOTH.map((name) => ({ name, kind: "value", description: "permission system" })) : []), namedBy: ["mode", "new-agent-mode"] });
+registerCompletion("/allow", { subcommands: values(CATEGORIES), names: () => CATEGORIES.map(([name, description]) => ({ name, kind: "category", description })), namedBy: [] });
+registerCompletion("/network", { ...REGISTRY.get("/network")!, names: () => NETWORK_KEYS.map(([name, description]) => ({ name, kind: "setting", description })), namedBy: ["set"] });
+registerCompletion("/limits", { ...REGISTRY.get("/limits")!, names: () => LIMIT_KEYS.map(([name, description]) => ({ name, kind: "setting", description })), namedBy: ["set"] });
+
+const REASON = { name: "--reason", description: "why: written to the audit log (required)" };
+for (const [cmd, opts] of [
+  ["/rules", [REASON, { name: "--priority", description: "lower numbers are checked first" }]],
+  ["/hooks", [REASON]],
+  ["/acs", [REASON, { name: "--agent", description: "which agent" }, { name: "--temporary", description: "grant for a limited time" }]],
+  ["/features", [{ name: "--enable", description: "enable after installing" }, { name: "--allow-unsigned", description: "accept an unsigned registry" }]],
+  ["/access", [{ name: "--write", description: "allow writing, not only reading" }, REASON]],
+  ["/storage", [{ name: "--apply", description: "really delete (otherwise a dry run)" }]],
+] as [string, { name: string; description: string }[]][]) registerCompletion(cmd, { ...REGISTRY.get(cmd)!, options: opts });

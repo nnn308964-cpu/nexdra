@@ -8,7 +8,7 @@ const noJson = (s: string) => assert.ok(!/^\s*[{\[]/.test(s) && !/"\w+":\s/.test
 test("a list of objects becomes a table with a header, and the empty list says so", () => {
   const s = readable({ type: "rules_list", rules: [{ id: "r1", action: "deny", category: "WRITE", pattern: "/etc/**", priority: 10, enabled: true }], next: "Add one with: /rules deny CATEGORY PATTERN -- reason" });
   noJson(s);
-  assert.match(s, /^rules:/m);
+  assert.match(s, /^rules [(]1[)]:/m);
   assert.match(s, /ID\s+ACTION\s+CATEGORY\s+PATTERN\s+PRIORITY\s+ENABLED/);
   assert.match(s, /r1\s+deny\s+WRITE\s+\/etc\/\*\*\s+10\s+yes/);
   assert.match(s, /Add one with: \/rules deny/);

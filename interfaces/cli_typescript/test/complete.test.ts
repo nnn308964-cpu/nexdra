@@ -137,3 +137,24 @@ test("the new fixed-value lists complete by prefix and /secrets offers names onl
   assert.deepEqual(names("/secrets"), ["list", "revoke"], "no `set`: a secret value never goes through the interface");
   assert.ok(names("/features").includes("registry-add") && names("/network").includes("set") && names("/limits").includes("reset"));
 });
+
+test("live lists: rules, packages, conversations and sessions are offered from the host's own replies; options appear after a subcommand", async () => {
+  const { argItems } = await import("../complete.ts");
+  (await import("../complete.ts")).clearCompletionCache();
+  const replies: Record<string, Record<string, unknown>> = {
+    rules: { rules: [{ id: "r-1", action: "DENY", category: "WRITE", pattern: "/etc/*" }] },
+    features: { features: [{ id: "greeting", version: "1.0.0", enabled: false }] },
+    conversations: { conversations: [{ conversation_id: "c-9", title: "fix build", requests: 3 }] },
+    sessions: { sessions: [{ session_id: "s-4", state: "finished", outcome: "completed" }] },
+  };
+  const env = { host: (a: string[]) => ({ ok: true, line: replies[a[0]] ?? null, error: "" }), manager: () => ({ ok: true, data: {} }) };
+  const names = (cmd: string, words: string[]) => (argItems(env, cmd, words) ?? []).map((i: { name: string }) => i.name);
+  assert.ok(names("/rules", ["delete"]).includes("r-1"));
+  assert.ok(names("/features", ["enable"]).includes("greeting"));
+  assert.deepEqual(names("/resume", []), ["c-9"]);
+  assert.deepEqual(names("/inspect", []), ["s-4"]);
+  assert.ok(names("/rules", ["delete"]).includes("--reason") && !names("/rules", []).includes("--reason"));
+  assert.ok(names("/acs", ["mode"]).includes("hybrid") && names("/allow", []).includes("WRITE"));
+  const bad = { host: () => { throw new Error("host down"); }, manager: () => ({ ok: true, data: {} }) };
+  assert.doesNotThrow(() => argItems(bad, "/rules", ["delete"]));
+});
