@@ -311,7 +311,8 @@ fn within(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|r| path.starts_with(r))
 }
 
-fn is_sensitive_path(p: &Path) -> bool {
+/// Paths that hold credentials or keys (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.env` files): never exposed to an isolated command.
+pub fn is_sensitive_path(p: &Path) -> bool {
     for comp in p.components() {
         if let Component::Normal(n) = comp {
             let name = n.to_string_lossy().to_lowercase();
@@ -931,6 +932,19 @@ impl PermissionEngine {
 
     pub fn set_approver(&self, approver: Option<Approver>) {
         *lock(&self.approver) = approver;
+    }
+
+    /// Asks the person one yes/no question through the same approver as every other approval (so the same prompt, the same timeout,
+    /// the same `--yes` behaviour). `Err` means nobody could be asked, which is a refusal, never an approval.
+    pub fn ask_person(&self, principal: &Principal, category: Category, target: String, reason: String, risk: Risk) -> Result<bool, String> {
+        let Some(f) = lock(&self.approver).clone() else { return Err("nobody can be asked right now".into()) };
+        let ask = ApprovalRequest { principal_id: principal.id.clone(), category, target, reason, risk };
+        catch_unwind(AssertUnwindSafe(|| f(&ask))).map_err(|_| "the approval could not be obtained".to_string())
+    }
+
+    /// True when `resolved` is inside runtime storage that tools may never reach (state, keys, journals).
+    pub fn is_protected_path(&self, resolved: &Path) -> bool {
+        self.is_protected(resolved)
     }
 
     /// Policy rules never apply to this principal. Used for the host's launcher, whose only job is to start the

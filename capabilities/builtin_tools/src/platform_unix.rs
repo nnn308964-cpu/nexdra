@@ -14,9 +14,17 @@ pub fn configure(cmd: &mut Command) {
 #[cfg(not(unix))]
 pub fn configure(_cmd: &mut Command) {}
 
-/// Whether this is Linux (the only platform with a Bubblewrap sandbox).
-pub fn is_linux() -> bool {
-    cfg!(target_os = "linux")
+/// The operating system as the sandbox code names it.
+pub fn os_name() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "other"
+    }
 }
 
 /// Kills the child's process group (children and grandchildren), then the child itself.

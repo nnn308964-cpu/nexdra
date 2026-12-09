@@ -25,7 +25,7 @@ The owner's integration request of 2026-12-06 is tracked item by item, with what
 
 ## Security
 - Publish a project release-signing key and sign releases for the update system (the verification mechanism exists; no key is shipped yet).
-- OS-level isolation for approved commands and extensions: an optional Bubblewrap sandbox for the `sh` shell tool exists (Linux, off by default); still planned: other platforms, PowerShell, extensions, the Read and Write tools, resource limits, and making it the default.
+- OS-level isolation for approved commands and extensions: an optional sandbox for the `sh` shell tool exists (Linux Bubblewrap; macOS Seatbelt, experimental; off by default; the person's own folders are visible only through approved grants); still planned: Windows and Android/Termux (no known approach within the no-dependency rule), verifying macOS on a real Mac, PowerShell, extensions, the Read and Write tools, resource limits, and making it the default.
 - Encryption of stored credentials and of state/snapshots; retention policy.
 - Wire the network guard (`netguard.rs`) into real adapters. (Model-provider traffic already has its own guard in the Python module; the updater, MCP servers and extensions do not.)
 

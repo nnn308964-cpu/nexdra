@@ -241,6 +241,16 @@ pub fn run(state: &Path, config_dir: Option<&str>, now: SystemTime) -> Vec<Check
     }
     tool_checks(&mut out);
     protection_checks(&cfg, &mut out);
+    let grants = nexdra_builtin_tools::access::load(&state.join(nexdra_builtin_tools::access::FILE), nexdra_builtin_tools::access::now_secs());
+    if !grants.is_empty() {
+        let writable = grants.iter().filter(|g| g.write).count();
+        out.push(check(
+            "access_grants",
+            if writable > 0 { Status::Warn } else { Status::Info },
+            format!("{} folder(s) outside the workspace are open to the sandboxed shell ({} writable)", grants.len(), writable),
+            Some("nexdra access list   (nexdra access revoke PATH, or nexdra access clear, closes them)"),
+        ));
+    }
     out
 }
 

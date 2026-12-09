@@ -545,6 +545,9 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             "plan-only",
             "confirm",
             "summarize",
+            "apply",
+            "write",
+            "forever",
         ]
         .contains(&k)
         {
@@ -654,8 +657,9 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage")
-        || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
+    let has_sub =
+        matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage" | "access")
+            || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
     let (isub, irest, iskip) = if matches!(cmd.as_str(), "memory" | "thinking" | "resource" | "secrets" | "intent") {
@@ -959,6 +963,51 @@ fn real_main() -> Result<(), String> {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);
+            Ok(())
+        }
+        "access" => {
+            // The person's own command: which folders outside the workspace the isolated shell may see (see capabilities/builtin_tools/src/access.rs).
+            use nexdra_builtin_tools::access;
+            let file = state.join(access::FILE);
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+            let mut protected = vec![state.clone()];
+            if let Ok(c) = UserConfig::locate(args.get("config")) {
+                protected.push(c.dir);
+            }
+            let list = || Value::Arr(access::load(&file, access::now_secs()).iter().map(|g| g.to_value()).collect());
+            match sub {
+                "list" | "" => {}
+                "grant" => {
+                    let raw = args.get("path").ok_or("--path is required")?;
+                    let path = access::check_path(raw, home.as_deref(), &protected)?;
+                    let secs = if args.flag("forever") { None } else { Some(access::parse_duration(args.get("for").unwrap_or("24h"))?) };
+                    let g = access::AccessGrant {
+                        path,
+                        write: args.flag("write"),
+                        expires: secs.map(|s| access::now_secs() + s),
+                        by: "person".into(),
+                        reason: args.get("reason").unwrap_or("").chars().take(300).collect(),
+                        created: access::now_secs(),
+                    };
+                    access::add(&file, g)?;
+                }
+                "revoke" => {
+                    let removed = access::revoke(&file, args.get("path").ok_or("--path is required")?)?;
+                    out(&Value::obj().with("type", Value::str("access")).with("revoked", Value::Bool(removed)).with("grants", list()));
+                    return Ok(());
+                }
+                "clear" => {
+                    let n = access::clear(&file)?;
+                    out(&Value::obj().with("type", Value::str("access")).with("revoked", Value::Num(n as f64)).with("grants", list()));
+                    return Ok(());
+                }
+                other => return Err(format!("unknown access command '{}': use list, grant, revoke or clear", other)),
+            }
+            out(&Value::obj()
+                .with("type", Value::str("access"))
+                .with("grants", list())
+                .with("file", Value::str(&file.display().to_string()))
+                .with("note", Value::str("These are the folders and files outside the workspace that the sandboxed shell may see. They matter only while the sandbox is on (NEXDRA_SANDBOX). Read-only unless the mode says write.")));
             Ok(())
         }
         "doctor" => {

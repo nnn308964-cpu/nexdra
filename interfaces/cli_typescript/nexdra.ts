@@ -32,6 +32,7 @@ const USAGE = `usage:
                       [--base-url URL] [--key-env VAR | --key-stdin] [--config DIR]
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
+  nexdra access [list] | grant PATH [--write] [--for 2h|--forever] | revoke PATH | clear   the folders and files outside the workspace that the sandboxed shell may see (only while the sandbox is on; you decide, read-only unless --write)
   nexdra doctor [--config DIR] [--state DIR]   check the running system: providers and keys, saved secrets, storage, python/node/openssl, sandbox (local, read-only; prints no key)
   nexdra sandbox   whether the optional Bubblewrap sandbox for shell commands is on and usable (turn it on with NEXDRA_SANDBOX=bwrap; Linux only; off by default)
   nexdra storage [show] | set KEY DAYS|off | reset | prune [--apply]   what uses the state directory, and an optional retention policy (retention.json; nothing is removed until a policy is set and prune --apply is run)
@@ -285,6 +286,18 @@ async function main(): Promise<number> {
     if (sub === "show" || sub === "reset") return simple("network", o4, [sub, ...passthrough(o4, ["config"])]);
     if (sub === "set" && o4.positional.length === 2) return simple("network", o4, ["set", "--key", o4.positional[0], "--value", o4.positional[1], ...passthrough(o4, ["config"])]);
     throw new Error("usage: nexdra network [show] | set KEY VALUE | reset   (keys: idle_timeout_s, total_factor, max_stream_s, retries_same, continue_min_chars, status_after_s, stream_fallback, partial_continue)");
+  }
+  if (cmd === "access") {
+    const sub = rest[0] ?? "list";
+    const o8 = parseArgs(rest.slice(1));
+    if (sub === "list" || sub === "clear") return simple("access", o8, [sub]);
+    if ((sub === "grant" || sub === "revoke") && o8.positional.length === 1) {
+      const extra = ["--path", o8.positional[0]];
+      if (sub === "grant") for (const f of ["write", "forever"]) if (rest.includes(`--${f}`)) extra.push(`--${f}`);
+      for (const k of ["for", "reason"]) { const i = rest.indexOf(`--${k}`); if (sub === "grant" && i >= 0 && rest[i + 1]) extra.push(`--${k}`, rest[i + 1]); }
+      return simple("access", o8, [sub, ...extra, ...passthrough(o8, ["config"])]);
+    }
+    throw new Error("usage: nexdra access [list] | grant PATH [--write] [--for 30m|2h|7d | --forever] [--reason TEXT] | revoke PATH | clear");
   }
   if (cmd === "doctor") { const o7 = parseArgs(rest); return simple("doctor", o7, [...passthrough(o7, ["config"])]); }
   if (cmd === "sandbox") return simple("sandbox", parseArgs(rest.slice(1)), []);

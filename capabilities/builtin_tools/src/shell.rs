@@ -193,7 +193,7 @@ impl ShellTool {
             Flavor::Sh => {
                 // Plain `sh`, or `bwrap ... sh` when NEXDRA_SANDBOX=bwrap. If the sandbox was asked for and cannot be used the command is
                 // refused, never run unisolated (see sandbox.rs).
-                let (mut c, iso) = crate::sandbox::shell_command(cwd).map_err(ToolError::Failed)?;
+                let (mut c, iso) = crate::sandbox::shell_command(cwd, command).map_err(ToolError::Failed)?;
                 isolation = iso;
                 c.arg("-c").arg(command);
                 c

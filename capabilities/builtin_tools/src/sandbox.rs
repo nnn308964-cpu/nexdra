@@ -1,26 +1,33 @@
-//! Optional OS isolation for the Shell tool: Bubblewrap (`bwrap`) on Linux.
+//! Optional OS isolation for the Shell tool: Bubblewrap on Linux, Seatbelt (`sandbox-exec`) on macOS.
 //!
-//! OFF by default (nothing changes until the person turns it on). `NEXDRA_SANDBOX=bwrap` runs every `sh -c` command of the Shell
-//! tool inside a Bubblewrap sandbox:
+//! OFF by default (nothing changes until the person turns it on). `NEXDRA_SANDBOX=auto` (or `1`, `on`) picks the backend for this
+//! machine; `bwrap` and `seatbelt` name one. Every `sh -c` command of the Shell tool then runs isolated:
 //!
-//! * the whole filesystem is mounted READ-ONLY, `/tmp` is a fresh private tmpfs, `/dev` and `/proc` are minimal;
-//! * the home directory is hidden (an empty tmpfs): `~/.ssh`, `~/.aws`, `~/.config/nexdra`, other projects and every other file
-//!   in it are invisible. Paths that a build needs from it (a Rust toolchain, a package cache) are added back with
-//!   `NEXDRA_SANDBOX_READABLE` (read-only) or `NEXDRA_SANDBOX_WRITABLE` (read-write), colon-separated on Unix;
-//! * only the command's working directory (the authorized workspace) is writable, and a `.nexdra` state directory inside it is
-//!   hidden again;
-//! * there is NO network unless `NEXDRA_SANDBOX_NET=1`; process, IPC and hostname namespaces are separate; the sandbox dies with
-//!   the host, and a new session blocks terminal-injection (`TIOCSTI`).
+//! * the filesystem is READ-ONLY and the home directory is HIDDEN (`~/.ssh`, `~/.aws`, `~/Documents`, `~/Pictures`, other projects, the
+//!   Nexdra configuration: none of it is visible). Paths a build needs from it (a Rust toolchain, a package cache) are added with
+//!   `NEXDRA_SANDBOX_READABLE` (read-only) or `NEXDRA_SANDBOX_WRITABLE` (read-write), colon-separated;
+//! * only the command's working directory (the authorized workspace) is writable, and a `.nexdra` state directory inside it is hidden;
+//! * there is NO network unless `NEXDRA_SANDBOX_NET=1`;
+//! * the person's files, folders and pictures outside the workspace are shown ONLY through an access grant, which exists only because
+//!   the person said yes (see `access.rs`: `nexdra access grant`, the `request_access` tool, or approving a command that names the path).
 //!
-//! FAIL CLOSED: when the sandbox was asked for but cannot be used (not Linux, `bwrap` missing, user namespaces refused, an unknown
-//! mode word), the command is NOT run and the error says why. It never silently falls back to running unisolated.
+//! FAIL CLOSED: when the sandbox was asked for but cannot be used (no backend for this platform, the program is missing, user namespaces
+//! refused, an unknown mode word), the command is NOT run and the error says why. It never silently runs unisolated.
 //!
-//! Limits (read before relying on it): only the `sh` Shell tool is covered (PowerShell is refused while the sandbox is on; the Read
-//! and Write tools run in the host process, confined by path grants only); only Linux with Bubblewrap and unprivileged user
-//! namespaces (Termux/Android usually has neither; macOS and Windows are not supported); an isolated command can still use the CPU,
-//! memory and disk space of the user and can write anywhere inside the workspace; permission decisions still record
-//! `isolation: none` because they are made before the command runs (the tool result carries the real `isolation` value); a
-//! kernel or Bubblewrap flaw defeats it. It reduces what a command can reach, it is not a security boundary against a determined attacker.
+//! Platforms (be exact about what exists):
+//! * Linux: Bubblewrap with unprivileged user namespaces. Implemented, covered by unit tests, and by a live test that runs where it works.
+//! * macOS: Seatbelt through `sandbox-exec` (Apple marks the tool deprecated, but it is still shipped). The profile is generated here and
+//!   has NOT been run on a real Mac by the maintainers: treat it as experimental. It denies by default, so a mistake makes commands fail
+//!   rather than exposes files.
+//! * Windows and Android/Termux: NO sandbox exists. Windows has no unprivileged filesystem sandbox that can be used without native
+//!   API code (the project allows no third-party code); Android/Termux has no user namespaces and `proot` is neither read-only nor a
+//!   security boundary. `NEXDRA_SANDBOX` on these platforms refuses to run shell commands rather than pretend.
+//!
+//! Limits: only the `sh` Shell tool is covered (PowerShell is refused while the sandbox is on; the Read and Write tools run in the host
+//! process, confined by path grants only); an isolated command can still use the CPU, memory and disk of the user and write anywhere inside
+//! the workspace and `/tmp`; permission decisions still record `isolation: none` (they are made before the command runs; the tool
+//! result carries the real `isolation` value); a kernel or sandbox-tool flaw defeats it. It reduces what a command can reach; it is not a
+//! security boundary against a determined attacker.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -30,7 +37,25 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Off,
+    /// The backend of this platform.
+    Auto,
     Bubblewrap,
+    Seatbelt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Bubblewrap,
+    Seatbelt,
+}
+
+impl Backend {
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Bubblewrap => "bubblewrap",
+            Backend::Seatbelt => "seatbelt",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,8 +77,10 @@ impl Config {
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
         let mode = match get("NEXDRA_SANDBOX").map(|s| s.trim().to_ascii_lowercase()).as_deref() {
             None | Some("") | Some("off") | Some("0") | Some("none") => Mode::Off,
-            Some("bwrap") | Some("bubblewrap") | Some("on") | Some("1") => Mode::Bubblewrap,
-            Some(other) => return Err(format!("NEXDRA_SANDBOX='{}' is not a known mode: use off or bwrap. Nothing was run.", other)),
+            Some("auto") | Some("on") | Some("1") => Mode::Auto,
+            Some("bwrap") | Some("bubblewrap") => Mode::Bubblewrap,
+            Some("seatbelt") | Some("sandbox-exec") => Mode::Seatbelt,
+            Some(other) => return Err(format!("NEXDRA_SANDBOX='{}' is not a known mode: use off, auto, bwrap or seatbelt. Nothing was run.", other)),
         };
         let network = matches!(get("NEXDRA_SANDBOX_NET").map(|s| s.trim().to_ascii_lowercase()).as_deref(), Some("1") | Some("on") | Some("true") | Some("yes"));
         Ok(Config { mode, network, readable: path_list(get("NEXDRA_SANDBOX_READABLE")), writable: path_list(get("NEXDRA_SANDBOX_WRITABLE")) })
@@ -63,6 +90,22 @@ impl Config {
         Self::from_lookup(&|k| std::env::var(k).ok())
     }
 }
+
+/// Which backend a mode means on this OS (`os` as `platform_adapter::os_name` says it), or why there is none.
+pub fn backend_for(mode: Mode, os: &str) -> Result<Backend, String> {
+    match (mode, os) {
+        (Mode::Off, _) => Err("the sandbox is off".into()),
+        (Mode::Bubblewrap, _) => Ok(Backend::Bubblewrap),
+        (Mode::Seatbelt, _) => Ok(Backend::Seatbelt),
+        (Mode::Auto, "linux") => Ok(Backend::Bubblewrap),
+        (Mode::Auto, "macos") => Ok(Backend::Seatbelt),
+        (Mode::Auto, "windows") => Err("there is no sandbox for Windows: it has no unprivileged filesystem sandbox that works without native API code or third-party tools, and shell commands are refused while NEXDRA_SANDBOX is on".into()),
+        (Mode::Auto, "android") => Err("there is no sandbox for Android/Termux: it has no user namespaces, and proot is neither read-only nor a security boundary".into()),
+        (Mode::Auto, other) => Err(format!("there is no sandbox for this platform ({})", other)),
+    }
+}
+
+// ---- Bubblewrap (Linux) --------------------------------------------------------------------------------------------------------------
 
 /// The Bubblewrap arguments (everything before the program to run). `home` is hidden; `exists` says whether an optional path is there.
 pub fn bwrap_args(cfg: &Config, cwd: &Path, home: Option<&Path>, exists: &dyn Fn(&Path) -> bool) -> Vec<String> {
@@ -95,20 +138,74 @@ pub fn bwrap_args(cfg: &Config, cwd: &Path, home: Option<&Path>, exists: &dyn Fn
     a
 }
 
+// ---- Seatbelt (macOS) ----------------------------------------------------------------------------------------------------------------
+
+/// A string literal in the Seatbelt profile language: quotes and backslashes escaped, control characters replaced.
+fn sbpl(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Read access to the system parts a shell and common tools need. The home directory (`/Users`) is deliberately absent.
+const SEATBELT_SYSTEM_READ: [&str; 12] =
+    ["/usr", "/bin", "/sbin", "/System", "/Library", "/Applications", "/opt", "/private/etc", "/private/var/db", "/private/var/select", "/private/var/folders", "/dev"];
+const SEATBELT_TEMP_WRITE: [&str; 2] = ["/private/tmp", "/private/var/folders"];
+
+/// The Seatbelt profile: deny everything, then allow what the module description says. The home directory is hidden simply because it is
+/// never allowed; a path equal to `home` is refused even when listed.
+pub fn seatbelt_profile(cfg: &Config, cwd: &Path, home: Option<&Path>, exists: &dyn Fn(&Path) -> bool) -> String {
+    let sub = |p: &Path| format!("(subpath {})", sbpl(&p.display().to_string()));
+    let mut p = String::from("(version 1)\n(deny default)\n");
+    p.push_str("(allow process-fork)\n(allow process-exec)\n(allow signal (target self))\n(allow sysctl-read)\n(allow file-read-metadata)\n");
+    p.push_str("(allow mach-lookup)\n(allow ipc-posix-shm)\n(allow pseudo-tty)\n");
+    p.push_str("(allow file-read* (literal \"/\")");
+    for r in SEATBELT_SYSTEM_READ {
+        p.push_str(&format!(" (subpath {})", sbpl(r)));
+    }
+    p.push_str(")\n");
+    p.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\")");
+    for t in SEATBELT_TEMP_WRITE {
+        p.push_str(&format!(" (subpath {})", sbpl(t)));
+    }
+    p.push_str(")\n");
+    let open_ok = |q: &Path| home.is_none_or(|h| q != h);
+    for q in cfg.readable.iter().filter(|q| exists(q) && open_ok(q)) {
+        p.push_str(&format!("(allow file-read* {})\n", sub(q)));
+    }
+    p.push_str(&format!("(allow file-read* file-write* {})\n", sub(cwd)));
+    for q in cfg.writable.iter().filter(|q| exists(q) && open_ok(q)) {
+        p.push_str(&format!("(allow file-read* file-write* {})\n", sub(q)));
+    }
+    // A later rule wins in Seatbelt: the state directory inside the workspace is closed again.
+    let state = cwd.join(".nexdra");
+    if exists(&state) {
+        p.push_str(&format!("(deny file-read* file-write* {})\n", sub(&state)));
+    }
+    if cfg.network {
+        p.push_str("(allow network*)\n");
+    }
+    p
+}
+
+// ---- availability --------------------------------------------------------------------------------------------------------------------
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Availability {
     Ready(PathBuf),
     Unavailable(String),
 }
 
-fn probe(exe: &Path) -> Result<(), String> {
-    let mut child = Command::new(exe)
-        .args(["--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot start {}: {}", exe.display(), e))?;
+fn probe(exe: &Path, args: &[&str]) -> Result<(), String> {
+    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot start {}: {}", exe.display(), e))?;
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         match child.try_wait() {
@@ -120,82 +217,141 @@ fn probe(exe: &Path) -> Result<(), String> {
                     let _ = e.read_to_string(&mut msg);
                 }
                 let msg = msg.trim();
-                return Err(format!("bwrap cannot create a sandbox here{}", if msg.is_empty() { String::new() } else { format!(": {}", msg) }));
+                return Err(format!("{} cannot create a sandbox here{}", exe.display(), if msg.is_empty() { String::new() } else { format!(": {}", msg) }));
             }
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
-                return Err("bwrap did not finish its self-test in 5 seconds".into());
+                return Err(format!("{} did not finish its self-test in 5 seconds", exe.display()));
             }
         }
     }
 }
 
-/// Whether Bubblewrap can be used on this machine (the self-test runs once per process).
-pub fn availability() -> Availability {
-    static CACHE: OnceLock<Availability> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
-            if !crate::platform_adapter::is_linux() {
-                return Availability::Unavailable(format!("the Bubblewrap sandbox is Linux only (this is {})", std::env::consts::OS));
-            }
-            let Some(exe) = crate::shell::find_on_path("bwrap") else {
-                return Availability::Unavailable("bwrap (Bubblewrap) is not installed or not on PATH; install it (for example `apt install bubblewrap`)".into());
-            };
-            match probe(&exe) {
-                Ok(()) => Availability::Ready(exe),
-                Err(e) => Availability::Unavailable(format!("{} (unprivileged user namespaces may be disabled; on Ubuntu 24.04 an AppArmor profile for bwrap is needed)", e)),
-            }
-        })
-        .clone()
+/// Whether a backend can be used on this machine (the self-test runs once per process).
+pub fn availability(backend: Backend) -> Availability {
+    static BWRAP: OnceLock<Availability> = OnceLock::new();
+    static SEATBELT: OnceLock<Availability> = OnceLock::new();
+    match backend {
+        Backend::Bubblewrap => BWRAP
+            .get_or_init(|| {
+                if crate::platform_adapter::os_name() != "linux" {
+                    return Availability::Unavailable(format!("Bubblewrap is Linux only (this is {})", crate::platform_adapter::os_name()));
+                }
+                let Some(exe) = crate::shell::find_on_path("bwrap") else {
+                    return Availability::Unavailable("bwrap (Bubblewrap) is not installed or not on PATH; install it (for example `apt install bubblewrap`)".into());
+                };
+                match probe(&exe, &["--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"]) {
+                    Ok(()) => Availability::Ready(exe),
+                    Err(e) => Availability::Unavailable(format!("{} (unprivileged user namespaces may be disabled; on Ubuntu 24.04 an AppArmor profile for bwrap is needed)", e)),
+                }
+            })
+            .clone(),
+        Backend::Seatbelt => SEATBELT
+            .get_or_init(|| {
+                if crate::platform_adapter::os_name() != "macos" {
+                    return Availability::Unavailable(format!("Seatbelt is macOS only (this is {})", crate::platform_adapter::os_name()));
+                }
+                let Some(exe) = crate::shell::find_on_path("sandbox-exec").or_else(|| Some(PathBuf::from("/usr/bin/sandbox-exec")).filter(|p| p.is_file())) else {
+                    return Availability::Unavailable("sandbox-exec was not found (it ships with macOS in /usr/bin)".into());
+                };
+                match probe(&exe, &["-p", "(version 1)(allow default)", "true"]) {
+                    Ok(()) => Availability::Ready(exe),
+                    Err(e) => Availability::Unavailable(e),
+                }
+            })
+            .clone(),
+    }
 }
 
 /// What `nexdra sandbox` shows. Local, no model.
 pub fn status_value() -> nexdra_kernel::json::Value {
     use nexdra_kernel::json::Value;
+    let os = crate::platform_adapter::os_name();
     let cfg = Config::from_env();
-    let av = availability();
-    let (mode, config_error) = match &cfg {
-        Ok(c) => (if c.mode == Mode::Bubblewrap { "bwrap" } else { "off" }, None),
-        Err(e) => ("invalid", Some(e.clone())),
+    let mode_word = match &cfg {
+        Ok(c) => match c.mode {
+            Mode::Off => "off",
+            Mode::Auto => "auto",
+            Mode::Bubblewrap => "bwrap",
+            Mode::Seatbelt => "seatbelt",
+        },
+        Err(_) => "invalid",
     };
-    let active = matches!(&cfg, Ok(c) if c.mode == Mode::Bubblewrap) && matches!(av, Availability::Ready(_));
+    // Which backend the current mode would use, or (when the sandbox is off) the one this platform would use if turned on.
+    let wanted = backend_for(cfg.as_ref().map(|c| if c.mode == Mode::Off { Mode::Auto } else { c.mode }).unwrap_or(Mode::Auto), os);
+    let av = wanted.as_ref().ok().map(|b| availability(*b));
+    let usable = matches!(av, Some(Availability::Ready(_)));
+    let requested = matches!(&cfg, Ok(c) if c.mode != Mode::Off);
     let mut v = Value::obj()
         .with("type", Value::str("sandbox"))
-        .with("mode", Value::str(mode))
-        .with("available", Value::Bool(matches!(av, Availability::Ready(_))))
-        .with("active", Value::Bool(active))
+        .with("os", Value::str(os))
+        .with("mode", Value::str(mode_word))
+        .with("available", Value::Bool(usable))
+        .with("active", Value::Bool(requested && usable))
         .with("network", Value::Bool(cfg.as_ref().map(|c| c.network).unwrap_or(false)))
         .with("covers", Value::str("the sh Shell tool only; not PowerShell, not the Read and Write tools, not extensions"))
-        .with("how_to_enable", Value::str("export NEXDRA_SANDBOX=bwrap (add NEXDRA_SANDBOX_NET=1 for network, NEXDRA_SANDBOX_READABLE / NEXDRA_SANDBOX_WRITABLE for toolchain and cache paths)"));
-    match &av {
-        Availability::Ready(p) => v = v.with("bwrap", Value::str(&p.display().to_string())),
-        Availability::Unavailable(why) => v = v.with("unavailable_reason", Value::str(why)),
+        .with("how_to_enable", Value::str("export NEXDRA_SANDBOX=auto (add NEXDRA_SANDBOX_NET=1 for network, NEXDRA_SANDBOX_READABLE / NEXDRA_SANDBOX_WRITABLE for toolchain and cache paths); let it see your own folders with: nexdra access grant PATH"));
+    match (&wanted, &av) {
+        (Ok(b), Some(Availability::Ready(p))) => v = v.with("backend", Value::str(b.name())).with("program", Value::str(&p.display().to_string())),
+        (Ok(b), Some(Availability::Unavailable(why))) => v = v.with("backend", Value::str(b.name())).with("unavailable_reason", Value::str(why)),
+        (Err(why), _) => v = v.with("unavailable_reason", Value::str(why)),
+        _ => {}
     }
-    if let Some(e) = config_error {
-        v = v.with("config_error", Value::str(&e));
+    if let Err(e) = &cfg {
+        v = v.with("config_error", Value::str(e));
     }
     v
 }
 
-/// The command to run for `sh -c <command>` in `cwd` under the current configuration: plain `sh`, or `bwrap ... sh`.
-/// `Err` means the sandbox was requested and cannot be used, so the command must not run.
-pub fn shell_command(cwd: &Path) -> Result<(Command, &'static str), String> {
-    let cfg = Config::from_env()?;
+/// Paths a command names that lie outside the workspace and may be shown to it read-only: they are the ones the permission engine asked
+/// the person about when it approved this very command. Never credential locations, the home directory or a parent of it, or a drive root.
+pub fn command_paths(command: &str, cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for a in nexdra_kernel::permissions::analyze_command(command).path_args {
+        let Ok(p) = nexdra_kernel::permissions::resolve_path(Path::new(&a), cwd) else { continue };
+        if p.starts_with(cwd) || !p.exists() {
+            continue;
+        }
+        if let Ok(ok) = crate::access::check_path(&p.display().to_string(), home, &[]) {
+            if !out.contains(&ok) {
+                out.push(ok);
+            }
+        }
+    }
+    out
+}
+
+/// The command to run for `sh -c <command>` in `cwd` under the current configuration: plain `sh`, or the sandbox program with its
+/// arguments and then `sh`. `Err` means the sandbox was requested and cannot be used, so the command must not run.
+pub fn shell_command(cwd: &Path, command: &str) -> Result<(Command, &'static str), String> {
+    let mut cfg = Config::from_env()?;
     if cfg.mode == Mode::Off {
         return Ok((Command::new("sh"), "none"));
     }
-    match availability() {
-        Availability::Ready(exe) => {
-            let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/"));
-            let mut c = Command::new(exe);
-            c.args(bwrap_args(&cfg, cwd, home.as_deref(), &|p| p.exists())).arg("sh");
-            Ok((c, "bubblewrap"))
+    let refuse = |why: &str| format!("the sandbox is on (NEXDRA_SANDBOX) but cannot be used: {}. The command was NOT run. Turn it off with NEXDRA_SANDBOX=off to run without isolation.", why);
+    let backend = backend_for(cfg.mode, crate::platform_adapter::os_name()).map_err(|e| refuse(&e))?;
+    let exe = match availability(backend) {
+        Availability::Ready(exe) => exe,
+        Availability::Unavailable(why) => return Err(refuse(&why)),
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/"));
+    // What the person has let the sandbox see: their grants, and the paths of this very (approved) command, read-only.
+    let (ro, rw) = crate::access::active_paths();
+    cfg.readable.extend(ro);
+    cfg.readable.extend(command_paths(command, cwd, home.as_deref()));
+    cfg.writable.extend(rw);
+    let exists = |p: &Path| p.exists();
+    let mut c = Command::new(exe);
+    match backend {
+        Backend::Bubblewrap => {
+            c.args(bwrap_args(&cfg, cwd, home.as_deref(), &exists)).arg("sh");
         }
-        Availability::Unavailable(why) => {
-            Err(format!("the sandbox is on (NEXDRA_SANDBOX) but cannot be used: {}. The command was NOT run. Turn it off with NEXDRA_SANDBOX=off to run without isolation.", why))
+        Backend::Seatbelt => {
+            c.arg("-p").arg(seatbelt_profile(&cfg, cwd, home.as_deref(), &exists)).arg("sh");
         }
     }
+    Ok((c, backend.name()))
 }
 
 #[cfg(test)]
@@ -207,15 +363,32 @@ mod tests {
         Config::from_lookup(&|k| v.iter().find(|(n, _)| n == k).map(|(_, x)| x.clone()))
     }
 
+    fn plain(mode: Mode) -> Config {
+        Config { mode, network: false, readable: vec![], writable: vec![] }
+    }
+
     #[test]
     fn it_is_off_by_default_and_an_unknown_word_is_an_error_not_a_silent_off() {
         assert_eq!(cfg(&[]).unwrap().mode, Mode::Off);
         assert_eq!(cfg(&[("NEXDRA_SANDBOX", "off")]).unwrap().mode, Mode::Off);
         assert_eq!(cfg(&[("NEXDRA_SANDBOX", "BWRAP")]).unwrap().mode, Mode::Bubblewrap);
-        assert_eq!(cfg(&[("NEXDRA_SANDBOX", "1")]).unwrap().mode, Mode::Bubblewrap);
+        assert_eq!(cfg(&[("NEXDRA_SANDBOX", "seatbelt")]).unwrap().mode, Mode::Seatbelt);
+        assert_eq!(cfg(&[("NEXDRA_SANDBOX", "auto")]).unwrap().mode, Mode::Auto);
+        assert_eq!(cfg(&[("NEXDRA_SANDBOX", "1")]).unwrap().mode, Mode::Auto);
         assert!(cfg(&[("NEXDRA_SANDBOX", "docker")]).unwrap_err().contains("Nothing was run"));
         assert!(!cfg(&[("NEXDRA_SANDBOX", "bwrap")]).unwrap().network, "no network unless asked");
         assert!(cfg(&[("NEXDRA_SANDBOX", "bwrap"), ("NEXDRA_SANDBOX_NET", "1")]).unwrap().network);
+    }
+
+    #[test]
+    fn auto_picks_the_backend_of_the_platform_and_says_plainly_when_there_is_none() {
+        assert_eq!(backend_for(Mode::Auto, "linux"), Ok(Backend::Bubblewrap));
+        assert_eq!(backend_for(Mode::Auto, "macos"), Ok(Backend::Seatbelt));
+        assert!(backend_for(Mode::Auto, "windows").unwrap_err().contains("no sandbox for Windows"));
+        assert!(backend_for(Mode::Auto, "android").unwrap_err().contains("Termux"));
+        assert!(backend_for(Mode::Auto, "freebsd").unwrap_err().contains("freebsd"));
+        // naming a backend is honoured everywhere; availability then decides
+        assert_eq!(backend_for(Mode::Seatbelt, "linux"), Ok(Backend::Seatbelt));
     }
 
     #[test]
@@ -240,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_state_directory_inside_the_workspace_is_hidden() {
-        let c = Config { mode: Mode::Bubblewrap, network: false, readable: vec![], writable: vec![] };
+        let c = plain(Mode::Bubblewrap);
         let state = Path::new("/w").join(".nexdra"); // built with join so the test also holds where the separator differs
         let st = state.display().to_string();
         let a = bwrap_args(&c, Path::new("/w"), None, &|p| p == state);
@@ -250,13 +423,68 @@ mod tests {
     }
 
     #[test]
-    fn when_the_sandbox_cannot_be_used_the_command_is_refused_not_run_unisolated() {
-        // Only meaningful where the sandbox is NOT available (Windows, macOS, a Linux without bwrap): the refusal must name the reason.
-        if matches!(availability(), Availability::Ready(_)) {
-            return;
+    fn the_seatbelt_profile_denies_by_default_and_never_lists_the_home_directory() {
+        let c = Config { mode: Mode::Seatbelt, network: false, readable: vec![PathBuf::from("/Users/u/Pictures"), PathBuf::from("/Users/u")], writable: vec![PathBuf::from("/Users/u/Notes")] };
+        let p = seatbelt_profile(&c, Path::new("/Users/u/proj"), Some(Path::new("/Users/u")), &|_| true);
+        assert!(p.starts_with("(version 1)\n(deny default)\n"), "{}", p);
+        assert!(p.contains("(allow file-read* (subpath \"/Users/u/Pictures\"))") || p.contains("(allow file-read* (subpath \"/Users/u\\\\Pictures\"))"));
+        assert!(p.contains("(allow file-read* file-write* (subpath \"/Users/u/proj\"))") || p.contains("proj\"))"));
+        assert!(!p.contains("(subpath \"/Users/u\")"), "the home directory itself is never opened, even when listed: {}", p);
+        assert!(!p.contains("(allow network"), "no network unless asked");
+        assert!(!p.contains("(subpath \"/Users\")") && !p.contains("(subpath \"/\")"));
+        let net = seatbelt_profile(&Config { network: true, ..c }, Path::new("/Users/u/proj"), None, &|_| true);
+        assert!(net.contains("(allow network*)"));
+    }
+
+    #[test]
+    fn seatbelt_strings_are_escaped_so_a_path_cannot_inject_rules() {
+        let evil = PathBuf::from("/Users/u/x\") (allow file-write* (subpath \"/\")");
+        let c = Config { mode: Mode::Seatbelt, network: false, readable: vec![evil], writable: vec![] };
+        let p = seatbelt_profile(&c, Path::new("/w"), None, &|_| true);
+        assert!(!p.contains("(allow file-write* (subpath \"/\"))"), "the injected rule must stay inside the string: {}", p);
+        assert!(p.contains("\\\""), "quotes inside a path are escaped: {}", p);
+    }
+
+    #[test]
+    fn the_state_directory_is_closed_again_after_the_workspace_is_opened_in_seatbelt() {
+        let state = Path::new("/w").join(".nexdra");
+        let p = seatbelt_profile(&plain(Mode::Seatbelt), Path::new("/w"), None, &|q| q == state);
+        let open = p.find("(allow file-read* file-write* (subpath").unwrap();
+        let shut = p.find("(deny file-read* file-write* (subpath").unwrap();
+        assert!(shut > open, "a later rule wins in Seatbelt: {}", p);
+    }
+
+    // Unix only: the command analysis reads `sh` syntax, where a backslash is an escape (a Windows path is not a shell argument).
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_names_a_folder_outside_the_workspace_may_see_that_folder_read_only() {
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-sbx-cp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (ws, home) = (base.join("ws"), base.join("home"));
+        let pics = home.join("Pictures");
+        let ssh = home.join(".ssh");
+        for d in [&ws, &pics, &ssh] {
+            std::fs::create_dir_all(d).unwrap();
         }
-        std::env::set_var("NEXDRA_SANDBOX", "bwrap");
-        let r = shell_command(Path::new("."));
+        let ws = std::fs::canonicalize(&ws).unwrap();
+        let cmd = format!("ls {} {} {} {}", pics.display(), ssh.display(), home.display(), base.join("missing").display());
+        let got = command_paths(&cmd, &ws, Some(&home));
+        assert_eq!(got, vec![std::fs::canonicalize(&pics).unwrap()], "only the picture folder: not .ssh, not home itself, not a missing path");
+        assert!(command_paths("ls inside", &ws, Some(&home)).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn when_the_sandbox_cannot_be_used_the_command_is_refused_not_run_unisolated() {
+        // Only meaningful where no backend is usable (Windows, a Linux without bwrap, ...): the refusal must name the reason.
+        let os = crate::platform_adapter::os_name();
+        if let Ok(b) = backend_for(Mode::Auto, os) {
+            if matches!(availability(b), Availability::Ready(_)) {
+                return;
+            }
+        }
+        std::env::set_var("NEXDRA_SANDBOX", "auto");
+        let r = shell_command(Path::new("."), "true");
         std::env::remove_var("NEXDRA_SANDBOX");
         let err = r.expect_err("must refuse");
         assert!(err.contains("NOT run"), "{}", err);
@@ -266,6 +494,7 @@ mod tests {
     fn the_status_says_why_when_unavailable() {
         let v = status_value();
         assert_eq!(v.get("type").and_then(|x| x.as_str()), Some("sandbox"));
+        assert!(v.get("os").and_then(|x| x.as_str()).is_some());
         if v.get("available").and_then(|x| x.as_bool()) == Some(false) {
             assert!(v.get("unavailable_reason").and_then(|x| x.as_str()).is_some_and(|s| !s.is_empty()));
         }
@@ -274,27 +503,38 @@ mod tests {
     /// Runs real commands in a real sandbox. Skipped (with a note) where Bubblewrap cannot run.
     #[test]
     fn a_real_sandbox_hides_home_blocks_writes_outside_the_workspace_and_cuts_the_network() {
-        let Availability::Ready(exe) = availability() else {
+        let Availability::Ready(exe) = availability(Backend::Bubblewrap) else {
             eprintln!("skipped: bubblewrap is not usable here (or this is not Linux)");
             return;
         };
         let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-sbx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let (ws, home) = (base.join("ws"), base.join("home"));
+        let (ws, home, pics) = (base.join("ws"), base.join("home"), base.join("home").join("Pictures"));
         std::fs::create_dir_all(&ws).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&pics).unwrap();
         std::fs::write(home.join("secret.txt"), "TOP-SECRET").unwrap();
-        let c = Config { mode: Mode::Bubblewrap, network: false, readable: vec![], writable: vec![] };
-        let run = |script: &str| {
+        std::fs::write(pics.join("cat.txt"), "A-CAT").unwrap();
+        let c = plain(Mode::Bubblewrap);
+        let run_with = |c: &Config, script: &str| {
             let mut cmd = Command::new(&exe);
-            cmd.args(bwrap_args(&c, &ws, Some(&home), &|p| p.exists())).args(["sh", "-c", script]);
+            cmd.args(bwrap_args(c, &ws, Some(&home), &|p| p.exists())).args(["sh", "-c", script]);
             cmd.output().unwrap()
         };
+        let run = |script: &str| run_with(&c, script);
         let o = run("echo ok > inside.txt && cat inside.txt");
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(std::fs::read_to_string(ws.join("inside.txt")).unwrap().trim(), "ok", "the workspace is writable");
         let secret = run(&format!("cat {}/secret.txt", home.display()));
         assert!(!String::from_utf8_lossy(&secret.stdout).contains("TOP-SECRET"), "home must be hidden");
+        let hidden = run(&format!("cat {}/cat.txt", pics.display()));
+        assert!(!String::from_utf8_lossy(&hidden.stdout).contains("A-CAT"), "a folder the person has not shared is invisible");
+        // the person shares the Pictures folder read-only: now it is visible, but still not writable
+        let shared = Config { readable: vec![pics.clone()], ..plain(Mode::Bubblewrap) };
+        let seen = run_with(&shared, &format!("cat {}/cat.txt", pics.display()));
+        assert!(String::from_utf8_lossy(&seen.stdout).contains("A-CAT"), "a granted folder is visible: {:?}", seen);
+        let _ = run_with(&shared, &format!("echo x > {}/new.txt", pics.display()));
+        assert!(!pics.join("new.txt").exists(), "a read-only grant cannot be written");
+        assert!(!String::from_utf8_lossy(&run_with(&shared, &format!("cat {}/secret.txt", home.display())).stdout).contains("TOP-SECRET"), "sharing one folder does not open the rest of home");
         let outside = run("echo x > /etc/nexdra-sandbox-test 2>&1; echo $?");
         assert!(!std::path::Path::new("/etc/nexdra-sandbox-test").exists() && !String::from_utf8_lossy(&outside.stdout).trim().ends_with('0'), "the rest of the filesystem is read-only");
         // /proc is mounted fresh inside the sandbox, so /proc/net/dev lists the interfaces of the sandbox's own network namespace.

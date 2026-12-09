@@ -5,9 +5,13 @@ use std::process::{Child, Command};
 
 pub fn configure(_cmd: &mut Command) {}
 
-/// Whether this is Linux (the only platform with a Bubblewrap sandbox).
-pub fn is_linux() -> bool {
-    false
+/// The operating system as the sandbox code names it.
+pub fn os_name() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else {
+        "other"
+    }
 }
 
 pub fn kill_tree(child: &mut Child) {

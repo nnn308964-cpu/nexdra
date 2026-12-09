@@ -381,6 +381,16 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     let artifacts = nexdra_kernel::artifacts::ArtifactManager::open(&state_dir.join("artifacts"), bus.clone(), Default::default()).map_err(|e| e.to_string())?;
     nexdra_builtin_tools::register_all_with_artifacts(&exec, nexdra_builtin_tools::output::ArtifactTarget { manager: artifacts.clone(), session: session.clone() })?;
     nexdra_builtin_tools::register_acs(&exec, engine.clone())?;
+    // Folders outside the workspace that the person has let isolated shell commands see live in `<state>/access.json`. The tool the agent
+    // asks with exists only while the sandbox is on (otherwise there is nothing to ask for), and the runtime's own folders are never grantable.
+    nexdra_builtin_tools::access::set_store(Some(state_dir.join(nexdra_builtin_tools::access::FILE)));
+    if nexdra_builtin_tools::sandbox::Config::from_env().is_ok_and(|c| c.mode != nexdra_builtin_tools::sandbox::Mode::Off) {
+        let mut protected = vec![state_dir.clone()];
+        if let Ok(c) = UserConfig::locate(o.config_dir.as_deref()) {
+            protected.push(c.dir);
+        }
+        nexdra_builtin_tools::register_access(&exec, engine.clone(), protected)?;
+    }
     nexdra_dev_tools::register_all(&exec, &state_dir.join("tasks"))?;
     nexdra_dev_tools::workflow::register(&exec)?;
     let mut memory_tool: Option<Arc<nexdra_memory_tools::MemoryTool>> = None;

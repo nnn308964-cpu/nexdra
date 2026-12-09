@@ -1,6 +1,7 @@
 //! Layer 4 built-in tools: Read, Write and Shell. Every tool acts only on the resolved,
 //! confined paths and commands carried by the permission engine's `Grant`s.
 
+pub mod access;
 pub mod acs;
 pub mod artifact;
 pub mod diff;
@@ -9,6 +10,7 @@ pub mod output;
 mod platform_other;
 mod platform_unix;
 pub mod read;
+pub mod request_access;
 pub mod sandbox;
 pub mod shell;
 pub mod write;
@@ -31,6 +33,12 @@ pub(crate) fn schema(text: &str) -> Value {
 /// Registers `request_capability` (ACS). It needs the engine, so it is separate from `register_all`.
 pub fn register_acs(exec: &Executor, engine: Arc<nexdra_kernel::permissions::PermissionEngine>) -> Result<(), String> {
     exec.register(Arc::new(acs::RequestCapabilityTool::new(engine)))
+}
+
+/// Registers `request_access`: how the agent asks the person to let isolated shell commands see a folder outside the workspace.
+/// `protected` are the runtime's own folders (state, configuration), which can never be granted.
+pub fn register_access(exec: &Executor, engine: Arc<nexdra_kernel::permissions::PermissionEngine>, protected: Vec<std::path::PathBuf>) -> Result<(), String> {
+    exec.register(Arc::new(request_access::RequestAccessTool::new(engine, protected)))
 }
 
 /// Registers Read, Write and Shell with the executor.
