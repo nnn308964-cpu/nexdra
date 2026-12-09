@@ -36,6 +36,9 @@ pub struct AgentConfig {
     /// Stops the run when input+output tokens reported by the model exceed this.
     pub max_total_tokens: Option<u64>,
     pub tool_result_max_bytes: usize,
+    /// NACL: results over the limit are kept whole under an id (`retrieve_output`), and command output is shortened with every error line kept.
+    /// Off: the old cut-off, exactly as before.
+    pub compression: bool,
     pub model_timeout_secs: i64,
     /// Routing requirements passed to the model layer (JSON object).
     pub requirements: Value,
@@ -139,6 +142,7 @@ impl Default for AgentConfig {
             deadline: None,
             max_total_tokens: None,
             tool_result_max_bytes: 8 * 1024,
+            compression: true,
             model_timeout_secs: 120,
             requirements: Value::obj(),
             allowed_tools: None,
@@ -730,9 +734,10 @@ impl Agent {
         }
     }
 
-    fn render_result(&self, r: &CallOutcome) -> (String, String) {
+    fn render_result(&self, r: &CallOutcome, tool_id: &str) -> (String, String) {
+        let log_like = matches!(tool_id, "shell" | "powershell");
         let text = match r {
-            CallOutcome::Finished(Ok(v)) => return (truncate_bytes(&json::to_string(v), self.config.tool_result_max_bytes), "ok".into()),
+            CallOutcome::Finished(Ok(v)) => return (nexdra_kernel::nacl::shape_json_result(v, self.config.tool_result_max_bytes, log_like, self.config.compression, truncate_bytes), "ok".into()),
             CallOutcome::Finished(Err(ExecError::Interrupted { reason, partial })) => format!("interrupted ({}); partial output: {}", reason, json::to_string(partial)),
             CallOutcome::Finished(Err(e)) => format!("error ({}): {}\nnext: {}", error_label(e), e, recovery_hint(e)),
             CallOutcome::Skipped(why) => return (format!("not executed: {}", why), "skipped".into()),
@@ -741,7 +746,7 @@ impl Agent {
             CallOutcome::Finished(Err(e)) => error_label(e).to_string(),
             _ => "error".into(),
         };
-        (truncate_bytes(&text, self.config.tool_result_max_bytes), status)
+        (nexdra_kernel::nacl::shape(&text, self.config.tool_result_max_bytes, false, self.config.compression, truncate_bytes), status)
     }
 
     fn build_request(&self, units: &[Unit], run_id: &str, step: usize, plan: Option<&Value>, scale: f64, max_out: i64) -> Result<Value, Outcome> {
@@ -1310,7 +1315,7 @@ impl Agent {
                     run.plan_state = Some(ctl.summary());
                     self.checkpoint(ctl);
                 }
-                let (text, status) = self.render_result(outcome);
+                let (text, status) = self.render_result(outcome, calls.iter().find(|c| &c.id == id).map(|c| c.tool_id.as_str()).unwrap_or(""));
                 if let Some(c) = calls.iter().find(|c| &c.id == id) {
                     if matches!(outcome, CallOutcome::Finished(_)) {
                         guard.record(&call_key(c), &text, self.needs_plan(&c.tool_id));

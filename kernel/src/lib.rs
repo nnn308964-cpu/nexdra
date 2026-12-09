@@ -10,6 +10,7 @@ pub mod event;
 pub mod event_bus;
 pub mod identity;
 pub mod json;
+pub mod nacl;
 pub mod ossl;
 pub mod paths;
 pub mod permissions;

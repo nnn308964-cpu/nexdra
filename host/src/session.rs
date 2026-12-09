@@ -485,6 +485,14 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     if !(crate::smalltalk::is_small_talk(&o.prompt) || o.summarize) {
         nexdra_builtin_tools::register_behavior(&exec, engine.clone(), rules_dir.clone(), behavior_project.clone())?;
     }
+    // NACL: a long tool result is kept whole and the model can fetch the rest with `retrieve_output`; NEXDRA_COMPRESSION=0 restores the old
+    // plain cut-off exactly (and then the tool is not offered, because no result refers to it).
+    let compression = !matches!(std::env::var("NEXDRA_COMPRESSION").ok().as_deref().map(str::trim), Some("0") | Some("off") | Some("false"));
+    nexdra_kernel::nacl::clear();
+    nexdra_kernel::nacl::reset_stats();
+    if compression {
+        nexdra_builtin_tools::register_retrieve_output(&exec)?;
+    }
     nexdra_dev_tools::register_all(&exec, &state_dir.join("tasks"))?;
     nexdra_dev_tools::workflow::register(&exec)?;
     let mut memory_tool: Option<Arc<nexdra_memory_tools::MemoryTool>> = None;
@@ -816,6 +824,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     let config = AgentConfig {
         tool_memory_seed: crate::persist::load_tool_memory(&tool_memory_file),
         system_prompt: format!("{}{}", system_prompt, task_tool.waiting_note()),
+        compression,
         max_steps: o.max_steps,
         deadline: o.deadline_secs.map(Duration::from_secs),
         max_total_tokens: o.max_total_tokens,
@@ -1105,6 +1114,16 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             ),
         )
         .with("unverified_steps", Value::Arr(run.unverified_steps.iter().map(|s| Value::str(s)).collect()))
+        .with("compression", {
+            let st = nexdra_kernel::nacl::stats();
+            Value::obj()
+                .with("enabled", Value::Bool(compression))
+                .with("results_handled", Value::Num(st.handled as f64))
+                .with("shortened", Value::Num(st.shortened as f64))
+                .with("refused", Value::Num(st.refused as f64))
+                .with("original_bytes", Value::Num(st.original_bytes as f64))
+                .with("sent_bytes", Value::Num(st.shaped_bytes as f64))
+        })
         .with(
             "completion_state",
             Value::str(completion_state(outcome, run.unverified_steps.is_empty() && run.plan_state.is_some(), run.steps.iter().any(|s| s.tool_calls.iter().any(|c| c.2 == "ok")))),

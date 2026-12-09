@@ -16,6 +16,7 @@ mod platform_other;
 mod platform_unix;
 pub mod read;
 pub mod request_access;
+pub mod retrieve_output;
 pub mod sandbox;
 pub mod secrets_bridge;
 pub mod shell;
@@ -60,6 +61,11 @@ pub fn register_verify_service(exec: &Executor) -> Result<(), String> {
 /// Registers `manage_behavior` (the agent changes the person's behavioral rules, each change with the person's yes).
 pub fn register_behavior(exec: &Executor, engine: Arc<nexdra_kernel::permissions::PermissionEngine>, dir: std::path::PathBuf, project_id: String) -> Result<(), String> {
     exec.register(Arc::new(behavior_tool::ManageBehaviorTool::new(engine, dir, project_id)))
+}
+
+/// Registers `retrieve_output` (the full text of a long tool result that was shortened or cut; see nexdra_kernel::nacl).
+pub fn register_retrieve_output(exec: &Executor) -> Result<(), String> {
+    exec.register(Arc::new(retrieve_output::RetrieveOutputTool::new()))
 }
 
 /// Registers `request_access`: how the agent asks the person to let isolated shell commands see a folder outside the workspace.
