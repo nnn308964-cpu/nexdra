@@ -478,6 +478,22 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // File changes made by the Write tool are journaled so they can be rolled back (`nexdra rollback`).
     let journal_dir = state_dir.join("journal").join(&session);
     nexdra_builtin_tools::journal::activate(&journal_dir)?;
+    // The Workspace Manager: this run's workspace has a stable identity (the same project is the same workspace from any folder name),
+    // recorded with the conversation so reopening it restores the place it worked in. A failure here never stops the run.
+    let workspace_id: Option<String> = {
+        let conv = conversation_id.clone().unwrap_or_else(|| session.clone());
+        let mut protected = vec![state_dir.clone()];
+        if let Ok(c) = UserConfig::locate(o.config_dir.as_deref()) {
+            protected.push(c.dir().to_path_buf());
+        }
+        match crate::workspace_mgr::register(&state_dir, &workspace, Some(&conv), &protected) {
+            Ok(r) => r.get("workspace_id").and_then(|x| x.as_str()).map(String::from),
+            Err(e) => {
+                warn(&ui, &format!("workspace: {}", e));
+                None
+            }
+        }
+    };
     // A greeting needs no tools, no long working manual, no memory retrieval and no memory curator: it stays cheap and quiet.
     let small_talk = crate::smalltalk::is_small_talk(&o.prompt) || o.summarize;
     let system_prompt = {
@@ -1057,6 +1073,18 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             }),
         )
         .with("journal_entries", Value::Num(nexdra_builtin_tools::journal::count(&journal_dir) as f64));
+    // What this run wrote becomes file provenance (owner agent / user), from the journal, not from names.
+    if let Some(id) = &workspace_id {
+        result = result.with("workspace_id", Value::str(id));
+        match nexdra_builtin_tools::journal::changes(&journal_dir) {
+            Ok(changes) => {
+                if let Err(e) = crate::workspace_mgr::record_run(&state_dir, id, &workspace, &session, &changes) {
+                    warn(&ui, &format!("workspace: provenance not recorded: {}", e));
+                }
+            }
+            Err(e) => warn(&ui, &format!("workspace: provenance not recorded: {}", e)),
+        }
+    }
     if let Err(e) = checkpoint {
         result = result.with("checkpoint_error", Value::str(&e));
     }

@@ -1,0 +1,333 @@
+//! The Workspace Manager: which folder an agent works in, who owns each file in it, and what survives a restart.
+//!
+//! What it keeps (all under `<state>/workspaces/`, never inside a project and never touched by an update):
+//! * `registry.json`: one record per workspace the person has worked in: a stable `workspace_id` (derived from the project id, so
+//!   the same project is the same workspace whatever folder name or terminal directory it is opened from), its type, root path,
+//!   the conversations that used it, timestamps and a status (`active`, or `missing` when the folder is gone).
+//! * `<workspace_id>/files.json`: file provenance, recorded from the rollback journal (what the agent actually wrote), not guessed from
+//!   names: a file the agent CREATED is `agent`; a file that existed before and which the agent changed stays `user` (it keeps its owner)
+//!   and counts the agent's edits. Files nobody recorded are the person's: Nexdra does not claim them.
+//!
+//! What it does NOT do (so nothing here is claimed that is not enforced): it does not enforce boundaries. The permission engine does
+//! (roots, protected storage, the sandbox); this module only records identity and provenance. Shell commands that create files are
+//! journaled by the same snapshot mechanism, so they are included; files changed outside what the journal can see are not.
+//! The system workspace (the installation, the state and the configuration folders) can never be registered as a project.
+
+use crate::persist;
+use nexdra_kernel::checksum::sha256_hex;
+use nexdra_kernel::json::{self, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+const SKIP_DIRS: [&str; 6] = [".git", "target", "node_modules", ".venv", "__pycache__", ".nexdra"];
+const SCAN_LIMIT: usize = 20_000;
+
+pub fn dir(state: &Path) -> PathBuf {
+    state.join("workspaces")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// A path as text, without the `\?\` prefix Windows puts on canonical paths (it is noise to a person and not needed to open the folder).
+fn plain(p: &Path) -> String {
+    let s = p.display().to_string();
+    s.strip_prefix("\\\\?\\").map(String::from).unwrap_or(s)
+}
+
+/// A workspace's stable id: the project id decides it, so it does not depend on the path it was opened from.
+pub fn workspace_id(project_id: &str) -> String {
+    format!("ws-{}", &sha256_hex(project_id.as_bytes())[..12])
+}
+
+fn registry_path(state: &Path) -> PathBuf {
+    dir(state).join("registry.json")
+}
+
+fn load_registry(state: &Path) -> Vec<Value> {
+    std::fs::read_to_string(registry_path(state)).ok().and_then(|t| json::parse(&t).ok()).and_then(|v| v.get("workspaces").and_then(|w| w.as_array()).cloned()).unwrap_or_default()
+}
+
+fn save_registry(state: &Path, list: Vec<Value>) -> Result<(), String> {
+    write_atomic(&registry_path(state), &json::to_string(&Value::obj().with("version", Value::Num(1.0)).with("workspaces", Value::Arr(list))))
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+/// Refuses the folders that belong to Nexdra itself (the installation, state and configuration): they are the system workspace.
+pub fn check_not_system(root: &Path, protected: &[PathBuf]) -> Result<(), String> {
+    for p in protected {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        if root == p || root.starts_with(&p) || p.starts_with(root) {
+            return Err(format!("{} is part of Nexdra itself (installation, state or configuration), not a project: it cannot be a workspace", root.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Registers (or refreshes) the workspace for `root` and returns its record. `conversation` is added to the record when given.
+pub fn register(state: &Path, root: &Path, conversation: Option<&str>, protected: &[PathBuf]) -> Result<Value, String> {
+    let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {}", root.display(), e))?;
+    if !root.is_dir() {
+        return Err(format!("{} is not a directory", root.display()));
+    }
+    check_not_system(&root, protected)?;
+    let project = persist::project_id(state, &root);
+    let id = workspace_id(&project);
+    let mut list = load_registry(state);
+    let now = now_ms();
+    let root_s = plain(&root);
+    let rec = match list.iter().position(|r| s(r, "workspace_id") == id) {
+        Some(i) => {
+            let old = list.remove(i);
+            let mut convs: Vec<Value> = old.get("conversation_ids").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            if let Some(c) = conversation {
+                if !convs.iter().any(|x| x.as_str() == Some(c)) {
+                    convs.push(Value::str(c));
+                }
+            }
+            old.with("root_path", Value::str(&root_s)).with("updated_at", Value::Num(now as f64)).with("status", Value::str("active")).with("conversation_ids", Value::Arr(convs))
+        }
+        None => Value::obj()
+            .with("workspace_id", Value::str(&id))
+            .with("workspace_type", Value::str("project"))
+            .with("project_id", Value::str(&project))
+            .with("root_path", Value::str(&root_s))
+            .with("conversation_ids", Value::Arr(conversation.map(|c| vec![Value::str(c)]).unwrap_or_default()))
+            .with("created_at", Value::Num(now as f64))
+            .with("updated_at", Value::Num(now as f64))
+            .with("status", Value::str("active")),
+    };
+    list.push(rec.clone());
+    save_registry(state, list)?;
+    Ok(rec)
+}
+
+/// All registered workspaces, each with a fresh status: `missing` when its folder no longer exists.
+pub fn list(state: &Path) -> Vec<Value> {
+    let mut v: Vec<Value> = load_registry(state)
+        .into_iter()
+        .map(|r| {
+            let exists = Path::new(&s(&r, "root_path")).is_dir();
+            r.with("status", Value::str(if exists { "active" } else { "missing" }))
+        })
+        .collect();
+    v.sort_by_key(|r| std::cmp::Reverse(r.get("updated_at").and_then(|x| x.as_i64()).unwrap_or(0)));
+    v
+}
+
+/// The workspace a conversation last used, so reopening it restores the place it worked in (None: unknown, or the folder is gone).
+pub fn for_conversation(state: &Path, conversation: &str) -> Option<Value> {
+    list(state).into_iter().find(|r| r.get("conversation_ids").and_then(|c| c.as_array()).map(|c| c.iter().any(|x| x.as_str() == Some(conversation))).unwrap_or(false) && s(r, "status") == "active")
+}
+
+// ---------------------------------------------------------------- provenance
+
+fn files_path(state: &Path, id: &str) -> PathBuf {
+    dir(state).join(id).join("files.json")
+}
+
+fn load_files(state: &Path, id: &str) -> BTreeMap<String, Value> {
+    std::fs::read_to_string(files_path(state, id)).ok().and_then(|t| json::parse(&t).ok()).and_then(|v| v.get("files").and_then(|f| f.as_object()).cloned()).unwrap_or_default()
+}
+
+/// Records what a run did, from the rollback journal's `changes` (each has `path`, `created`, `op`). Paths outside `root` are ignored.
+pub fn record_run(state: &Path, id: &str, root: &Path, session: &str, changes: &[Value]) -> Result<usize, String> {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut files = load_files(state, id);
+    let now = now_ms();
+    let mut n = 0;
+    for c in changes {
+        let Ok(rel) = Path::new(&s(c, "path")).strip_prefix(&root).map(|p| p.to_string_lossy().replace('\\', "/")) else { continue };
+        if rel.is_empty() {
+            continue;
+        }
+        let created = c.get("created").and_then(|b| b.as_bool()).unwrap_or(false);
+        let prev = files.get(&rel).cloned();
+        let modified = prev.as_ref().and_then(|p| p.get("agent_edits").and_then(|x| x.as_i64())).unwrap_or(0) + if created && prev.is_none() { 0 } else { 1 };
+        let origin = match &prev {
+            Some(p) => s(p, "origin"),
+            None if created => "agent".to_string(),
+            None => "user".to_string(),
+        };
+        let rec = Value::obj()
+            .with("origin", Value::str(&origin))
+            .with("agent_edits", Value::Num(modified as f64))
+            .with("first_recorded", prev.as_ref().and_then(|p| p.get("first_recorded").cloned()).unwrap_or(Value::Num(now as f64)))
+            .with("last_modified", Value::Num(now as f64))
+            .with("last_session", Value::str(session));
+        files.insert(rel, rec);
+        n += 1;
+    }
+    if n > 0 {
+        let mut o = Value::obj();
+        for (k, v) in files {
+            o = o.with(&k, v);
+        }
+        write_atomic(&files_path(state, id), &json::to_string(&Value::obj().with("version", Value::Num(1.0)).with("files", o)))?;
+    }
+    Ok(n)
+}
+
+/// Counts the regular files of the workspace (skipping build output and VCS folders), up to a limit.
+fn count_files(root: &Path) -> (usize, bool) {
+    let mut n = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_symlink() {
+                continue;
+            }
+            if t.is_dir() {
+                if !SKIP_DIRS.contains(&e.file_name().to_string_lossy().as_ref()) {
+                    stack.push(e.path());
+                }
+            } else if t.is_file() {
+                n += 1;
+                if n >= SCAN_LIMIT {
+                    return (n, true);
+                }
+            }
+        }
+    }
+    (n, false)
+}
+
+/// What `workspace status` shows: the record, whether the folder exists, and counts from the provenance.
+pub fn status(state: &Path, root: &Path, protected: &[PathBuf]) -> Result<Value, String> {
+    let rec = register(state, root, None, protected)?;
+    let id = s(&rec, "workspace_id");
+    let files = load_files(state, &id);
+    let created = files.values().filter(|v| s(v, "origin") == "agent").count();
+    let edited_user = files.values().filter(|v| s(v, "origin") == "user").count();
+    let (total, capped) = count_files(Path::new(&s(&rec, "root_path")));
+    Ok(rec
+        .with("type", Value::str("workspace"))
+        .with("files_total", Value::Num(total as f64))
+        .with("files_total_capped", Value::Bool(capped))
+        .with("created_by_agent", Value::Num(created as f64))
+        .with("yours_edited_by_agent", Value::Num(edited_user as f64))
+        .with("note", Value::str("Ownership is recorded from what the agent wrote (the rollback journal). Files not listed under `workspace files` are yours: Nexdra has not changed them.")))
+}
+
+/// What `workspace files` shows: every file the agent created or changed, with its owner.
+pub fn files(state: &Path, root: &Path, protected: &[PathBuf]) -> Result<Value, String> {
+    let rec = register(state, root, None, protected)?;
+    let id = s(&rec, "workspace_id");
+    let mut rows: Vec<(i64, Value)> = load_files(state, &id)
+        .into_iter()
+        .map(|(path, v)| {
+            let last = v.get("last_modified").and_then(|x| x.as_i64()).unwrap_or(0);
+            let exists = Path::new(&s(&rec, "root_path")).join(&path).exists();
+            (
+                last,
+                Value::obj()
+                    .with("path", Value::str(&path))
+                    .with("owner", Value::str(&s(&v, "origin")))
+                    .with("agent_edits", v.get("agent_edits").cloned().unwrap_or(Value::Num(0.0)))
+                    .with("exists", Value::Bool(exists)),
+            )
+        })
+        .collect();
+    rows.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    Ok(Value::obj()
+        .with("type", Value::str("workspace_files"))
+        .with("workspace_id", Value::str(&id))
+        .with("root_path", Value::str(&s(&rec, "root_path")))
+        .with("files", Value::Arr(rows.into_iter().map(|(_, v)| v).collect()))
+        .with("note", Value::str("owner agent = created by the agent; owner user = existed before and was changed by the agent (it stays yours). Files not listed here are untouched.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let p = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-wsm-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn the_same_project_is_the_same_workspace_whatever_path_opens_it_and_two_projects_differ() {
+        let base = tmp("id");
+        let (state, a, b) = (base.join("state"), base.join("a"), base.join("b"));
+        for d in [&state, &a, &b] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let r1 = register(&state, &a, Some("c1"), &[]).unwrap();
+        let r2 = register(&state, &a.join("."), Some("c2"), &[]).unwrap();
+        assert_eq!(s(&r1, "workspace_id"), s(&r2, "workspace_id"));
+        assert_eq!(r2.get("conversation_ids").and_then(|c| c.as_array()).unwrap().len(), 2);
+        let rb = register(&state, &b, Some("c3"), &[]).unwrap();
+        assert_ne!(s(&r1, "workspace_id"), s(&rb, "workspace_id"));
+        assert_eq!(list(&state).len(), 2);
+    }
+
+    #[test]
+    fn a_conversation_reopens_its_workspace_and_a_missing_folder_is_reported_not_guessed() {
+        let base = tmp("conv");
+        let (state, a) = (base.join("state"), base.join("a"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&a).unwrap();
+        register(&state, &a, Some("conv-1"), &[]).unwrap();
+        let canon = plain(&std::fs::canonicalize(&a).unwrap());
+        assert_eq!(s(&for_conversation(&state, "conv-1").unwrap(), "root_path"), canon);
+        assert!(for_conversation(&state, "other").is_none());
+        std::fs::remove_dir_all(&a).unwrap();
+        assert!(for_conversation(&state, "conv-1").is_none(), "a folder that is gone is not restored");
+        assert_eq!(s(&list(&state)[0], "status"), "missing");
+    }
+
+    #[test]
+    fn the_installation_state_and_configuration_can_never_be_a_workspace() {
+        let base = tmp("sys");
+        let (state, project) = (base.join("state"), base.join("project"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let protected = vec![state.clone()];
+        assert!(register(&state, &state, None, &protected).is_err());
+        assert!(register(&state, &state.join("sub"), None, &protected).is_err());
+        assert!(register(&state, &base, None, &protected).is_err(), "a folder that contains the state folder is refused too");
+        assert!(register(&state, &project, None, &protected).is_ok());
+    }
+
+    #[test]
+    fn provenance_comes_from_what_the_agent_wrote_and_a_users_file_stays_the_users() {
+        let base = tmp("prov");
+        let (state, root) = (base.join("state"), base.join("p"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let rec = register(&state, &root, None, &[]).unwrap();
+        let id = s(&rec, "workspace_id");
+        let rootc = std::fs::canonicalize(&root).unwrap();
+        let ch = |p: &str, created: bool| Value::obj().with("path", Value::str(&rootc.join(p).display().to_string())).with("created", Value::Bool(created)).with("op", Value::str("write"));
+        let elsewhere = Value::obj().with("path", Value::str(&base.join("outside.txt").display().to_string())).with("created", Value::Bool(true));
+        record_run(&state, &id, &root, "s1", &[ch("new.py", true), ch("README.md", false), elsewhere]).unwrap();
+        // a second run edits both again; new.py stays the agent's, README.md stays the user's
+        record_run(&state, &id, &root, "s2", &[ch("new.py", false), ch("README.md", false)]).unwrap();
+        let f = files(&state, &root, &[]).unwrap();
+        let rows = f.get("files").and_then(|r| r.as_array()).unwrap();
+        assert_eq!(rows.len(), 2, "the file outside the workspace is not recorded");
+        let row = |n: &str| rows.iter().find(|r| s(r, "path") == n).unwrap();
+        assert_eq!((s(row("new.py"), "owner"), s(row("README.md"), "owner")), ("agent".to_string(), "user".to_string()));
+        assert_eq!(row("README.md").get("agent_edits").and_then(|x| x.as_i64()), Some(2));
+        let st = status(&state, &root, &[]).unwrap();
+        assert_eq!((st.get("created_by_agent").and_then(|x| x.as_i64()), st.get("yours_edited_by_agent").and_then(|x| x.as_i64())), (Some(1), Some(1)));
+    }
+}

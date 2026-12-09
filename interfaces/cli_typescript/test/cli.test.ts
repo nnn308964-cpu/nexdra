@@ -333,3 +333,31 @@ test("no management command shows raw JSON to a person; --json (typed by them) i
     if (j.status === 0) assert.ok(/^[{[]/.test((j.stdout ?? "").trim()), `${c.join(" ")} --json must give the raw reply`);
   }
 });
+
+test("workspace manager: a run gives its folder a stable identity, records what the agent created, keeps the person's files theirs, and the conversation reopens its workspace", () => {
+  const f = setup(WRITE_SCRIPT);
+  writeFileSync(join(f.ws, "mine.txt"), "the person's file");
+  const r = run(f, "write a file", ["--allow", "READ,WRITE", "--session", "c1"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const wsArgs = (sub: string) => spawnSync("node", [cli, "workspace", sub, "--workspace", f.ws, "--state", f.state, "--json"], { encoding: "utf8" });
+  const st = JSON.parse(wsArgs("status").stdout);
+  assert.match(st.workspace_id, /^ws-[0-9a-f]{12}$/);
+  assert.equal(st.created_by_agent, 1, "out.txt was created by the agent");
+  assert.equal(st.yours_edited_by_agent, 0, "mine.txt was not touched");
+  const files = JSON.parse(wsArgs("files").stdout).files as { path: string; owner: string }[];
+  assert.deepEqual(files.map((x) => [x.path, x.owner]), [["out.txt", "agent"]]);
+  // the same folder reached through another spelling is the same workspace
+  const again = JSON.parse(spawnSync("node", [cli, "workspace", "status", "--workspace", join(f.ws, "."), "--state", f.state, "--json"], { encoding: "utf8" }).stdout);
+  assert.equal(again.workspace_id, st.workspace_id);
+  // the run recorded its conversation, so reopening it finds the workspace
+  const list = JSON.parse(spawnSync("node", [cli, "workspace", "list", "--state", f.state, "--json"], { encoding: "utf8" }).stdout).workspaces as { workspace_id: string; conversation_ids: string[]; status: string }[];
+  assert.equal(list.length, 1);
+  assert.equal(list[0].status, "active");
+  assert.ok(list[0].conversation_ids.length >= 1);
+  const found = JSON.parse(spawnSync(process.env.NEXDRA_HOST_BIN ?? "nexdra-host", ["workspace", "for", "--conversation", list[0].conversation_ids[0], "--state", f.state], { encoding: "utf8" }).stdout);
+  assert.equal(found.workspace_id, st.workspace_id);
+  // the installation/state folder is never a workspace
+  const bad = spawnSync("node", [cli, "workspace", "status", "--workspace", f.state, "--state", f.state], { encoding: "utf8" });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stdout + bad.stderr, /part of Nexdra itself/);
+});

@@ -1,0 +1,5 @@
+# workspace
+Summary: Which folder the agent works in, a stable identity for it, and who owns each file the agent touched.
+Commands: nexdra workspace
+
+nexdra workspace shows the folder this conversation works in: its id (the same project is the same workspace whatever path opens it), type, status, how many files it holds, how many the agent created and how many of your files it changed. nexdra workspace files lists every file the agent created (owner agent) or changed (owner user: it existed before, so it stays yours). nexdra workspace list shows every workspace Nexdra has worked in and says missing when a folder is gone. Ownership is recorded from what the agent actually wrote (the rollback journal), not guessed from names; files not listed were not touched. A conversation reopened with /resume goes back to the workspace it used if the folder still exists. Nexdra's own folders (installation, state, configuration) can never be a workspace. This records identity and ownership; it does not enforce boundaries: the permission engine and the sandbox do that.

@@ -61,6 +61,8 @@ const LIST_COLUMNS: Record<string, string[]> = {
   providers: ["id", "kind", "model", "key_status"],
   models: ["id", "provider", "context", "price"],
   adapters: ["id", "status", "description"],
+  workspaces: ["workspace_id", "workspace_type", "status", "root_path"],
+  files: ["path", "owner", "agent_edits", "exists"],
 };
 
 /** A list of objects as a table that fits `width` columns (columns are cut, never wrapped). `name` picks the preferred columns. */
@@ -166,7 +168,30 @@ export function renderInspect(l: Record<string, Json>): string[] {
   return out;
 }
 
-const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { acs_settings: renderAcsSettings, inspect: renderInspect };
+const when = (ms: Json): string => (typeof ms === "number" && ms > 0 ? new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "-");
+
+/** `nexdra workspace`: where the agent works, what it owns there and how to see more. */
+export function renderWorkspace(l: Record<string, Json>): string[] {
+  const row = (k: string, v: string) => `  ${k.padEnd(14)} ${v}`;
+  const convs = Array.isArray(l.conversation_ids) ? l.conversation_ids.length : 0;
+  return [
+    "WORKSPACE",
+    row("Type", scalar(l.workspace_type)),
+    row("Status", scalar(l.status)),
+    row("Id", scalar(l.workspace_id)),
+    row("Root", scalar(l.root_path, "", 200)),
+    "",
+    row("Files", `${scalar(l.files_total)}${l.files_total_capped === true ? "+ (counting stopped at the limit)" : ""}`),
+    row("Created", `${scalar(l.created_by_agent)} by the agent`),
+    row("Edited", `${scalar(l.yours_edited_by_agent)} of your files changed by the agent`),
+    row("Conversations", String(convs)),
+    row("Last used", when(l.updated_at)),
+    "",
+    "See the files:  /workspace files     All workspaces:  /workspace list     Move:  /workspace switch PATH",
+  ];
+}
+
+const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { acs_settings: renderAcsSettings, inspect: renderInspect, workspace: renderWorkspace };
 
 /** The readable text of one host reply. Never throws and never returns JSON. */
 export function readable(line: Json, width = 80): string {

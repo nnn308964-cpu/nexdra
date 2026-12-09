@@ -28,5 +28,6 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [sessions](sessions.md) | Listing saved sessions and conversations, and showing one as messages. | nexdra sessions | 129 |
 | [storage](storage.md) | What uses the state directory, and an optional retention policy that removes old saved data. | nexdra storage | 168 |
 | [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 141 |
+| [workspace](workspace.md) | Which folder the agent works in, a stable identity for it, and who owns each file the agent touched. | nexdra workspace | 268 |
 
-All pages together: about 3904 tokens; this index: about 829 tokens.
+All pages together: about 4172 tokens; this index: about 869 tokens.

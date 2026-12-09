@@ -38,6 +38,7 @@ pub mod storage;
 pub mod trust;
 pub mod userconfig;
 pub mod usermem_cmd;
+pub mod workspace_mgr;
 
 pub use inspect::{inspect_session, list_conversations, list_sessions, open_conversation, recovery_report};
 pub use session::{run_session, ApprovalAsk, ApprovalScope, RunOptions, Ui};

@@ -634,3 +634,37 @@ test("a style change typed in the conversation is confirmed by the person, never
   await t.type("\r");
   assert.equal(await t.done, 0);
 });
+
+test("/workspace switch asks the Workspace Manager first: a refusal changes nothing, an accepted folder is used; /resume restores a conversation's workspace", async () => {
+  const { workspaceSlash, conversationsCommand } = await import("../repl.ts");
+  const calls: string[][] = [];
+  const f = fakeTerminal(120);
+  const good = mkdtempSync(join(tmpdir(), "nexdra-ws-good-"));
+  const deps: Deps = {
+    hostCall: (args) => {
+      calls.push(args);
+      if (args[0] === "workspace" && args[1] === "register") {
+        return args[3].includes("state") ? { ok: false, line: null, error: "x is part of Nexdra itself" } : { ok: true, line: { type: "workspace_registered", root_path: args[3], workspace_id: "ws-abc" }, error: "" };
+      }
+      if (args[0] === "workspace" && args[1] === "for") return { ok: true, line: { type: "workspace_for", workspace_id: "ws-abc", root_path: good }, error: "" };
+      if (args[0] === "conversations" && args[1] === "--open") return { ok: true, line: { title: "t", messages: [], last_session_id: "s9" }, error: "" };
+      if (args[0] === "conversations") return { ok: true, line: { conversations: [{ conversation_id: "c1", title: "t", requests: 1 }] }, error: "" };
+      return { ok: true, line: { type: "x" }, error: "" };
+    },
+    runSession: async () => ({ code: 0, result: null }),
+  };
+  const start = mkdtempSync(join(tmpdir(), "nexdra-ws-start-"));
+  const s: ReplState = { term: new Terminal(f.input, f.output, false), out: f.output, err: f.output, workspace: start, allow: ["READ"], history: [] };
+  workspaceSlash(s, deps, "switch /some/state/dir");
+  assert.equal(s.workspace, start, "a refused folder changes nothing");
+  assert.match(f.screen.lines().join("\n"), /part of Nexdra itself/);
+  workspaceSlash(s, deps, `switch ${good}`);
+  assert.equal(s.workspace, good);
+  s.workspace = start;
+  const p = conversationsCommand(s, deps);
+  await new Promise((r) => setImmediate(r));
+  await f.type("\r");
+  await p;
+  assert.equal(s.workspace, good, "the conversation's workspace is restored");
+  assert.ok(calls.some((c) => c[0] === "workspace" && c[1] === "for" && c.includes("c1")));
+});

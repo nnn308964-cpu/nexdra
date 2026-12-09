@@ -396,6 +396,13 @@ async function main(): Promise<number> {
     if (sub === "set" && o11.positional.length === 1) return simple("preset", o11, ["set", "--mode", o11.positional[0], ...ws, ...passthrough(o11, ["config"])]);
     throw new Error("usage: nexdra preset [show] | set acs|traditional|hybrid | clear   (for the project in the current folder)");
   }
+  if (cmd === "workspace") {
+    // The Workspace Manager: identity and file provenance of the folder the agent works in (the current folder unless --workspace).
+    const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "status";
+    const o12 = parseArgs(rest[0] && !rest[0].startsWith("--") ? rest.slice(1) : rest);
+    if (!["status", "list", "files"].includes(sub)) throw new Error("usage: nexdra workspace [status] | list | files   [--workspace DIR]");
+    return simple("workspace", o12, [sub, "--workspace", val(o12, "workspace") ?? process.cwd(), ...passthrough(o12, ["config"])]);
+  }
   if (cmd === "trust") {
     const sub = rest[0] ?? "list";
     const o10 = parseArgs(rest.slice(1));

@@ -358,6 +358,25 @@ export function allowCommand(s: ReplState, arg: string): void {
   if (parts.some((x) => ["EXECUTE", "DELETE", "INSTALL", "NETWORK", "ADMINISTRATION", "ACCESS_SECRET", "EXTERNAL_SIDE_EFFECT"].includes(x))) say(s, "note: these permissions let the agent act beyond reading and writing files; grant only what the task needs.");
 }
 
+/** /workspace: status, list, files and switch go through the Workspace Manager (the host); a bare path still just changes folder. */
+export function workspaceSlash(s: ReplState, d: Deps, arg: string): void {
+  const [sub, ...rest] = splitWords(arg);
+  const here = ["--workspace", s.workspace];
+  if (!sub || sub === "status") return cliCommand(s, "workspace", ["status", ...here].map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(" "));
+  if (sub === "list") return cliCommand(s, "workspace", "list");
+  if (sub === "files") return cliCommand(s, "workspace", `files --workspace "${s.workspace}"`);
+  if (sub === "switch" || sub === "open") {
+    const target = rest.join(" ");
+    if (!target) return say(s, "Usage: /workspace switch PATH   (the folder must exist and must not be part of Nexdra itself)");
+    const dir = resolve(s.workspace, target);
+    const r = d.hostCall(["workspace", "register", "--workspace", dir, ...(s.state ? ["--state", s.state] : []), ...(s.config ? ["--config", s.config] : [])]);
+    if (!r.ok) return say(s, renderCommandError(String(r.error)));
+    s.workspace = String(r.line?.root_path ?? dir);
+    return say(s, `Workspace: ${s.workspace}  (${String(r.line?.workspace_id ?? "")})`);
+  }
+  workspaceCommand(s, arg);
+}
+
 export function workspaceCommand(s: ReplState, arg: string): void {
   if (!arg) return say(s, `Workspace: ${s.workspace}`);
   const dir = resolve(s.workspace, arg);
@@ -1152,8 +1171,8 @@ export function splitWords(line: string): string[] {
 /** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
 /** Runs the same command line as `nexdra <name> <arg>` and shows what it printed. One implementation of each command:
  * the slash command is a front door to the command-line one, so the two cannot drift apart. */
-const CLI_NEEDS_CONFIG = new Set(["acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files", "pending"]);
-const CLI_NEEDS_STATE = new Set(["sessions", "recover", "inspect", "storage", "doctor", "access"]);
+const CLI_NEEDS_CONFIG = new Set(["workspace", "acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files", "pending"]);
+const CLI_NEEDS_STATE = new Set(["workspace", "sessions", "recover", "inspect", "storage", "doctor", "access"]);
 export function cliCommand(s: ReplState, name: string, arg: string): void {
   const words = splitWords(arg);
   if (name === "inspect" && !words.some((w) => !w.startsWith("--")) && s.resume) words.unshift(s.resume);
@@ -1256,6 +1275,13 @@ export async function conversationsCommand(s: ReplState, d: Deps): Promise<void>
   say(s, "--- end ---");
   s.resume = String(o.line.last_session_id);
   say(s, "Your next request continues this conversation. /new starts a fresh one.");
+  // The conversation reopens in the workspace it worked in (the Workspace Manager remembers it), if that folder still exists.
+  const w = d.hostCall(["workspace", "for", "--conversation", id, ...st, ...(s.config ? ["--config", s.config] : [])]);
+  const root = w.ok && typeof w.line?.root_path === "string" ? String(w.line.root_path) : "";
+  if (root && root !== s.workspace) {
+    s.workspace = root;
+    say(s, `Workspace restored: ${root}`);
+  } else if (!root) say(s, `Workspace unchanged: ${s.workspace} (the conversation's own folder is unknown or no longer exists).`);
 }
 
 /** Runs one input line. Returns false when the REPL should end. */
@@ -1315,7 +1341,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/models": if (arg.trim()) modelsIntel(s, d, arg); else await chooseModel(s, d); break;
     case "/model": await modelCommand(s, d, arg); break;
     case "/allow": allowCommand(s, arg); break;
-    case "/workspace": workspaceCommand(s, arg); break;
+    case "/workspace": workspaceSlash(s, d, arg); break;
     case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
     case "/conversations": case "/resume": await conversationsCommand(s, d); break;
     case "/mode": await modeCommand(s, arg); break;

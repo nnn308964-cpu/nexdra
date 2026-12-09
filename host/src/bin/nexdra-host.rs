@@ -676,6 +676,7 @@ fn real_main() -> Result<(), String> {
             | "storage"
             | "access"
             | "trust"
+            | "workspace"
             | "preset"
             | "help-files"
             | "pending"
@@ -1117,6 +1118,31 @@ fn real_main() -> Result<(), String> {
                 other => return Err(format!("unknown trust command '{}': use list, add, remove or check", other)),
             }
             out(&nexdra_host::trust::list_value(official.as_deref(), cfg.dir()));
+            Ok(())
+        }
+        "workspace" => {
+            // The Workspace Manager (see host/src/workspace_mgr.rs): identity, registry and file provenance of the folder an agent works in.
+            use nexdra_host::workspace_mgr as wm;
+            let mut protected = vec![state.clone()];
+            if let Ok(c) = UserConfig::locate(args.get("config")) {
+                protected.push(c.dir().to_path_buf());
+            }
+            if let Some(r) = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root) {
+                protected.push(r);
+            }
+            let root = PathBuf::from(args.get("workspace").unwrap_or("."));
+            let v = match sub {
+                "status" | "" => wm::status(&state, &root, &protected)?,
+                "files" => wm::files(&state, &root, &protected)?,
+                "register" => wm::register(&state, &root, args.get("conversation"), &protected)?.with("type", Value::str("workspace_registered")),
+                "list" => Value::obj().with("type", Value::str("workspaces")).with("workspaces", Value::Arr(wm::list(&state))),
+                "for" => {
+                    let c = args.get("conversation").ok_or("--conversation is required")?;
+                    wm::for_conversation(&state, c).unwrap_or_else(|| Value::obj().with("workspace_id", Value::Null)).with("type", Value::str("workspace_for"))
+                }
+                other => return Err(format!("unknown workspace command '{}': use status, list, files, register or for", other)),
+            };
+            out(&v);
             Ok(())
         }
         "access" => {

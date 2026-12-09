@@ -164,9 +164,11 @@ registerCompletion("/preset", { subcommands: sub([["show", "this project's mode"
 registerCompletion("/pending", { subcommands: sub([["list", "requests waiting for you"], ["approve", "approve one: approve ID"], ["reject", "reject one: reject ID"], ["clear", "reject all"]]) });
 registerCompletion("/help-files", { subcommands: sub([["show", "the pages and their sizes"], ["on", "let the agent read them"], ["off", "stop that"]]) });
 
+registerCompletion("/workspace", { subcommands: sub([["status", "this workspace: identity, files, what the agent created"], ["list", "every workspace Nexdra has worked in"], ["files", "files the agent created or changed, with their owner"], ["switch", "work in another folder: switch PATH"]]) });
+
 /** Commands that take no arguments, or only free text, declared on purpose so a new command cannot be forgotten. */
 const NO_COMPLETION = new Map<string, string>([
-  ["/help", "no arguments"], ["/provider", "a step-by-step wizard"], ["/providers", "no arguments"], ["/remove", "chooses from a list it shows"], ["/workspace", "a path typed by the person"],
+  ["/help", "no arguments"], ["/provider", "a step-by-step wizard"], ["/providers", "no arguments"], ["/remove", "chooses from a list it shows"],
   ["/new", "no arguments"], ["/conversations", "chooses from a list it shows"], ["/resume", "chooses from a list it shows"], ["/capabilities", "free text"], ["/diff", "no arguments"],
   ["/view", "values registered above"], ["/update-mode", "no arguments"], ["/intent", "no fixed arguments"], ["/sessions", "no arguments"], ["/inspect", "a session id typed by the person"],
   ["/recover", "no arguments"], ["/version", "no arguments"], ["/clear", "no arguments"], ["/exit", "no arguments"], ["/doctor", "no arguments"],
