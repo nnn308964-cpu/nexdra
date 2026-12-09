@@ -51,16 +51,52 @@ The full list of features and the status of each (Implemented, Tested, Experimen
 
 ```mermaid
 flowchart LR
-  U[User terminal] --> CLI[TypeScript CLI / workspace]
-  CLI -->|JSON Lines| H[nexdra-host (Rust)]
-  H --> A[Agent loop]
-  A -->|protocol v1| I[Intelligence module (Python)]
-  I --> P[(Model providers)]
-  A --> T[Tool executor]
-  T --> PE{Permission engine}
-  PE --> BT[Built-in tools]
-  PE --> EX[Extensions / MCP]
-  H --> S[(State: events, snapshots, memory)]
+  subgraph UX[User interface]
+    U["User terminal"]
+    CLI["TypeScript CLI / workspace"]
+  end
+
+  subgraph HOST[Host runtime]
+    H["nexdra-host · Rust"]
+    A["Agent loop"]
+    T["Tool executor"]
+  end
+
+  subgraph INT[Intelligence and policy]
+    I["Intelligence module · Python"]
+    P["Model providers"]
+    PE{"Permission engine"}
+  end
+
+  subgraph EXT[Tools and extensions]
+    BT["Built-in tools"]
+    EX["Extensions / MCP"]
+  end
+
+  S["State · events, snapshots, memory"]
+
+  U --> CLI
+  CLI -->|JSON Lines| H
+  H --> A
+  A -->|protocol v1| I
+  I --> P
+  A --> T
+  T --> PE
+  PE --> BT
+  PE --> EX
+  H --> S
+
+  classDef interface fill:#172554,stroke:#60a5fa,color:#eff6ff,stroke-width:1px
+  classDef runtime fill:#172b2b,stroke:#2dd4bf,color:#ecfeff,stroke-width:1px
+  classDef intelligence fill:#312e81,stroke:#a78bfa,color:#f5f3ff,stroke-width:1px
+  classDef tools fill:#3f2a14,stroke:#f59e0b,color:#fffbeb,stroke-width:1px
+  classDef state fill:#3b1d3b,stroke:#f472b6,color:#fdf2f8,stroke-width:1px
+
+  class U,CLI interface
+  class H,A,T runtime
+  class I,P,PE intelligence
+  class BT,EX tools
+  class S state
 ```
 
 Details: [ARCHITECTURE.md](ARCHITECTURE.md).
