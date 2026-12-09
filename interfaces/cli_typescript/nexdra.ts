@@ -33,6 +33,7 @@ const USAGE = `usage:
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
+  nexdra preset [show] | set acs|traditional|hybrid | clear   the permission mode the project in this folder starts in (used when no --permission-mode is given; kept with your settings, not in the project)
   nexdra trust [list] | add OWNER/NAME [--note TEXT] | remove OWNER/NAME | check OWNER/NAME   the GitHub repositories Nexdra may install or update from (default: only the official one)
   nexdra access [list] | grant PATH [--write] [--for 2h|--forever] | revoke PATH | clear   the folders and files outside the workspace that the sandboxed shell may see (only while the sandbox is on; you decide, read-only unless --write)
   nexdra doctor [--config DIR] [--state DIR]   check the running system: providers and keys, saved secrets, storage, python/node/openssl, sandbox (local, read-only; prints no key)
@@ -334,6 +335,14 @@ async function main(): Promise<number> {
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
+  }
+  if (cmd === "preset") {
+    const sub = rest[0] ?? "show";
+    const o11 = parseArgs(rest.slice(1));
+    const ws = ["--workspace", process.cwd()];
+    if (sub === "show" || sub === "list" || sub === "clear") return simple("preset", o11, [sub, ...ws, ...passthrough(o11, ["config"])]);
+    if (sub === "set" && o11.positional.length === 1) return simple("preset", o11, ["set", "--mode", o11.positional[0], ...ws, ...passthrough(o11, ["config"])]);
+    throw new Error("usage: nexdra preset [show] | set acs|traditional|hybrid | clear   (for the project in the current folder)");
   }
   if (cmd === "trust") {
     const sub = rest[0] ?? "list";

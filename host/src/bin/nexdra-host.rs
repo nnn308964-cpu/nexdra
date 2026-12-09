@@ -659,7 +659,7 @@ fn real_main() -> Result<(), String> {
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
     let has_sub = matches!(
         cmd.as_str(),
-        "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage" | "access" | "trust"
+        "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage" | "access" | "trust" | "preset"
     ) || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -964,6 +964,32 @@ fn real_main() -> Result<(), String> {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);
+            Ok(())
+        }
+        "preset" => {
+            // The person's own command: the permission mode a project folder starts in (see host/src/preset.rs).
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let ws = std::fs::canonicalize(args.get("workspace").unwrap_or(".")).map_err(|e| format!("workspace: {}", e))?;
+            let project = nexdra_host::persist::project_id(&state, &ws);
+            match sub {
+                "show" | "list" | "" => {}
+                "set" => {
+                    nexdra_host::preset::set(
+                        cfg.dir(),
+                        &project,
+                        &ws.display().to_string(),
+                        args.get("mode").ok_or("--mode is required (acs, traditional or hybrid)")?,
+                        nexdra_builtin_tools::access::now_secs(),
+                    )?;
+                }
+                "clear" => {
+                    let had = nexdra_host::preset::clear(cfg.dir(), &project)?;
+                    out(&nexdra_host::preset::value(cfg.dir(), &project).with("cleared", Value::Bool(had)));
+                    return Ok(());
+                }
+                other => return Err(format!("unknown preset command '{}': use show, set or clear", other)),
+            }
+            out(&nexdra_host::preset::value(cfg.dir(), &project));
             Ok(())
         }
         "trust" => {

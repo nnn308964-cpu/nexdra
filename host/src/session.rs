@@ -252,7 +252,19 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     if !acs::valid_profile_name(&o.agent_profile) {
         return Err(format!("invalid agent name '{}'", o.agent_profile));
     }
-    let acs_res = acs::resolve(&rules_dir, &o.agent_profile, o.permission_mode);
+    // Mode order: the flag, then the PROJECT PRESET (`nexdra preset`, kept with the person's settings, never inside the project), then the agent's
+    // stored mode, then the default of a new agent.
+    let preset_mode = if o.permission_mode.is_none() {
+        let project = crate::persist::project_id(&state_dir, &o.workspace);
+        UserConfig::locate(o.config_dir.as_deref()).ok().and_then(|c| crate::preset::mode_for(&c.dir, &project))
+    } else {
+        None
+    };
+    if let Some(m) = preset_mode {
+        ui.emit(Value::obj().with("type", Value::str("notice")).with("text", Value::str(&format!("permission mode {} comes from this project's preset (nexdra preset)", m.label()))));
+    }
+    let permission_mode = o.permission_mode.or(preset_mode);
+    let acs_res = acs::resolve(&rules_dir, &o.agent_profile, permission_mode);
     for w in &acs_res.warnings {
         warn(&ui, &format!("permissions: {}", w));
     }
@@ -600,8 +612,8 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
 
     // Run.
     let agent_principal = Arc::new(Principal::root("agent", &o.categories, std::slice::from_ref(&workspace), std::slice::from_ref(&workspace))?.with_requestable(&o.requestable));
-    engine.acs_start(&o.agent_profile, &session, &acs_res.settings, o.permission_mode, &agent_principal);
-    engine.watch_acs(&rules_dir, &o.agent_profile, o.permission_mode);
+    engine.acs_start(&o.agent_profile, &session, &acs_res.settings, permission_mode, &agent_principal);
+    engine.watch_acs(&rules_dir, &o.agent_profile, permission_mode);
     let cancel = Arc::new(AtomicBool::new(false));
     let watcher = {
         let (ui, cancel, done) = (ui.clone(), cancel.clone(), done.clone());

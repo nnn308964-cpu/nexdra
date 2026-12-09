@@ -115,3 +115,30 @@ fn trust_lists_the_official_repository_and_trusts_only_what_the_person_adds() {
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(cfg);
 }
+
+#[test]
+fn preset_is_set_shown_and_cleared_for_the_project_folder() {
+    let state = temp("preset-s");
+    let cfg = temp("preset-c");
+    let ws = temp("preset-ws");
+    let (st, cf, w) = (state.to_str().unwrap(), cfg.to_str().unwrap(), ws.to_str().unwrap());
+    let base = ["--state", st, "--config", cf, "--workspace", w];
+    let go = |sub: &str, extra: &[&str]| {
+        let mut a = vec!["preset", sub];
+        a.extend_from_slice(extra);
+        a.extend_from_slice(&base);
+        run(&a)
+    };
+    let (ok, v) = go("show", &[]);
+    assert!(ok && v.get("preset").is_some_and(|p| matches!(p, Value::Null)), "{:?}", v);
+    let (ok, v) = go("set", &["--mode", "hybrid"]);
+    assert!(ok && s(&v, "preset") == "hybrid", "{:?}", v);
+    let (ok, v) = go("set", &["--mode", "yolo"]);
+    assert!(!ok && s(&v, "type") == "error", "an unknown mode is refused: {:?}", v);
+    assert_eq!(s(&go("show", &[]).1, "preset"), "hybrid");
+    let (ok, v) = go("clear", &[]);
+    assert!(ok && v.get("cleared").and_then(|b| b.as_bool()) == Some(true) && matches!(v.get("preset"), Some(Value::Null)));
+    for d in [state, cfg, ws] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

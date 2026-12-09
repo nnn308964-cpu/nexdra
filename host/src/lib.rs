@@ -21,6 +21,7 @@ pub mod lock;
 pub mod model_assist;
 pub mod models;
 pub mod persist;
+pub mod preset;
 pub mod pyfind;
 pub mod request_track;
 pub mod resourcecmd;
