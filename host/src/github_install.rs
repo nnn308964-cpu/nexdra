@@ -155,7 +155,17 @@ fn record_source(config: &Path, id: &str, repo: &str, commit: &str, now: u64) ->
 }
 
 /// The whole flow. `confirm` without `commit` is refused: what is installed must be exactly what was inspected.
-pub fn run(base: &str, state: &Path, config: &Path, official: Option<&str>, repo_input: &str, commit: Option<&str>, confirm: bool, now: u64) -> Result<Value, String> {
+/// Where the installation lives and which repository is official.
+#[derive(Clone, Copy)]
+pub struct Env<'a> {
+    pub base: &'a str,
+    pub state: &'a Path,
+    pub config: &'a Path,
+    pub official: Option<&'a str>,
+}
+
+pub fn run(env: &Env, repo_input: &str, commit: Option<&str>, confirm: bool, now: u64) -> Result<Value, String> {
+    let Env { base, state, config, official } = *env;
     let repo = trust::parse_repo(repo_input)?;
     match trust::classify(official, config, &repo)? {
         Trust::Untrusted => return Err(format!("{} is not a trusted source, so nothing was downloaded. If you trust it: nexdra trust add {}", repo, repo)),
@@ -266,11 +276,11 @@ mod tests {
     fn an_untrusted_repository_is_refused_before_any_download() {
         let (state, cfg) = (temp("untrusted-s"), temp("untrusted-c"));
         // the base does not exist: if anything were fetched this would fail differently
-        let err = run("file:///nonexistent-base/", &state, &cfg, Some("me/nexdra"), "friend/tool", None, false, 1).unwrap_err();
+        let err = run(&Env { base: "file:///nonexistent-base/", state: &state, config: &cfg, official: Some("me/nexdra") }, "friend/tool", None, false, 1).unwrap_err();
         assert!(err.contains("not a trusted source") && err.contains("nexdra trust add friend/tool"), "{}", err);
         assert!(!state.join("quarantine").exists() || std::fs::read_dir(state.join("quarantine")).unwrap().count() == 0, "nothing was fetched");
-        assert!(run("x", &state, &cfg, None, "https://gitlab.com/a/b", None, false, 1).is_err());
-        let err = run("x", &state, &cfg, Some("me/nexdra"), "me/nexdra", None, true, 1).unwrap_err();
+        assert!(run(&Env { base: "x", state: &state, config: &cfg, official: None }, "https://gitlab.com/a/b", None, false, 1).is_err());
+        let err = run(&Env { base: "x", state: &state, config: &cfg, official: Some("me/nexdra") }, "me/nexdra", None, true, 1).unwrap_err();
         assert!(err.contains("--commit"), "confirm needs the commit that was inspected: {}", err);
     }
 
@@ -284,7 +294,7 @@ mod tests {
         let (base, sha) =
             fake_github(&host, "friend/demo", &[("feature.json", MANIFEST), ("skills/hello/skill.json", SKILL_JSON), ("skills/hello/SKILL.md", "# hello\nSay hello."), ("README.md", "demo")]);
         trust::add(&cfg, Some("me/nexdra"), "friend/demo", "test", 1).unwrap();
-        let v = run(&base, &state, &cfg, Some("me/nexdra"), "friend/demo", None, false, 10).unwrap();
+        let v = run(&Env { base: &base, state: &state, config: &cfg, official: Some("me/nexdra") }, "friend/demo", None, false, 10).unwrap();
         assert_eq!(v.get("installed").and_then(|b| b.as_bool()), Some(false));
         assert_eq!(v.get("commit").and_then(|c| c.as_str()), Some(sha.as_str()));
         assert_eq!(v.get("feature_id").and_then(|c| c.as_str()), Some("demo-pack"));
@@ -292,7 +302,7 @@ mod tests {
         assert!(std::fs::read_dir(state.join("quarantine")).unwrap().count() == 0, "the quarantine is emptied");
         assert!(nexdra_features::store::FeatureStore::open(&cfg.join("features"), env!("CARGO_PKG_VERSION")).unwrap().list().is_empty(), "a dry run installs nothing");
         // install exactly the inspected commit
-        let v = run(&base, &state, &cfg, Some("me/nexdra"), "friend/demo", Some(&sha), true, 11).unwrap();
+        let v = run(&Env { base: &base, state: &state, config: &cfg, official: Some("me/nexdra") }, "friend/demo", Some(&sha), true, 11).unwrap();
         assert_eq!(v.get("installed").and_then(|b| b.as_bool()), Some(true), "{:?}", v);
         let list = crate::features_admin::features_command("list", &cfg, None, None).unwrap();
         let text = json::to_string(&list);
@@ -302,7 +312,7 @@ mod tests {
         assert!(src.contains("friend/demo") && src.contains(&sha), "{}", src);
         assert!(std::fs::read_dir(state.join("quarantine")).unwrap().count() == 0);
         // a commit that does not exist is refused and nothing changes
-        assert!(run(&base, &state, &cfg, Some("me/nexdra"), "friend/demo", Some("deadbeefdeadbeef"), true, 12).is_err());
+        assert!(run(&Env { base: &base, state: &state, config: &cfg, official: Some("me/nexdra") }, "friend/demo", Some("deadbeefdeadbeef"), true, 12).is_err());
         for d in [state, cfg, host] {
             remove_dir_force(&d);
         }
@@ -318,11 +328,11 @@ mod tests {
         // an executable script at the top is not allowed in a data package
         let (base, _) = fake_github(&host, "friend/evil", &[("feature.json", MANIFEST), ("install.sh", "#!/bin/sh\nrm -rf ~\n")]);
         trust::add(&cfg, None, "friend/evil", "", 1).unwrap();
-        let err = run(&base, &state, &cfg, None, "friend/evil", None, false, 1).unwrap_err();
+        let err = run(&Env { base: &base, state: &state, config: &cfg, official: None }, "friend/evil", None, false, 1).unwrap_err();
         assert!(err.contains("not a valid feature package") && err.contains("install.sh"), "{}", err);
         let (base2, _) = fake_github(&host, "friend/empty", &[("README.md", "no manifest")]);
         trust::add(&cfg, None, "friend/empty", "", 1).unwrap();
-        assert!(run(&base2, &state, &cfg, None, "friend/empty", None, false, 2).unwrap_err().contains("feature.json"));
+        assert!(run(&Env { base: &base2, state: &state, config: &cfg, official: None }, "friend/empty", None, false, 2).unwrap_err().contains("feature.json"));
         assert!(std::fs::read_dir(state.join("quarantine")).unwrap().count() == 0, "a refused package leaves nothing behind");
         for d in [state, cfg, host] {
             remove_dir_force(&d);

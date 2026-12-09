@@ -997,16 +997,10 @@ fn real_main() -> Result<(), String> {
             let cfg = UserConfig::locate(args.get("config"))?;
             let root = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
             let official = root.as_deref().and_then(nexdra_host::trust::official);
-            let v = nexdra_host::github_install::run(
-                &nexdra_host::github_install::github_base(),
-                &state,
-                cfg.dir(),
-                official.as_deref(),
-                args.get("repo").ok_or("--repo OWNER/NAME is required")?,
-                args.get("commit"),
-                args.flag("confirm"),
-                nexdra_builtin_tools::access::now_secs(),
-            )?;
+            let base = nexdra_host::github_install::github_base();
+            let env = nexdra_host::github_install::Env { base: &base, state: &state, config: cfg.dir(), official: official.as_deref() };
+            let v =
+                nexdra_host::github_install::run(&env, args.get("repo").ok_or("--repo OWNER/NAME is required")?, args.get("commit"), args.flag("confirm"), nexdra_builtin_tools::access::now_secs())?;
             out(&v);
             Ok(())
         }
