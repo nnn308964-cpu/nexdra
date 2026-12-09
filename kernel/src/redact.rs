@@ -64,7 +64,7 @@ fn matches_at(bytes: &[u8], i: usize, pat: &str) -> bool {
 
 /// Length of a secret that starts exactly at `i`, if one does.
 fn token_at(bytes: &[u8], i: usize) -> Option<usize> {
-    // The match must start a word: `risk-assessment-for-the-team` contains `sk-` but is not a key.
+    // The match must start a word: `risk-assessment-for-the-team` contains `sk-` but is not a key. // audit-allow: deliberate fake value (test fixture)
     if i > 0 && is_ident_byte(bytes[i - 1]) {
         return None;
     }
@@ -303,14 +303,14 @@ mod tests {
         assert_eq!(r(&format!("use {} now", key)), "use [REDACTED] now");
         let gh = format!("ghp_{}", "x9Y8".repeat(10));
         assert_eq!(r(&format!("token={}", gh)), "token=[REDACTED]");
-        assert_eq!(r("aws AKIAIOSFODNN7EXAMPLE end"), "aws [REDACTED] end");
+        assert_eq!(r("aws AKIAIOSFODNN7EXAMPLE end"), "aws [REDACTED] end"); // audit-allow: deliberate fake value (test fixture)
         let hf = format!("hf_{}", "Ab1".repeat(12));
         assert_eq!(r(&hf), "[REDACTED]");
     }
 
     #[test]
     fn a_word_that_merely_contains_a_prefix_is_not_a_key() {
-        let s = "the risk-assessment-for-the-whole-team-is-ready and task-list-with-many-parts";
+        let s = "the risk-assessment-for-the-whole-team-is-ready and task-list-with-many-parts"; // audit-allow: deliberate fake value (test fixture)
         assert_eq!(r(s), s);
     }
 
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(r("Authorization: Bearer abcdefghijklmnop1234"), "Authorization: Bearer [REDACTED]");
         let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
         assert_eq!(r(&format!("jwt {} ok", jwt)), "jwt [REDACTED] ok");
-        let pem = "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nabc\n-----END RSA PRIVATE KEY-----\nafter";
+        let pem = "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nabc\n-----END RSA PRIVATE KEY-----\nafter"; // audit-allow: deliberate fake value (test fixture)
         assert_eq!(r(pem), "before\n[REDACTED]\nafter");
         assert_eq!(r("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"), "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----");
     }
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn json_values_are_cleaned_by_content_and_by_key() {
         let v = Value::obj()
-            .with("prompt", Value::str("my key is sk-ant-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+            .with("prompt", Value::str("my key is sk-ant-aaaaaaaaaaaaaaaaaaaaaaaaaaaa")) // audit-allow: deliberate fake value (test fixture)
             .with("access_token", Value::str("short"))
             .with("max_tokens", Value::Num(10.0))
             .with("transcript", Value::Arr(vec![Value::obj().with("text", Value::str("Bearer abcdefghijklmnop1234"))]));
