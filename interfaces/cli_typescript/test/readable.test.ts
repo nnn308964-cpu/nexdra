@@ -16,7 +16,7 @@ test("a list of objects becomes a table with a header, and the empty list says s
 });
 
 test("an object becomes key: value lines, nested objects are indented, booleans and null are words", () => {
-  const s = readable({ type: "acs_settings", agent: "main", mode: "acs", stored: false, policy: { auto_delegation: true, auto_max_risk: "YELLOW", baseline: ["READ"] }, extra: null });
+  const s = readable({ type: "settings", agent: "main", mode: "acs", stored: false, policy: { auto_delegation: true, auto_max_risk: "YELLOW", baseline: ["READ"] }, extra: null });
   noJson(s);
   assert.match(s, /^agent:\s+main$/m);
   assert.match(s, /^stored:\s+no$/m);
@@ -61,4 +61,38 @@ test("brief() summarises nested values on one line without braces", () => {
 test("the event renderer shows nested values as text (render.ts), not JSON", () => {
   const l = parseLine(JSON.stringify({ type: "x", v: 1 }));
   assert.ok(l);
+});
+
+test("acs show has its own layout: agent and system, what is granted automatically, how to change it", () => {
+  const s = readable({ type: "acs_settings", agent: "main", mode: "acs", mode_label: "ACS Only", stored: false, migrated_from_earlier_version: false, warnings: ["a file changed outside the permission commands"], policy: { auto_categories: ["READ", "WRITE", "EXECUTE"], auto_delegation: true, auto_max_risk: "YELLOW", baseline: ["READ"], default_duration_secs: 900, max_duration_secs: 3600, explicit_deny_protection: true, max_active_per_principal: 64, temporary_capabilities: true } });
+  noJson(s);
+  assert.match(s, /^Agent main: ACS Only \(acs\), not run yet$/m);
+  assert.match(s, /categories:\s+READ, WRITE, EXECUTE/);
+  assert.match(s, /up to risk:\s+YELLOW/);
+  assert.match(s, /default 15 min, longest 60 min/);
+  assert.match(s, /! a file changed outside/);
+  assert.match(s, /\/acs mode acs\|traditional\|hybrid -- reason/);
+});
+
+test("inspect has its own layout: outcome, prompt, answer, counts of what happened, a hint for the transcript", () => {
+  const events = [
+    { seq: 1, type: "session.started", time: "10:00:01", payload: {} },
+    { seq: 2, type: "tool.execution.completed", time: "10:00:02", payload: { tool_id: "read" } },
+    { seq: 3, type: "tool.execution.completed", time: "10:00:03", payload: { tool_id: "write" } },
+    { seq: 4, type: "permission.decided", time: "10:00:03", payload: { decision: "deny" } },
+    { seq: 5, type: "session.finished", time: "10:00:09", payload: {} },
+  ];
+  const s = readable({ type: "inspect", session_id: "s-4", events, snapshot: { outcome: "completed", prompt: "write a file", final_text: "wrote out.txt", plan: { steps: [1, 2] } } });
+  noJson(s);
+  assert.match(s, /^Session s-4: completed$/m);
+  assert.match(s, /asked:\s+write a file/);
+  assert.match(s, /plan:\s+2 steps/);
+  assert.match(s, /Events: 5 \(10:00:01 to 10:00:09\)/);
+  assert.match(s, /tools used:\s+read x1, write x1/);
+  assert.match(s, /denied:\s+1/);
+  assert.match(s, /--transcript/);
+  const t = readable({ type: "inspect", session_id: "s-4", events: [], snapshot: { outcome: "completed", transcript: [{ role: "user", content: "hi" }] } });
+  assert.match(t, /Transcript \(1 messages\)/);
+  assert.match(t, /user: hi/);
+  noJson(readable({ type: "inspect", snapshot: 5, events: "x" }));
 });

@@ -110,12 +110,78 @@ function renderValue(v: Json, indent: string, width: number, out: string[], name
   }
 }
 
+// ---- commands with their own layout (the generic renderer below handles every other reply) --------------------------------
+const list = (v: Json): string[] => (Array.isArray(v) ? v.map((x) => scalar(x, "", 40)) : []);
+const rec = (v: Json): Record<string, Json> => (isRecord(v) ? v : {});
+const minutes = (secs: Json): string => (typeof secs === "number" ? `${Math.round(secs / 60)} min` : "-");
+const yn = (v: Json) => (v === true ? "yes" : v === false ? "no" : "-");
+
+/** `nexdra acs show`: who, which permission system, what is granted automatically, and how to change it. */
+export function renderAcsSettings(l: Record<string, Json>): string[] {
+  const p = rec(l.policy);
+  const out = [`Agent ${scalar(l.agent)}: ${scalar(l.mode_label)} (${scalar(l.mode)})${l.stored === false ? ", not run yet" : ""}`];
+  if (l.migrated_from_earlier_version === true) out.push("  kept the Traditional system from an earlier version until you change it");
+  out.push("", "Automatically granted (no question asked):");
+  out.push(`  categories:       ${list(p.auto_categories).join(", ") || "none"}`);
+  out.push(`  up to risk:       ${scalar(p.auto_max_risk)}`);
+  out.push(`  always allowed:   ${list(p.baseline).join(", ") || "none"}`);
+  out.push("", "Rules of the engine:");
+  out.push(`  automatic delegation:    ${yn(p.auto_delegation)}`);
+  out.push(`  temporary capabilities:  ${yn(p.temporary_capabilities)} (default ${minutes(p.default_duration_secs)}, longest ${minutes(p.max_duration_secs)})`);
+  out.push(`  explicit deny wins:      ${yn(p.explicit_deny_protection)}`);
+  out.push(`  grants at once, max:     ${scalar(p.max_active_per_principal)}`);
+  const warns = list(l.warnings);
+  if (warns.length) out.push("", "Warnings:", ...warns.map((w) => `  ! ${w}`));
+  out.push("", "Change the system:  /acs mode acs|traditional|hybrid -- reason     See the log:  /acs audit");
+  return out;
+}
+
+/** `nexdra inspect SESSION`: the outcome, the prompt and answer, what the run did (counts, never content) and how to see more. */
+export function renderInspect(l: Record<string, Json>): string[] {
+  const snap = rec(l.snapshot);
+  const events = Array.isArray(l.events) ? (l.events as Record<string, Json>[]) : [];
+  const out = [`Session ${scalar(l.session_id)}: ${scalar(snap.outcome ?? "no result saved")}`];
+  if (snap.prompt) out.push(`  asked:   ${scalar(snap.prompt, "", 100)}`);
+  if (snap.final_text) out.push(`  answer:  ${scalar(snap.final_text, "", 100)}`);
+  const steps = rec(snap.plan).steps;
+  if (Array.isArray(steps)) out.push(`  plan:    ${steps.length} step${steps.length === 1 ? "" : "s"}`);
+  if (snap.resumed_from) out.push(`  resumed from: ${scalar(snap.resumed_from)}`);
+  if (events.length) {
+    const count = (f: (e: Record<string, Json>) => string | null) => {
+      const m = new Map<string, number>();
+      for (const e of events) { const k = f(e); if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+      return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${k} x${n}`).join(", ");
+    };
+    out.push("", `Events: ${events.length} (${scalar(events[0].time)} to ${scalar(events[events.length - 1].time)})`);
+    const tools = count((e) => (e.type === "tool.execution.completed" ? scalar(rec(e.payload).tool_id) : null));
+    if (tools) out.push(`  tools used:   ${tools}`);
+    const denied = events.filter((e) => e.type === "permission.decided" && rec(e.payload).decision === "deny").length;
+    out.push(`  denied:       ${denied}`);
+    out.push(`  most common:  ${count((e) => scalar(e.type))}`);
+  }
+  if (Array.isArray(snap.transcript)) {
+    out.push("", `Transcript (${snap.transcript.length} messages):`);
+    for (const m of snap.transcript as Json[]) out.push(`  ${isRecord(m) ? `${scalar(m.role)}: ${scalar(m.content ?? m.text ?? "", "", 90)}` : scalar(m, "", 90)}`);
+  } else if (snap.outcome !== undefined) out.push("", "The conversation text is not shown here; add --transcript to see it.");
+  return out;
+}
+
+const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { acs_settings: renderAcsSettings, inspect: renderInspect };
+
 /** The readable text of one host reply. Never throws and never returns JSON. */
 export function readable(line: Json, width = 80): string {
   try {
     const out: string[] = [];
     if (isRecord(line)) {
       if (line.type === "error") return `error: ${scalar(line.message, "message", 300)}`;
+      const custom = typeof line.type === "string" ? CUSTOM[line.type] : undefined;
+      if (custom) {
+        try {
+          return custom(line).join("\n").trimEnd();
+        } catch {
+          /* an unexpected shape: the generic layout below */
+        }
+      }
       renderValue(line, "", Math.max(40, width), out);
       const tail = [line.note, line.next].filter((x) => typeof x === "string" && x) as string[];
       if (out.length === 0) out.push("Done.");
