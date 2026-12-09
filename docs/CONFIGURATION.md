@@ -98,7 +98,7 @@ nexdra limits show | nexdra limits reset
 What it does and does not do:
 - The unit is one model call. The intelligence module's own retries against the same provider and its fallback to another model happen inside that call and are not counted again.
 - The provider is the selected model's provider (or `NEXDRA_PROVIDER`). When no model is selected and the router chooses, only the global limits apply (the provider scope is `auto`).
-- Rate windows are remembered between runs (`<state>/requests/admission.json`, no request text), because every terminal request is its own process. Concurrency is counted inside one process (`nexdra-host serve`, delegated agents, side calls); two terminal requests running at the same moment do not see each other.
+- Rate windows are remembered between runs (`<state>/requests/admission.json`, no request text), because every terminal request is its own process. Concurrency limits are shared by every host process that uses the same state directory (one OS-locked slot file per allowed request in `<state>/requests/slots/`, released by the OS if a process dies), so two terminal requests running at the same moment count against each other. Where file locks are not supported, only the calls of one process are counted.
 - A damaged `limits.json` is reported and ignored for that run (`nexdra config repair` sets it aside). A limit of zero is refused: it would admit nothing for ever.
 
 ## 4. Memory and context

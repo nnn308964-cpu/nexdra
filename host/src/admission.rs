@@ -12,9 +12,12 @@
 //! * The provider is the one in the request requirements (the selected model, or `NEXDRA_PROVIDER`). When the router chooses (no selection), the
 //!   provider scope is `auto`; the global limits still apply.
 //! * There is one credential per provider, so a provider is also its account: "per account" and "per provider" are the same limit.
-//! * Concurrency limits are enforced inside one host process (`serve`, delegated agents, side calls). Every request of the terminal client runs in
-//!   its own process, so those are not counted against each other. Rate windows ARE shared: they are saved to `<state>/requests/admission.json`
-//!   after each admission and restored at start (best effort: two processes starting at the same moment can each miss the other's last entry).
+//! * Concurrency limits are shared by every host process that uses the same state directory: each allowed request is one OS-locked slot file in
+//!   `<state>/requests/slots/` (global scope and provider scope), held while the call runs and released by the OS when the process ends, however
+//!   it ends. Two terminal requests running at the same moment therefore count against each other. This needs a filesystem that supports file
+//!   locks; where a slot file cannot be created or locked, only the calls of this process are counted (a note-free fallback, not an error).
+//!   Rate windows are shared too: they are saved to `<state>/requests/admission.json` after each admission and restored at start (best effort:
+//!   two processes starting at the same moment can each miss the other's last entry).
 
 use crate::limits::Limits;
 use nexdra_agent_loop::{ModelClient, ModelError, ModelReply};
@@ -24,7 +27,8 @@ use nexdra_kernel::json::{self, Value};
 use nexdra_request_runtime::admission::{Account, AdmissionController, AdmissionRequest, Outcome, Reject, ScopeKey, ScopeLimits, WaitReason};
 use nexdra_request_runtime::clock::{Clock, SystemClock};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,6 +71,7 @@ pub struct AdmittedModelClient {
     clock: Arc<dyn Clock>,
     max_wait_ms: u64,
     provider_limits: Mutex<std::collections::BTreeMap<String, ScopeLimits>>,
+    global_limits: Mutex<ScopeLimits>,
     known: Mutex<BTreeSet<String>>,
     fallback_provider: Option<String>,
     rates_file: Option<PathBuf>,
@@ -109,6 +114,7 @@ impl AdmittedModelClient {
             clock,
             max_wait_ms,
             provider_limits: Mutex::new(Default::default()),
+            global_limits: Mutex::new(ScopeLimits::default()),
             known: Mutex::new(BTreeSet::new()),
             fallback_provider: None,
             rates_file: None,
@@ -125,6 +131,7 @@ impl AdmittedModelClient {
         c.fallback_provider = fallback_provider.filter(|p| crate::limits::valid_provider_name(p));
         c.bus = bus;
         c.ctl.set_limits(ScopeKey::Global, limits.global.to_scope_limits());
+        *c.global_limits.lock().unwrap_or_else(|e| e.into_inner()) = limits.global.to_scope_limits();
         for (name, spec) in &limits.providers {
             c.provider_limits.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), spec.to_scope_limits());
         }
@@ -134,6 +141,7 @@ impl AdmittedModelClient {
     }
 
     pub fn set_global_limits(&self, l: ScopeLimits) {
+        *self.global_limits.lock().unwrap_or_else(|e| e.into_inner()) = l;
         self.ctl.set_limits(ScopeKey::Global, l);
     }
     pub fn set_provider_limits(&self, provider: &str, l: ScopeLimits) {
@@ -240,6 +248,71 @@ impl AdmittedModelClient {
 
     // ---- the gate -----------------------------------------------------------------------------------------------------------------------------
 
+    /// The cross-process part of the concurrency limits: one OS-locked slot file per allowed request, for the global scope and the
+    /// provider's scope. `Err(scope)` names the scope whose slots are all taken by other processes (nothing stays held). Only when the
+    /// client has a state directory (`rates_file`); without one, or when a slot file cannot be used, only this process is counted.
+    fn try_slots(&self, provider: &str) -> Result<Vec<File>, ScopeKey> {
+        let Some(dir) = self.rates_file.as_ref().and_then(|f| f.parent()).map(|d| d.join("slots")) else { return Ok(Vec::new()) };
+        let global = self.global_limits.lock().unwrap_or_else(|e| e.into_inner()).max_concurrent;
+        let own = self.provider_limits.lock().unwrap_or_else(|e| e.into_inner()).get(provider).and_then(|l| l.max_concurrent);
+        let mut held = Vec::new();
+        for (scope, max) in [(ScopeKey::Global, global), (ScopeKey::Provider(provider.to_string()), own)] {
+            let Some(max) = max else { continue };
+            match try_slot(&dir, &scope, max) {
+                Slot::Got(f) => held.push(f),
+                Slot::Full => return Err(scope),
+                Slot::Unavailable => {}
+            }
+        }
+        Ok(held)
+    }
+
+    /// Waits a little, or refuses at once when the slot cannot come within `max_wait_s`. `Ok` means: try again.
+    fn wait_or_refuse(&self, reason: WaitReason, retry_at_ms: Option<u64>, now: u64, started: u64, told: &mut bool, provider: &str) -> Result<(), ModelError> {
+        let (scope, what) = match &reason {
+            WaitReason::RateLimited(s) => (s.clone(), "request rate limit"),
+            WaitReason::ConcurrencyFull(s) => (s.clone(), "concurrent request limit"),
+        };
+        let waited = now.saturating_sub(started);
+        let budget_left = self.max_wait_ms.saturating_sub(waited);
+        let needed = retry_at_ms.map(|t| t.saturating_sub(now));
+        // Refuse at once when the slot cannot come within the budget: waiting would only delay the same answer.
+        let too_long = match needed {
+            Some(n) => n > budget_left,
+            None => budget_left == 0,
+        };
+        if too_long {
+            self.publish("admission.refused", provider, &scope, needed.unwrap_or(0));
+            let message = match needed {
+                Some(n) => format!(
+                    "model request refused: the {} for {} is reached; the next slot is free in {} s (try again then, or raise the limit with `nexdra limits`; it waits at most {} s: `max_wait_s`)",
+                    what,
+                    describe(&scope),
+                    seconds_up(n),
+                    self.max_wait_ms / 1000
+                ),
+                None => format!(
+                    "model request refused: the {} for {} is reached and no slot freed up in time (it waits at most {} s: `max_wait_s`); try again when a request has finished, or raise the limit with `nexdra limits`",
+                    what,
+                    describe(&scope),
+                    self.max_wait_ms / 1000
+                ),
+            };
+            return Err(ModelError { message, retryable: true });
+        }
+        if !*told {
+            *told = true;
+            self.publish("admission.waiting", provider, &scope, needed.unwrap_or(0));
+            match needed {
+                Some(n) => self.tell(&format!("waiting about {} s: the {} for {} is reached", seconds_up(n), what, describe(&scope))),
+                None => self.tell(&format!("waiting for another request to finish: the {} for {} is reached", what, describe(&scope))),
+            }
+        }
+        let nap = needed.map(|n| n.min(POLL_MS)).unwrap_or(POLL_MS).max(1);
+        std::thread::sleep(Duration::from_millis(nap));
+        Ok(())
+    }
+
     fn admit(&self, provider: &str, model: &str, cancel: &Arc<AtomicBool>) -> Result<Held<'_>, ModelError> {
         self.ensure_account(provider);
         let n = self.seq.fetch_add(1, Ordering::SeqCst);
@@ -251,6 +324,15 @@ impl AdmittedModelClient {
                 return Err(ModelError { message: "cancelled while waiting for a free model request slot".into(), retryable: false });
             }
             let now = self.clock.now_ms();
+            // Slots shared with other host processes come first: a rate permit is spent when it is granted, so it must not be taken
+            // for a call that then has to wait for a slot.
+            let slots = match self.try_slots(provider) {
+                Ok(s) => s,
+                Err(scope) => {
+                    self.wait_or_refuse(WaitReason::ConcurrencyFull(scope), None, now, started, &mut told, provider)?;
+                    continue;
+                }
+            };
             match self.ctl.try_admit(&req) {
                 Outcome::Admitted(permit) => {
                     if self.ctl.begin_dispatch(&permit.admission_id, &permit.account_id, &permit.model_id).is_err() {
@@ -258,62 +340,54 @@ impl AdmittedModelClient {
                         return Err(ModelError { message: "internal error: the admission permit could not be used".into(), retryable: false });
                     }
                     self.save_rates();
-                    return Ok(Held { ctl: &self.ctl, id: permit.admission_id });
+                    return Ok(Held { ctl: &self.ctl, id: permit.admission_id, _slots: slots });
                 }
                 Outcome::Rejected(Reject::Cancelled) => return Err(ModelError { message: "cancelled while waiting for a free model request slot".into(), retryable: false }),
                 Outcome::Rejected(r) => return Err(ModelError { message: format!("the model request was not admitted ({:?})", r), retryable: false }),
                 Outcome::Wait { reason, retry_at_ms } => {
-                    let (scope, what) = match &reason {
-                        WaitReason::RateLimited(s) => (s.clone(), "request rate limit"),
-                        WaitReason::ConcurrencyFull(s) => (s.clone(), "concurrent request limit"),
-                    };
-                    let waited = now.saturating_sub(started);
-                    let budget_left = self.max_wait_ms.saturating_sub(waited);
-                    let needed = retry_at_ms.map(|t| t.saturating_sub(now));
-                    // Refuse at once when the slot cannot come within the budget: waiting would only delay the same answer.
-                    let too_long = match needed {
-                        Some(n) => n > budget_left,
-                        None => budget_left == 0,
-                    };
-                    if too_long {
-                        self.publish("admission.refused", provider, &scope, needed.unwrap_or(0));
-                        let message = match needed {
-                            Some(n) => format!(
-                                "model request refused: the {} for {} is reached; the next slot is free in {} s (try again then, or raise the limit with `nexdra limits`; it waits at most {} s: `max_wait_s`)",
-                                what,
-                                describe(&scope),
-                                seconds_up(n),
-                                self.max_wait_ms / 1000
-                            ),
-                            None => format!(
-                                "model request refused: the {} for {} is reached and no slot freed up in time (it waits at most {} s: `max_wait_s`); try again when a request has finished, or raise the limit with `nexdra limits`",
-                                what,
-                                describe(&scope),
-                                self.max_wait_ms / 1000
-                            ),
-                        };
-                        return Err(ModelError { message, retryable: true });
-                    }
-                    if !told {
-                        told = true;
-                        self.publish("admission.waiting", provider, &scope, needed.unwrap_or(0));
-                        match needed {
-                            Some(n) => self.tell(&format!("waiting about {} s: the {} for {} is reached", seconds_up(n), what, describe(&scope))),
-                            None => self.tell(&format!("waiting for another request to finish: the {} for {} is reached", what, describe(&scope))),
-                        }
-                    }
-                    let nap = needed.map(|n| n.min(POLL_MS)).unwrap_or(POLL_MS).max(1);
-                    std::thread::sleep(Duration::from_millis(nap));
+                    drop(slots);
+                    self.wait_or_refuse(reason, retry_at_ms, now, started, &mut told, provider)?;
                 }
             }
         }
     }
 }
 
+enum Slot {
+    Got(File),
+    Full,
+    /// The slot files cannot be used here (no directory, no locking): only this process is counted.
+    Unavailable,
+}
+
+fn slot_file_stem(scope: &ScopeKey) -> String {
+    scope.label().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+/// One of `max` slots of `scope`: an exclusive OS lock on `<dir>/<scope>-<n>.slot`, held until the returned file is dropped. The OS gives the
+/// lock up when the process ends, however it ends, so a crashed process cannot leak a slot.
+fn try_slot(dir: &Path, scope: &ScopeKey, max: u32) -> Slot {
+    if std::fs::create_dir_all(dir).is_err() {
+        return Slot::Unavailable;
+    }
+    for i in 0..max {
+        let path = dir.join(format!("{}-{}.slot", slot_file_stem(scope), i));
+        let Ok(f) = OpenOptions::new().create(true).truncate(false).write(true).open(&path) else { return Slot::Unavailable };
+        match f.try_lock() {
+            Ok(()) => return Slot::Got(f),
+            Err(TryLockError::WouldBlock) => continue,
+            Err(TryLockError::Error(_)) => return Slot::Unavailable,
+        }
+    }
+    Slot::Full
+}
+
 /// Releases the permit when the call ends, however it ends (a return, an error, a panic).
 struct Held<'a> {
     ctl: &'a AdmissionController,
     id: String,
+    /// Locks on the cross-process slots; dropping them frees the slots.
+    _slots: Vec<File>,
 }
 impl Drop for Held<'_> {
     fn drop(&mut self) {
@@ -628,5 +702,92 @@ mod tests {
         let doc = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert!(doc.get("rates").unwrap().as_array().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn two_processes(tag: &str, probe: &Arc<Probe>, wait_ms: u64, limit: ScopeLimits) -> (AdmittedModelClient, AdmittedModelClient, PathBuf) {
+        // Two clients with the same state directory stand in for two host processes: nothing is shared between them in memory.
+        let dir = tmp(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("admission.json");
+        let mk = || {
+            let mut c = AdmittedModelClient::new(probe.clone(), Arc::new(SystemClock::new()), wait_ms);
+            c.set_rates_file(Some(file.clone()));
+            c.set_provider_limits("a", limit);
+            c
+        };
+        (mk(), mk(), dir)
+    }
+
+    #[test]
+    fn the_concurrency_limit_is_shared_between_host_processes() {
+        let p = Probe::new(250);
+        let (one, two, dir) = two_processes("slots", &p, 5_000, ScopeLimits { rate: None, max_concurrent: Some(1) });
+        let (one, two) = (Arc::new(one), Arc::new(two));
+        let hs: Vec<_> = [one.clone(), two.clone(), one.clone(), two.clone()].into_iter().map(|c| std::thread::spawn(move || c.generate(&req("a"), &Value::obj(), &no_cancel()).unwrap())).collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(p.calls.load(Ordering::SeqCst), 4, "every call was served, in turn");
+        assert_eq!(p.peak.load(Ordering::SeqCst), 1, "never more than one at once ACROSS the two processes");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_slot_held_by_another_process_refuses_a_call_that_cannot_wait_and_names_the_scope() {
+        let p = Probe::new(600);
+        let (one, two, dir) = two_processes("slots-refuse", &p, 100, ScopeLimits { rate: None, max_concurrent: Some(1) });
+        let one = Arc::new(one);
+        let o2 = one.clone();
+        let busy = std::thread::spawn(move || o2.generate(&req("a"), &Value::obj(), &no_cancel()).unwrap());
+        while p.calls.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let e = two.generate(&req("a"), &Value::obj(), &no_cancel()).unwrap_err();
+        assert!(e.retryable && e.message.contains("provider a") && e.message.contains("concurrent request limit"), "{}", e.message);
+        busy.join().unwrap();
+        two.generate(&req("a"), &Value::obj(), &no_cancel()).expect("the slot is free again once the other call ended");
+        assert_eq!(p.calls.load(Ordering::SeqCst), 2, "the refused call never reached the model");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_global_limit_is_shared_across_providers_and_processes() {
+        let p = Probe::new(250);
+        let dir = tmp("slots-global");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = || {
+            let mut c = AdmittedModelClient::new(p.clone(), Arc::new(SystemClock::new()), 5_000);
+            c.set_rates_file(Some(dir.join("admission.json")));
+            c.set_global_limits(ScopeLimits { rate: None, max_concurrent: Some(1) });
+            Arc::new(c)
+        };
+        let (one, two) = (mk(), mk());
+        let hs: Vec<_> = [(one.clone(), "a"), (two.clone(), "b"), (one, "b"), (two, "a")]
+            .into_iter()
+            .map(|(c, prov)| std::thread::spawn(move || c.generate(&req(prov), &Value::obj(), &no_cancel()).unwrap()))
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(p.peak.load(Ordering::SeqCst), 1);
+        assert_eq!(p.calls.load(Ordering::SeqCst), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_a_state_directory_nothing_is_written_and_the_in_process_limit_still_holds() {
+        let p = Probe::new(30);
+        let c = Arc::new(AdmittedModelClient::new(p.clone(), Arc::new(SystemClock::new()), 5_000));
+        c.set_provider_limits("a", ScopeLimits { rate: None, max_concurrent: Some(1) });
+        let hs: Vec<_> = (0..3)
+            .map(|_| {
+                let c = c.clone();
+                std::thread::spawn(move || c.generate(&req("a"), &Value::obj(), &no_cancel()).unwrap())
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(p.peak.load(Ordering::SeqCst), 1);
     }
 }
