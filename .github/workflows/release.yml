@@ -111,4 +111,4 @@ jobs:
           v="${{ steps.meta.outputs.version }}"
           pre=""; [ "${{ steps.meta.outputs.channel }}" = "stable" ] || pre="--prerelease"
           gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexdra $v (${{ steps.meta.outputs.channel }})" --notes-file dist/RELEASE_NOTES.md $pre \
-            dist/nexdra-$v.tar.gz dist/nexdra-$v.zip dist/SHA256SUMS dist/get-nexdra.sh
+            dist/nexdra-$v.tar.gz dist/nexdra-$v.zip dist/nexdra-$v.bundle dist/SHA256SUMS dist/get-nexdra.sh

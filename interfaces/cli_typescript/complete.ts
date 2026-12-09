@@ -20,6 +20,8 @@ export type CompletionSpec = {
   /** Options offered once a subcommand is typed (e.g. `--reason TEXT`); they start with `--`, so they only show when the person types it. */
   /** Names are read (and the host asked) only after a subcommand is typed, so typing the command alone costs no call. */
   afterSubcommand?: boolean;
+  /** Items that depend on the position and on the words before it (e.g. a category after `deny`, a risk level after `--auto-max-risk`). */
+  at?: (words: string[]) => ArgItem[] | null;
   options?: { name: string; description: string }[];
   /** Cache key part when the names depend on the words typed (e.g. /mcp add lists the catalog). Default: one list per command. */
   variant?: (words: string[]) => string;
@@ -68,6 +70,8 @@ export function argItems(env: SourceEnv, command: string, words: string[]): ArgI
   if (words.length === 0 && spec.subcommands) out.push(...spec.subcommands.map((s) => ({ name: s.name, kind: s.kind ?? "subcommand", description: s.description })));
   const wantNames = spec.names && !(spec.afterSubcommand && words.length === 0) && (words.length === 0 || !spec.namedBy || spec.namedBy.includes(words[0]));
   if (wantNames && spec.names) out.push(...cached(`${command} ${spec.variant ? spec.variant(words) : ""}`, () => spec.names!(env, words)));
+  const here = spec.at?.(words);
+  if (here) out.push(...here);
   if (spec.options && words.length > 0) out.push(...spec.options.map((o) => ({ name: o.name, kind: "option", description: o.description })));
   return out.length ? out : null;
 }
@@ -165,7 +169,7 @@ const NO_COMPLETION = new Map<string, string>([
   ["/help", "no arguments"], ["/provider", "a step-by-step wizard"], ["/providers", "no arguments"], ["/remove", "chooses from a list it shows"], ["/workspace", "a path typed by the person"],
   ["/new", "no arguments"], ["/conversations", "chooses from a list it shows"], ["/resume", "chooses from a list it shows"], ["/capabilities", "free text"], ["/diff", "no arguments"],
   ["/view", "values registered above"], ["/update-mode", "no arguments"], ["/intent", "no fixed arguments"], ["/sessions", "no arguments"], ["/inspect", "a session id typed by the person"],
-  ["/recover", "no arguments"], ["/version", "no arguments"], ["/clear", "no arguments"], ["/exit", "no arguments"], ["/doctor", "no arguments"], ["/model", "chooses from a list it shows"],
+  ["/recover", "no arguments"], ["/version", "no arguments"], ["/clear", "no arguments"], ["/exit", "no arguments"], ["/doctor", "no arguments"],
 ]);
 
 /** Every command must either register a completion source or say, with a reason, that it has none. */
@@ -219,3 +223,23 @@ for (const [cmd, opts] of [
   ["/access", [{ name: "--write", description: "allow writing, not only reading" }, REASON]],
   ["/storage", [{ name: "--apply", description: "really delete (otherwise a dry run)" }]],
 ] as [string, { name: string; description: string }[]][]) registerCompletion(cmd, { ...REGISTRY.get(cmd)!, options: opts });
+
+// ---- values that depend on the position or on the option just typed -------------------------------------------------------
+const RISKS: [string, string][] = [["GREEN", "low risk: reading"], ["YELLOW", "medium: workspace writes, build and test"], ["RED", "high: delete, network, install"]];
+const asValues = (xs: [string, string][], kind: string) => xs.map(([name, description]) => ({ name, kind, description }));
+/** The value that goes with the option typed last, or null. */
+function optionValue(words: string[]): ArgItem[] | null {
+  const last = words[words.length - 1] ?? "";
+  if (last === "--auto-max-risk" || last === "--max-risk") return asValues(RISKS, "risk");
+  if (last === "--auto-categories" || last === "--category") return asValues(CATEGORIES, "category");
+  if (last === "--baseline") return asValues(CATEGORIES.slice(0, 1), "category");
+  if (last === "--auto-delegation") return asValues(ON_OFF.map(([n, d]) => [n === "on" ? "true" : "false", d] as [string, string]), "value");
+  if (last === "--action") return asValues([["allow", "allow it"], ["prompt", "ask each time"], ["deny", "refuse it"]], "action");
+  return null;
+}
+for (const cmd of ["/rules", "/acs"]) {
+  const base = REGISTRY.get(cmd)!;
+  registerCompletion(cmd, { ...base, at: (w) => optionValue(w) ?? (cmd === "/rules" && ["allow", "prompt", "deny"].includes(w[0]) && w.length === 1 ? asValues(CATEGORIES, "category") : null) });
+}
+// /model takes provider/model: the configured providers are offered as "provider/" (the model list needs the network, so it is chosen from /models).
+registerCompletion("/model", { names: (env) => providerItems(env).map((i) => ({ ...i, name: `${i.name}/`, kind: "value", description: "then pick a model: /model " + i.name + "/MODEL" })) });

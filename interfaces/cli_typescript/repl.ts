@@ -22,6 +22,7 @@ import { autoStartEnabled, relaunchNexdra, runUpdate, runUpdateInteractive, upda
 import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./depsui.ts";
 import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
+import { readable } from "./readable.ts";
 import { fileURLToPath } from "node:url";
 
 export const COMMANDS: Command[] = [
@@ -1161,7 +1162,8 @@ export function resourceCommand(s: ReplState, d: Deps, which: "resource" | "secr
   if (s.state) args.push("--state", s.state);
   const r = d.hostCall(args);
   if (!r.ok) return say(s, renderCommandError(String(r.error)));
-  const text = typeof r.line?.text === "string" ? r.line.text : "";
+  // The host answers with ready text; a reply without it goes through the generic renderer, never shown as JSON.
+  const text = typeof r.line?.text === "string" ? r.line.text : r.line ? readable(r.line, 80) : "";
   s.out.write(text.endsWith("\n") ? text : text + "\n");
 }
 

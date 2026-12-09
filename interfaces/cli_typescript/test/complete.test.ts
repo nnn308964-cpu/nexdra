@@ -158,3 +158,24 @@ test("live lists: rules, packages, conversations and sessions are offered from t
   const bad = { host: () => { throw new Error("host down"); }, manager: () => ({ ok: true, data: {} }) };
   assert.doesNotThrow(() => argItems(bad, "/rules", ["delete"]));
 });
+
+test("values follow their option and their position: risk levels, categories after deny, permission systems after mode", async () => {
+  const { argItems } = await import("../complete.ts");
+  const env = { host: () => ({ ok: true, line: null, error: "" }), manager: () => ({ ok: true, data: {} }) };
+  const names = (cmd: string, words: string[]) => (argItems(env, cmd, words) ?? []).map((i: { name: string }) => i.name);
+  assert.deepEqual(["GREEN", "YELLOW", "RED"].filter((x) => names("/acs", ["policy", "--auto-max-risk"]).includes(x)), ["GREEN", "YELLOW", "RED"]);
+  assert.ok(names("/rules", ["deny"]).includes("NETWORK") && !names("/rules", ["deny", "WRITE"]).includes("NETWORK"));
+  assert.ok(names("/rules", ["add", "--action"]).includes("prompt"));
+});
+
+test("every subcommand a completion offers is documented in COMMANDS.md (the lists cannot drift from the documentation)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { completionCommands, argItems } = await import("../complete.ts");
+  const doc = readFileSync(new URL("../../../docs/COMMANDS.md", import.meta.url), "utf8");
+  const env = { host: () => ({ ok: true, line: null, error: "" }), manager: () => ({ ok: true, data: {} }) };
+  const missing: string[] = [];
+  for (const c of completionCommands()) {
+    for (const i of argItems(env, c, []) ?? []) if (i.kind === "subcommand" && !new RegExp(`(^|[^A-Za-z-])${i.name.replace(/[-]/g, "\-")}([^A-Za-z-]|$)`).test(doc)) missing.push(`${c} ${i.name}`);
+  }
+  assert.deepEqual(missing, [], `completion offers subcommands that COMMANDS.md never mentions: ${missing.join(", ")}`);
+});
