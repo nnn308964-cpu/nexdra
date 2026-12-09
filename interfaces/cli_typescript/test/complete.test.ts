@@ -119,3 +119,21 @@ test("a word that already is an item is submitted as typed; final values get no 
   assert.equal(partial[0].insert, "/mode ask");
   assert.equal(menuEntries(CMDS, "/mcp catalog", (c, w) => argItems(e, c, w))![0].insert, "/mcp catalog");
 });
+
+test("every slash command registers a completion source or declares, with a reason, that it has none (a new command cannot be forgotten)", async () => {
+  const { COMMANDS } = await import("../repl.ts");
+  const { completionDeclared } = await import("../complete.ts");
+  const missing = COMMANDS.map((c: { name: string }) => c.name).filter((n: string) => !completionDeclared(n));
+  assert.deepEqual(missing, [], `these commands have no completion source and no noCompletion declaration: ${missing.join(", ")}`);
+});
+
+test("the new fixed-value lists complete by prefix and /secrets offers names only", async () => {
+  const { argItems } = await import("../complete.ts");
+  const env = { host: () => ({ ok: true, line: null, error: "" }), manager: () => ({ ok: true, data: {} }) };
+  const names = (cmd: string, words: string[] = []) => (argItems(env, cmd, words) ?? []).map((i: { name: string }) => i.name);
+  assert.ok(names("/acs").includes("mode") && names("/acs").includes("new-agent-mode") && names("/acs").includes("revoke-all") && !names("/acs").includes("grant"));
+  assert.ok(names("/mcp").includes("list"));
+  assert.ok(["restore", "attach", "protect", "history"].every((x) => names("/update").includes(x)));
+  assert.deepEqual(names("/secrets"), ["list", "revoke"], "no `set`: a secret value never goes through the interface");
+  assert.ok(names("/features").includes("registry-add") && names("/network").includes("set") && names("/limits").includes("reset"));
+});

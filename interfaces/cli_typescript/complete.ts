@@ -95,7 +95,7 @@ function skillItems(env: SourceEnv): ArgItem[] {
 }
 
 registerCompletion("/mcp", {
-  subcommands: sub([["catalog", "servers Nexdra can configure"], ["suggest", "find a server for a task"], ["add", "configure a catalog server"], ["remove", "remove an installed server"], ["new", "create an empty custom server"]]),
+  subcommands: sub([["list", "your MCP servers and their tools"], ["catalog", "servers Nexdra can configure"], ["suggest", "find a server for a task"], ["add", "configure a catalog server"], ["remove", "remove an installed server"], ["new", "create an empty custom server"]]),
   names: mcpItems,
   namedBy: ["add", "remove"],
   variant: (w) => (w[0] === "add" ? "add" : ""),
@@ -116,8 +116,53 @@ registerCompletion("/tools", { subcommands: sub([["list", "every tool and whethe
 registerCompletion("/permission", { subcommands: values([["acs", "capability grants decided by the engine"], ["traditional", "the classic modes"], ["hybrid", "both"]]) });
 registerCompletion("/mode", { subcommands: values([["dynamic", "default: workspace writes and build/test approved and logged"], ["ask", "every write or command asks"], ["read", "read only"]]) });
 registerCompletion("/view", { subcommands: values([["compact", "least detail"], ["normal", "default"], ["detailed", "most detail"]]) });
-registerCompletion("/acs", { subcommands: sub([["show", "current grants"], ["plan", "predict a task's capabilities"], ["policy", "ACS policy"], ["grant", "grant a capability"], ["revoke", "revoke a grant"], ["audit", "the ACS audit log"], ["adopt", "adopt a plan"]]) });
+registerCompletion("/acs", { subcommands: sub([["show", "current grants"], ["plan", "predict a task's capabilities"], ["policy", "ACS policy"], ["style", "named permission styles (standard, strict, turbo, ...)"], ["mode", "acs, traditional or hybrid for an agent"], ["new-agent-mode", "the mode new agents start in"], ["revoke", "revoke a grant"], ["revoke-all", "revoke every grant"], ["audit", "the ACS audit log"], ["adopt", "accept the configuration files as they are"]]) });
 registerCompletion("/rules", { subcommands: sub([["list", "the rules"], ["allow", "add an allow rule"], ["prompt", "add a prompt rule"], ["deny", "add a deny rule"], ["edit", "change a rule"], ["delete", "delete a rule"], ["enable", "enable a rule"], ["disable", "disable a rule"], ["validate", "check the rules file"], ["reload", "read the rules again"], ["audit", "the rules audit log"]]) });
-registerCompletion("/update", { subcommands: sub([["check", "is there a newer release"], ["status", "this install and its source"], ["retry", "retry a waiting check"], ["diff", "what would change"], ["apply", "install the update"], ["rollback", "undo the last update"], ["recover", "resolve an interrupted update"], ["cleanup", "preview or remove safe updater caches and old backups"], ["verify", "check installed files"], ["source", "where updates come from"], ["detach", "stop following updates"]]) });
+registerCompletion("/update", { subcommands: sub([["check", "is there a newer release"], ["status", "this install and its source"], ["retry", "retry a waiting check"], ["diff", "what would change"], ["apply", "install the update"], ["rollback", "undo the last update"], ["recover", "resolve an interrupted update"], ["cleanup", "preview or remove safe updater caches and old backups"], ["verify", "check installed files"], ["restore", "restore a removed system file"], ["source", "where updates come from"], ["detach", "stop following updates"], ["attach", "follow updates again"], ["protect", "keep a file out of updates"], ["history", "past updates"]]) });
 registerCompletion("/rollback", { subcommands: values([["preview", "show what would be undone"]]) });
 registerCompletion("/compact", { subcommands: sub([["auto", "automatic compaction threshold or off"]]) });
+
+// ---- commands with fixed subcommands or values (completion for the rest of the list) ----------------------------------
+const CATEGORIES: [string, string][] = [["READ", "read files"], ["WRITE", "write files"], ["EXECUTE", "run commands"], ["NETWORK", "use the network"], ["DELETE", "delete files"], ["INSTALL", "install packages"]];
+const ON_OFF: [string, string][] = [["on", "turn on"], ["off", "turn off"]];
+const showSetReset: [string, string][] = [["show", "current settings"], ["set", "change one: set KEY VALUE"], ["reset", "restore the defaults"]];
+
+registerCompletion("/models", { subcommands: sub([["status", "background refresh state"], ["card", "details of one model"], ["compare", "compare models"], ["discover", "find models at your providers"], ["refresh", "refresh the model list now"], ["filter", "models matching a need"], ["free", "free models"], ["economical", "low-cost models"], ["local", "models on this machine"], ["list", "all known models"], ["benchmark", "measure a model"]]) });
+registerCompletion("/allow", { subcommands: values(CATEGORIES) });
+registerCompletion("/activity", { subcommands: values([...ON_OFF, ["clear", "clear the activity lines"]]) });
+registerCompletion("/narration", { subcommands: values(ON_OFF) });
+registerCompletion("/tokens", { subcommands: values(ON_OFF) });
+registerCompletion("/context", { subcommands: values([["all", "everything"], ["usage", "how full the context is"], ["breakdown", "what takes the space"], ["driver", "what drives growth"], ["limits", "the limits in force"], ["cloud", "provider-side figures"], ["history", "past usage"], ["optimize", "how to use less"]]) });
+registerCompletion("/memory", { subcommands: sub([["stats", "counts"], ["search", "find memory"], ["recent", "latest items"], ["retrieved", "what was retrieved"], ["inspect", "one item"], ["sources", "where items came from"], ["health", "memory health"], ["status", "on or off"], ["list", "your saved facts"], ["add", "save a fact"], ["update", "change a fact"], ["forget", "remove a fact"], ["clear", "remove all facts"], ["export", "write them to a file"], ["import", "read them from a file"], ["on", "turn memory on"], ["off", "turn memory off"]]) });
+registerCompletion("/extensions", { subcommands: sub([["list", "installed extensions"], ["remove", "remove one"], ["apps", "applications on this device"]]) });
+registerCompletion("/budget", { subcommands: sub([["show", "current budget"], ["configure", "change the budget"]]) });
+registerCompletion("/execution", { subcommands: sub([["status", "what is running"], ["resume", "continue a suspended task"], ["stop", "stop the task"]]) });
+registerCompletion("/thinking", { subcommands: sub([["summary", "what the agent did"], ["plan", "its plan"], ["steps", "its steps"], ["tools", "the tools it used"], ["context", "its context"], ["tokens", "token use"], ["history", "earlier runs"]]) });
+registerCompletion("/resource", { subcommands: sub([["register", "add a resource"], ["inspect", "show one"], ["usage", "its usage specification"], ["advance", "move its status forward"], ["activate", "make it usable"], ["disable", "switch it off"], ["enable", "switch it on"], ["revoke", "revoke its access"], ["remove", "remove it"], ["audit", "its audit log"], ["rules", "its rules"]]) });
+// Names only: the value of a secret is never typed into the interface, so there is no `set` here (run `nexdra secrets set NAME` in a terminal).
+registerCompletion("/secrets", { subcommands: sub([["list", "the names of stored secrets (never values)"], ["revoke", "remove a stored secret"]]) });
+registerCompletion("/network", { subcommands: sub(showSetReset) });
+registerCompletion("/limits", { subcommands: sub(showSetReset) });
+registerCompletion("/features", { subcommands: sub([["list", "installed packages"], ["recover", "recover after an interrupted operation"], ["validate", "check a package folder"], ["install", "install a package (disabled)"], ["upgrade", "upgrade a package"], ["enable", "enable a package"], ["disable", "disable a package"], ["rollback", "go back one version"], ["remove", "remove a package"], ["search", "search the registries"], ["get", "install from a registry"], ["registry-list", "your registries"], ["registry-add", "add a registry"], ["registry-remove", "remove a registry"], ["registry-keygen", "make a signing key pair"], ["registry-index", "write a registry index"]]) });
+registerCompletion("/config", { subcommands: sub([["repair", "set aside a damaged file and restore the last good one"], ["encrypt-credentials", "keep stored provider keys encrypted"]]) });
+registerCompletion("/deps", { subcommands: sub([["install", "install what is missing"], ["verify", "check what is installed"]]) });
+registerCompletion("/storage", { subcommands: sub([["show", "what uses space"], ["set", "set a retention age: set KEY DAYS"], ["reset", "remove the policy"], ["prune", "remove old data (dry run unless --apply)"]]) });
+registerCompletion("/access", { subcommands: sub([["list", "folders the sandbox may see"], ["grant", "let the sandbox see a folder: grant PATH"], ["revoke", "close one: revoke PATH"], ["clear", "close all"]]) });
+registerCompletion("/trust", { subcommands: sub([["list", "trusted GitHub sources"], ["add", "trust one: add OWNER/NAME"], ["remove", "stop trusting one"], ["check", "is one trusted"]]) });
+registerCompletion("/preset", { subcommands: sub([["show", "this project's mode"], ["set", "set it: set acs|traditional|hybrid"], ["clear", "remove it"]]) });
+registerCompletion("/pending", { subcommands: sub([["list", "requests waiting for you"], ["approve", "approve one: approve ID"], ["reject", "reject one: reject ID"], ["clear", "reject all"]]) });
+registerCompletion("/help-files", { subcommands: sub([["show", "the pages and their sizes"], ["on", "let the agent read them"], ["off", "stop that"]]) });
+
+/** Commands that take no arguments, or only free text, declared on purpose so a new command cannot be forgotten. */
+const NO_COMPLETION = new Map<string, string>([
+  ["/help", "no arguments"], ["/provider", "a step-by-step wizard"], ["/providers", "no arguments"], ["/remove", "chooses from a list it shows"], ["/workspace", "a path typed by the person"],
+  ["/new", "no arguments"], ["/conversations", "chooses from a list it shows"], ["/resume", "chooses from a list it shows"], ["/capabilities", "free text"], ["/diff", "no arguments"],
+  ["/view", "values registered above"], ["/update-mode", "no arguments"], ["/intent", "no fixed arguments"], ["/sessions", "no arguments"], ["/inspect", "a session id typed by the person"],
+  ["/recover", "no arguments"], ["/version", "no arguments"], ["/clear", "no arguments"], ["/exit", "no arguments"], ["/doctor", "no arguments"], ["/model", "chooses from a list it shows"],
+]);
+
+/** Every command must either register a completion source or say, with a reason, that it has none. */
+export function completionDeclared(command: string): boolean {
+  const c = command.toLowerCase();
+  return REGISTRY.has(c) || NO_COMPLETION.has(c);
+}
