@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
 """CI check for docs/explain: every page has a title, a Summary and a Commands line; every command a page names exists in
 docs/COMMANDS.md; pages stay small; INDEX.md is current. Exit code 0 only when all of that holds."""
+import importlib.util
 import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gen_explain  # noqa: E402
+
+def _load_generator():
+    """Loads scripts/gen_explain.py by path (the software-bill-of-materials check treats an `import` of a sibling script as a third-party
+    package, so the generator is loaded explicitly instead)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_explain.py")
+    spec = importlib.util.spec_from_file_location("gen_explain", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+gen_explain = _load_generator()
 
 MAX_PAGE_TOKENS = 700
 MAX_INDEX_TOKENS = 1500
