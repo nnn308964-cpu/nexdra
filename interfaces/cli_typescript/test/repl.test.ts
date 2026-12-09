@@ -572,7 +572,7 @@ test("the capability plan is made again when a permission setting changes (and s
 test("every management command of the command line is also a slash command, and runs the same implementation", async () => {
   const { COMMANDS } = await import("../repl.ts");
   const names = COMMANDS.map((c) => c.name);
-  for (const n of ["/acs", "/network", "/limits", "/features", "/hooks", "/sessions", "/inspect", "/recover", "/config", "/version", "/storage", "/doctor", "/access", "/rules", "/models", "/provider", "/memory", "/thinking", "/resource", "/secrets", "/intent"]) assert.ok(names.includes(n), `${n} is missing from the menu`);
+  for (const n of ["/acs", "/network", "/limits", "/features", "/hooks", "/sessions", "/inspect", "/recover", "/config", "/version", "/storage", "/doctor", "/access", "/trust", "/rules", "/models", "/provider", "/memory", "/thinking", "/resource", "/secrets", "/intent"]) assert.ok(names.includes(n), `${n} is missing from the menu`);
   assert.equal(new Set(names).size, names.length, "no duplicate entries");
   const f = fakeTerminal(300);
   const deps: Deps = { hostCall: () => ok({} as never), runSession: async () => ({ code: 0, result: null }) };

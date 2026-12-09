@@ -88,3 +88,30 @@ fn doctor_and_sandbox_report_without_changing_anything() {
     let _ = std::fs::remove_dir_all(state);
     let _ = std::fs::remove_dir_all(cfg);
 }
+
+#[test]
+fn trust_lists_the_official_repository_and_trusts_only_what_the_person_adds() {
+    let root = temp("trust-root");
+    let cfg = temp("trust-cfg");
+    std::fs::write(root.join("release.conf"), "product=X\nrepository=Me/Nexdra\n").unwrap();
+    let (r, c) = (root.to_str().unwrap(), cfg.to_str().unwrap());
+    let (ok, v) = run(&["trust", "list", "--repo-root", r, "--config", c]);
+    assert!(ok);
+    let rows = v.get("sources").and_then(|s| s.as_array()).unwrap();
+    assert_eq!((rows.len(), s(&rows[0], "repo"), s(&rows[0], "trust")), (1, "me/nexdra", "official"));
+    assert_eq!(s(&run(&["trust", "check", "--repo", "friend/tool", "--repo-root", r, "--config", c]).1, "trust"), "untrusted");
+    let (ok, v) = run(&["trust", "add", "--repo", "https://github.com/Friend/Tool.git", "--note", "a friend", "--repo-root", r, "--config", c]);
+    assert!(ok && v.get("sources").and_then(|s| s.as_array()).unwrap().len() == 2, "{:?}", v);
+    assert_eq!(s(&run(&["trust", "check", "--repo", "friend/tool", "--repo-root", r, "--config", c]).1, "trust"), "trusted");
+    for bad in ["https://gitlab.com/a/b", "me/nexdra"] {
+        let (ok, v) = run(&["trust", "add", "--repo", bad, "--repo-root", r, "--config", c]);
+        assert!(!ok && s(&v, "type") == "error", "{} must be refused: {:?}", bad, v);
+    }
+    let (ok, v) = run(&["trust", "remove", "--repo", "friend/tool", "--repo-root", r, "--config", c]);
+    assert!(ok && v.get("removed").and_then(|b| b.as_bool()) == Some(true));
+    assert_eq!(s(&run(&["trust", "check", "--repo", "friend/tool", "--repo-root", r, "--config", c]).1, "trust"), "untrusted");
+    let (ok, _) = run(&["trust", "remove", "--repo", "me/nexdra", "--repo-root", r, "--config", c]);
+    assert!(!ok, "the official repository cannot be removed");
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(cfg);
+}

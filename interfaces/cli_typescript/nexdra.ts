@@ -33,6 +33,7 @@ const USAGE = `usage:
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
+  nexdra trust [list] | add OWNER/NAME [--note TEXT] | remove OWNER/NAME | check OWNER/NAME   the GitHub repositories Nexdra may install or update from (default: only the official one)
   nexdra access [list] | grant PATH [--write] [--for 2h|--forever] | revoke PATH | clear   the folders and files outside the workspace that the sandboxed shell may see (only while the sandbox is on; you decide, read-only unless --write)
   nexdra doctor [--config DIR] [--state DIR]   check the running system: providers and keys, saved secrets, storage, python/node/openssl, sandbox (local, read-only; prints no key)
   nexdra sandbox   whether the optional Bubblewrap sandbox for shell commands is on and usable (turn it on with NEXDRA_SANDBOX=bwrap; Linux only; off by default)
@@ -333,6 +334,18 @@ async function main(): Promise<number> {
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
+  }
+  if (cmd === "trust") {
+    const sub = rest[0] ?? "list";
+    const o10 = parseArgs(rest.slice(1));
+    if (sub === "list") return simple("trust", o10, ["list", ...passthrough(o10, ["config"])]);
+    if ((sub === "add" || sub === "remove" || sub === "check") && o10.positional.length === 1) {
+      const extra = ["--repo", o10.positional[0], ...passthrough(o10, ["config"])];
+      const i = rest.indexOf("--note");
+      if (sub === "add" && i >= 0 && rest[i + 1]) extra.push("--note", rest[i + 1]);
+      return simple("trust", o10, [sub, ...extra]);
+    }
+    throw new Error("usage: nexdra trust [list] | add OWNER/NAME [--note TEXT] | remove OWNER/NAME | check OWNER/NAME");
   }
   if (cmd === "access") {
     const sub = rest[0] ?? "list";

@@ -657,9 +657,10 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub =
-        matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage" | "access")
-            || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
+    let has_sub = matches!(
+        cmd.as_str(),
+        "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage" | "access" | "trust"
+    ) || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
     let (isub, irest, iskip) = if matches!(cmd.as_str(), "memory" | "thinking" | "resource" | "secrets" | "intent") {
@@ -963,6 +964,32 @@ fn real_main() -> Result<(), String> {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);
+            Ok(())
+        }
+        "trust" => {
+            // The person's own command: which GitHub repositories Nexdra may install or update from (see host/src/trust.rs).
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let root = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
+            let official = root.as_deref().and_then(nexdra_host::trust::official);
+            match sub {
+                "list" | "" => {}
+                "add" => {
+                    nexdra_host::trust::add(cfg.dir(), official.as_deref(), args.get("repo").ok_or("--repo is required")?, args.get("note").unwrap_or(""), nexdra_builtin_tools::access::now_secs())?;
+                }
+                "remove" => {
+                    let removed = nexdra_host::trust::remove(cfg.dir(), official.as_deref(), args.get("repo").ok_or("--repo is required")?)?;
+                    out(&nexdra_host::trust::list_value(official.as_deref(), cfg.dir()).with("removed", Value::Bool(removed)));
+                    return Ok(());
+                }
+                "check" => {
+                    let repo = args.get("repo").ok_or("--repo is required")?;
+                    let t = nexdra_host::trust::classify(official.as_deref(), cfg.dir(), repo)?;
+                    out(&Value::obj().with("type", Value::str("trust_check")).with("repo", Value::str(&nexdra_host::trust::parse_repo(repo)?)).with("trust", Value::str(t.word())));
+                    return Ok(());
+                }
+                other => return Err(format!("unknown trust command '{}': use list, add, remove or check", other)),
+            }
+            out(&nexdra_host::trust::list_value(official.as_deref(), cfg.dir()));
             Ok(())
         }
         "access" => {
