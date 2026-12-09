@@ -87,6 +87,7 @@ nexdra run "add a test for parse()" --permission-mode acs --json
 | Command | Purpose |
 |---|---|
 | `nexdra acs show [--agent NAME]` | Current mode, policy, active delegations |
+| `nexdra acs style [--to NAME --reason TEXT] [--agent NAME]` | Named presets of the permission policy: `standard`, `strict`, `read-only`, `edit`, `review`, `turbo`, `unattended`. Without `--to` it shows the current style (or `custom`) and the list; with it, applies one (audited, like `acs policy`). A style only bundles policy settings: nothing above YELLOW risk is ever automatic, and network, delete, install, secrets and administration always ask. `read-only` does not forbid writing (use `nexdra rules` to forbid); `turbo` warns that commands are not isolated without the sandbox |
 | `nexdra acs mode --to acs\|traditional\|hybrid --reason TEXT [--agent NAME]` | Change an agent's mode (revokes earlier grants) |
 | `nexdra acs new-agent-mode --to MODE --reason TEXT` | Mode given to agents created later |
 | `nexdra acs policy --reason TEXT [--auto-delegation on\|off] [--temporary on\|off] [--auto-categories READ,WRITE,..] [--auto-max-risk GREEN\|YELLOW\|RED] [--baseline CATS] [--default-duration S] [--max-duration S] [--max-active N] [--agent NAME]` | Change the ACS policy |

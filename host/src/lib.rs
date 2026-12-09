@@ -2,6 +2,7 @@
 //! stay in the kernel, tools in the Executor, intelligence in the Python module.
 
 pub mod acs_admin;
+pub mod acs_styles;
 pub mod adapters_admin;
 pub mod admission;
 pub mod builtin_hooks;

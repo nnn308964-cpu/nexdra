@@ -99,6 +99,7 @@ pub fn acs_command(sub: &str, dir: &Path, i: &AcsInput) -> Result<Value, String>
             };
             Ok(nexdra_kernel::acs_plan::plan(task, &s.policy, s.mode).to_json().with("agent", Value::str(&agent)))
         }
+        "style" => crate::acs_styles::command(dir, &agent, i.to.as_deref(), i.reason.as_deref()),
         "mode" => {
             let to = PermissionMode::parse(i.to.as_deref().ok_or("--to acs|traditional|hybrid is required")?).ok_or("--to must be acs, traditional or hybrid")?;
             let before = acs::load(dir)?.and_then(|l| l.config.profiles.get(&agent).map(|s| s.mode));
