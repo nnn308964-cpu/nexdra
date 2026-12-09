@@ -80,6 +80,7 @@ user is **not** stopped; that cannot be prevented portably.
   encrypted. Protect your account and backups accordingly.
 - Keys never appear in events, command output lines, diagnostics logs or hook arguments (tested for provider keys). Redaction
   in audit events is best effort.
+- Stored secrets can be used in a shell command as `{{secret:NAME}}` without the model seeing them: the value reaches the command as an environment variable, the command is never auto-approved, and stored values are removed from the command's output. A command that transforms the value before printing it (base64, splitting) defeats the output filter.
 - The resource secret vault (`FileVault`) is encrypted at rest through OpenSSL (AES-256-CBC with PBKDF2, Ed25519 signature);
   values are never shown (`/secrets` handles aliases only). It does not protect secrets from other processes of the same user.
 - If a key was ever displayed in a chat, log, recording or file, revoke it at the provider and create a new one.

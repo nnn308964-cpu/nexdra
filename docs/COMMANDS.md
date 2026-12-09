@@ -178,7 +178,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/workflows` | The workflows in `<config>/workflows/` (a folder with a `workflow.json` each); an invalid one is listed with the reason |
 | `/thinking [summary\|plan\|steps\|tools\|context\|tokens\|history]` | What the agent did, from observed events only (local) |
 | `/resource [register\|inspect\|usage\|advance\|activate\|disable\|enable\|revoke\|remove\|audit\|rules]` | Resources (no adapter ships; see [FEATURES.md](FEATURES.md)) |
-| `/secrets` | Secrets are referenced by alias and never shown |
+| `/secrets` | Secrets are referenced by alias and never shown. To store one run `nexdra secrets set NAME` in a terminal (the value is typed hidden, never an argument); use it in a shell command as `{{secret:NAME}}` (the command gets it as an environment variable, so write it inside double quotes or unquoted, not single quotes; the value is removed from the command's output) |
 | `/intent` | How requests were routed (recorded decisions, no request text) |
 | `/acs`, `/network`, `/limits`, `/features`, `/hooks`, `/sessions`, `/inspect`, `/recover`, `/config`, `/version` | Front doors to the command-line commands of the same name (`nexdra acs ...`, `nexdra network ...`, `nexdra limits ...`, ...): same implementation and output, e.g. `/acs plan --task "refactor the parser"`, `/network show`, `/hooks list` |
 | `/clear`, `/exit` | Clear the screen; quit (Ctrl-D also quits) |

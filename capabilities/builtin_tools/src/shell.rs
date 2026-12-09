@@ -16,6 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+/// Marks a command that uses `{{secret:NAME}}` so the command classifier treats it as an unknown program (approval required).
+const SECRET_USE_PREFIX: &str = "nexdra-secret-use ";
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
 /// What a shell command inherits. Build tools need HOME (rustup, pip, node caches) and the Termux PREFIX; anything else, in
@@ -125,7 +127,10 @@ impl ShellTool {
 }
 
 /// Feeds the stream into a Sink chunk by chunk; the child can never block on a full pipe and memory stays bounded.
-fn capture<R: Read + Send + 'static>(mut r: R, target: Option<ArtifactTarget>) -> mpsc::Receiver<Summary> {
+///
+/// Stored secret values are removed from the stream on the way (see `secrets_bridge`): the model, the screen and the artifact files only
+/// ever see `[redacted]`.
+fn capture<R: Read + Send + 'static>(mut r: R, target: Option<ArtifactTarget>, mut redactor: Option<crate::secrets_bridge::Redactor>) -> mpsc::Receiver<Summary> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut sink = Sink::new(target);
@@ -134,7 +139,13 @@ fn capture<R: Read + Send + 'static>(mut r: R, target: Option<ArtifactTarget>) -
             if n == 0 {
                 break;
             }
-            sink.push(&chunk[..n]);
+            match redactor.as_mut() {
+                Some(red) => sink.push(&red.filter(&chunk[..n])),
+                None => sink.push(&chunk[..n]),
+            }
+        }
+        if let Some(red) = redactor.as_mut() {
+            sink.push(&red.finish());
         }
         let _ = tx.send(sink.finish());
     });
@@ -164,7 +175,19 @@ impl Tool for ShellTool {
         let cwd = input.get("cwd").and_then(|c| c.as_str()).map(|s| s.into());
         // PowerShell syntax cannot be analysed by the sh-based command classifier. Prefixing the interpreter makes the program
         // unknown to it, so nothing is auto-approved as "read-only" on a guess; the real command is read from the input.
-        let target = if self.flavor == Flavor::PowerShell { format!("pwsh -Command {}", cmd) } else { cmd.to_string() };
+        let secrets = crate::secrets_bridge::placeholders(cmd)?;
+        if !secrets.is_empty() && self.flavor == Flavor::PowerShell {
+            return Err("{{secret:NAME}} works only in the sh shell tool".into());
+        }
+        // A command that uses a stored secret is never auto-approved as a known program: the prefix makes it unknown to the classifier, so
+        // the person sees the whole command (with the placeholder, never the value) and decides.
+        let target = if self.flavor == Flavor::PowerShell {
+            format!("pwsh -Command {}", cmd)
+        } else if secrets.is_empty() {
+            cmd.to_string()
+        } else {
+            format!("{}{}", SECRET_USE_PREFIX, cmd)
+        };
         Ok(vec![Need { category: Category::Execute, target: Target::Command(target), cwd }])
     }
 
@@ -181,7 +204,16 @@ impl ShellTool {
     fn run_shell(&self, ctx: &ExecContext, grants: &[Grant], input: &Value) -> Result<Value, ToolError> {
         let grant = grants.first().ok_or_else(|| ToolError::Failed("missing grant".into()))?;
         let granted = grant.command().ok_or_else(|| ToolError::Failed("grant has no command".into()))?;
-        let command = if self.flavor == Flavor::PowerShell { input.get("command").and_then(|c| c.as_str()).unwrap_or(granted) } else { granted };
+        let command = if self.flavor == Flavor::PowerShell { input.get("command").and_then(|c| c.as_str()).unwrap_or(granted) } else { granted.strip_prefix(SECRET_USE_PREFIX).unwrap_or(granted) };
+        // `{{secret:NAME}}` becomes an environment variable of the command; the value is never part of the command text.
+        let expanded;
+        let (command, secret_env): (&str, Vec<(String, String)>) = if self.flavor == Flavor::Sh {
+            let (text, env) = crate::secrets_bridge::expand(command).map_err(ToolError::Failed)?;
+            expanded = text;
+            (&expanded, env)
+        } else {
+            (command, Vec::new())
+        };
         let cwd = grant.cwd().ok_or_else(|| ToolError::Failed("grant has no working directory".into()))?;
 
         let requested = input.get("timeout_ms").and_then(|v| v.as_i64()).map(|n| n as u64).unwrap_or(DEFAULT_TIMEOUT_MS);
@@ -216,12 +248,15 @@ impl ShellTool {
                 cmd.env(key, v);
             }
         }
+        for (k, v) in &secret_env {
+            cmd.env(k, v);
+        }
         platform_adapter::configure(&mut cmd);
 
         let started = Instant::now();
         let mut child = cmd.spawn().map_err(|e| ToolError::Failed(format!("cannot start shell: {}", e)))?;
-        let out_rx = capture(child.stdout.take().ok_or_else(|| ToolError::Failed("no stdout".into()))?, self.artifacts.clone());
-        let err_rx = capture(child.stderr.take().ok_or_else(|| ToolError::Failed("no stderr".into()))?, self.artifacts.clone());
+        let out_rx = capture(child.stdout.take().ok_or_else(|| ToolError::Failed("no stdout".into()))?, self.artifacts.clone(), crate::secrets_bridge::Redactor::current());
+        let err_rx = capture(child.stderr.take().ok_or_else(|| ToolError::Failed("no stderr".into()))?, self.artifacts.clone(), crate::secrets_bridge::Redactor::current());
 
         let deadline = started + budget;
         let status = loop {

@@ -32,6 +32,7 @@ const USAGE = `usage:
                       [--base-url URL] [--key-env VAR | --key-stdin] [--config DIR]
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
+  nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
   nexdra access [list] | grant PATH [--write] [--for 2h|--forever] | revoke PATH | clear   the folders and files outside the workspace that the sandboxed shell may see (only while the sandbox is on; you decide, read-only unless --write)
   nexdra doctor [--config DIR] [--state DIR]   check the running system: providers and keys, saved secrets, storage, python/node/openssl, sandbox (local, read-only; prints no key)
   nexdra sandbox   whether the optional Bubblewrap sandbox for shell commands is on and usable (turn it on with NEXDRA_SANDBOX=bwrap; Linux only; off by default)
@@ -169,6 +170,35 @@ async function manage(cmd: string, sub: string | undefined, o: Opts): Promise<nu
   return r.ok ? 0 : 1;
 }
 
+/** Reads a secret without echoing it: raw mode on a terminal (Backspace edits, Ctrl-C cancels), the whole of stdin otherwise (a pipe). */
+function readHidden(prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const stdin = process.stdin;
+    if (!stdin.isTTY) {
+      let d = "";
+      stdin.setEncoding("utf8");
+      stdin.on("data", (c) => { d += c; });
+      stdin.on("end", () => resolve(d.replace(/[\r\n]+$/, "")));
+      return;
+    }
+    process.stderr.write(prompt);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    let v = "";
+    const cleanup = () => { stdin.removeListener("data", onData); stdin.setRawMode(false); stdin.pause(); };
+    const onData = (chunk: string) => {
+      for (const ch of chunk) {
+        if (ch === "\u0003") { cleanup(); process.stderr.write("\n"); reject(new Error("cancelled")); return; }
+        if (ch === "\r" || ch === "\n" || ch === "\u0004") { cleanup(); process.stderr.write("\n"); resolve(v); return; }
+        if (ch === "\u007f" || ch === "\b") v = v.slice(0, -1);
+        else v += ch;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
 function simple(sub: string, o: Opts, extra: string[]): number {
   const r = spawnSync(hostBinary(), [sub, ...extra, ...passthrough(o, ["state"])], { encoding: "utf8" });
   const lines = r.stdout.split("\n").map(parseLine).filter((x) => x !== null);
@@ -286,6 +316,23 @@ async function main(): Promise<number> {
     if (sub === "show" || sub === "reset") return simple("network", o4, [sub, ...passthrough(o4, ["config"])]);
     if (sub === "set" && o4.positional.length === 2) return simple("network", o4, ["set", "--key", o4.positional[0], "--value", o4.positional[1], ...passthrough(o4, ["config"])]);
     throw new Error("usage: nexdra network [show] | set KEY VALUE | reset   (keys: idle_timeout_s, total_factor, max_stream_s, retries_same, continue_min_chars, status_after_s, stream_fallback, partial_continue)");
+  }
+  if (cmd === "secrets") {
+    // `set` asks for the value with the keyboard echo off and hands it to the host on standard input: it is never an argument, never in
+    // the chat and never in the shell history. The vault is encrypted at rest (see SECURITY.md).
+    const sub = rest[0] ?? "list";
+    const o9 = parseArgs(rest.slice(1));
+    const extra = passthrough(o9, ["state", "config"]);
+    let input: string | undefined;
+    if (sub === "set") {
+      if (o9.positional.length !== 1) throw new Error("usage: nexdra secrets set NAME   (the value is typed hidden, or piped on standard input)");
+      input = await readHidden(`Value for ${o9.positional[0]} (not shown): `);
+      if (!input) throw new Error("an empty secret is refused");
+    } else if (sub !== "list" && sub !== "revoke") throw new Error("usage: nexdra secrets list | set NAME | revoke NAME");
+    const r = spawnSync(hostBinary(), ["secrets", sub, ...o9.positional, ...extra], { encoding: "utf8", input });
+    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
+    if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
+    return r.status ?? 1;
   }
   if (cmd === "access") {
     const sub = rest[0] ?? "list";

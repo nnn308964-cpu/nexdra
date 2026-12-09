@@ -634,6 +634,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
                     Arc::new(nexdra_resources::MemoryVault::new())
                 }
             };
+            // The same vault serves `{{secret:NAME}}` in shell commands (the value goes to the command as an environment variable and is removed
+            // from its output) and the redaction of stored values from what a command prints. Without a real vault nothing is offered.
+            nexdra_builtin_tools::secrets_bridge::set_source(Some(Arc::new(VaultSource(vault.clone()))));
             let broker = Arc::new(nexdra_resources::Broker::new(reg.clone(), ad.clone(), vault));
             nexdra_resources::sync_tools(&exec, &broker);
             Some((reg, ad))
@@ -1131,4 +1134,16 @@ fn update_mode_message(install_root: &std::path::Path) -> Option<String> {
         return None;
     }
     Some("Nexdra is in UPDATE MODE: files are being replaced, so no new request can start. Wait for the update to finish (it prints UPDATE MODE ENDED). If no update is running, run: nexdra update recover".to_string())
+}
+
+/// The host's secret vault as the source of `{{secret:NAME}}` values for the Shell tool.
+struct VaultSource(Arc<dyn nexdra_resources::SecretStore>);
+
+impl nexdra_builtin_tools::secrets_bridge::SecretSource for VaultSource {
+    fn get(&self, alias: &str) -> Option<String> {
+        self.0.get(alias).map(|s| s.expose().to_string())
+    }
+    fn values(&self) -> Vec<String> {
+        self.0.aliases().iter().filter_map(|a| self.0.get(a)).map(|s| s.expose().to_string()).collect()
+    }
 }

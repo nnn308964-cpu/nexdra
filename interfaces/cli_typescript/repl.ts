@@ -1151,7 +1151,7 @@ export function cliCommand(s: ReplState, name: string, arg: string): void {
 
 export function resourceCommand(s: ReplState, d: Deps, which: "resource" | "secrets" | "intent", arg: string): void {
   if (which === "secrets" && /^\s*(set|add)\b/.test(arg)) {
-    return say(s, "A secret value is never typed into the chat or passed as an argument (it would be kept in history). In a terminal run:  printf %s \"$VALUE\" | nexdra-host secrets set <alias>");
+    return say(s, "A secret value is never typed into the chat or passed as an argument (it would be kept in history). In a terminal run:  nexdra secrets set <NAME>  (the value is typed hidden)");
   }
   const args = [which, ...splitWords(arg), ...cfg(s)];
   if (s.state) args.push("--state", s.state);

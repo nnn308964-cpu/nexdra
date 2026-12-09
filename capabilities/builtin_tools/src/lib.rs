@@ -12,6 +12,7 @@ mod platform_unix;
 pub mod read;
 pub mod request_access;
 pub mod sandbox;
+pub mod secrets_bridge;
 pub mod shell;
 pub mod write;
 
