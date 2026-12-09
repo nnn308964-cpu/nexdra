@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "..", "nexdra.ts");
 
 function nx(args: string[]) {
-  const r = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+  const r = spawnSync(process.execPath, [cli, ...args, "--json"], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } }); // --json: these tests read the host replies
   return { out: (r.stdout ?? "") + (r.stderr ?? ""), ok: r.status === 0 };
 }
 

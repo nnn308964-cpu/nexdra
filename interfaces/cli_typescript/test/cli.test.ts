@@ -199,7 +199,7 @@ test("run: without a plan the write is refused, nothing is written, and the pers
 
 test("rules: add needs a reason, persists, lists and audits, through the CLI", () => {
   const cfgDir = mkdtempSync(join(tmpdir(), "nexdra-cfg-"));
-  const rules = (...a: string[]) => spawnSync("node", [cli, "rules", ...a, "--config", cfgDir], { encoding: "utf8" });
+  const rules = (...a: string[]) => spawnSync("node", [cli, "rules", ...a, "--config", cfgDir, "--json"], { encoding: "utf8" });
   const bad = rules("add", "--action", "deny", "--category", "write", "--pattern", "*/x");
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /reason/);
@@ -248,7 +248,7 @@ test("run: with automatic acquisition off the model must ask: refused, request_c
 test("acs: the person reads and changes the mode with a reason; without one nothing changes", () => {
   const f = setup(WRITE_SCRIPT);
   const env = { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg") };
-  const x = (...a: string[]) => spawnSync("node", [cli, "acs", ...a], { encoding: "utf8", env });
+  const x = (...a: string[]) => spawnSync("node", [cli, "acs", ...a, "--json"], { encoding: "utf8", env });
   assert.equal(JSON.parse(x("show").stdout).mode, "acs");
   const noReason = x("mode", "--to", "hybrid");
   assert.notEqual(noReason.status, 0);
@@ -280,7 +280,7 @@ test("on a terminal the workspace opens by default (alternate screen); classic, 
 
 test("`nexdra acs plan --task` reaches the host (the flag is passed through)", () => {
   const home = mkdtempSync(join(tmpdir(), "nx-acs-plan-"));
-  const r = spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "acs", "plan", "--task", "edit x.py and run tests", "--config", join(home, "cfg")], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_UI: "0" }, timeout: 30_000 });
+  const r = spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "acs", "plan", "--task", "edit x.py and run tests", "--config", join(home, "cfg"), "--json"], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_UI: "0" }, timeout: 30_000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /"granted": false/);
   assert.match(r.stdout, /filesystem\.write/);
@@ -288,7 +288,7 @@ test("`nexdra acs plan --task` reaches the host (the flag is passed through)", (
 
 test("`nexdra limits` shows, sets, validates and resets the request limits", () => {
   const home = mkdtempSync(join(tmpdir(), "nx-limits-"));
-  const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "limits", ...a], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });
+  const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "limits", ...a, "--json"], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });
   const show = run();
   assert.equal(show.status, 0, show.stdout + show.stderr);
   assert.match(show.stdout, /"active": false/);
@@ -308,11 +308,28 @@ test("`nexdra limits` shows, sets, validates and resets the request limits", () 
 
 test("`nexdra network` shows, sets and resets the network settings", () => {
   const home = mkdtempSync(join(tmpdir(), "nx-network-"));
-  const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "network", ...a], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });
+  const run = (...a: string[]) => spawnSync(process.execPath, [resolve(here, "..", "nexdra.ts"), "network", ...a, "--json"], { encoding: "utf8", env: { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: join(home, "cfg"), NEXDRA_UI: "0" }, timeout: 30_000 });
   const show = run();
   assert.equal(show.status, 0, show.stdout + show.stderr);
   assert.match(show.stdout, /"idle_timeout_s": 60/);
   assert.match(run("set", "idle_timeout_s", "30").stdout, /"idle_timeout_s": 30/);
   assert.match(run("show").stdout, /"idle_timeout_s": 30/);
   assert.match(run("reset").stdout, /"idle_timeout_s": 60/);
+});
+
+test("no management command shows raw JSON to a person; --json (typed by them) is the only way to get it", () => {
+  const home = mkdtempSync(join(tmpdir(), "nx-nojson-"));
+  const state = join(home, "state");
+  const cfgd = join(home, "cfg");
+  const env = { ...process.env, HOME: home, NEXDRA_CONFIG_DIR: cfgd, NEXDRA_UI: "0", NEXDRA_NO_HISTORY: "1" };
+  const go = (args: string[]) => spawnSync(process.execPath, [cli, ...args, "--state", state, "--config", cfgd], { encoding: "utf8", env, timeout: 60_000 });
+  const commands: string[][] = [["limits"], ["network"], ["rules", "list"], ["acs", "show"], ["acs", "style"], ["features", "list"], ["hooks", "list"], ["sessions"], ["trust", "list"], ["access", "list"], ["pending", "list"], ["storage"], ["sandbox"], ["preset", "show"], ["help-files"], ["doctor"]];
+  for (const c of commands) {
+    const r = go(c);
+    const out = (r.stdout ?? "").trim();
+    assert.ok(out.length > 0 || r.status !== 0, `${c.join(" ")} printed nothing`);
+    assert.ok(!/^[{[]/.test(out) && !/^\s*"[A-Za-z_]+":\s/m.test(out), `${c.join(" ")} shows JSON to the person:\n${out.slice(0, 300)}`);
+    const j = go([...c, "--json"]);
+    if (j.status === 0) assert.ok(/^[{[]/.test((j.stdout ?? "").trim()), `${c.join(" ")} --json must give the raw reply`);
+  }
 });

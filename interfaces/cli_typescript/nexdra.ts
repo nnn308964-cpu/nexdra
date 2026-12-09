@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { startBootLink } from "./bootlink.ts";
 import { hostBinary, hostCall, repoRoot } from "./host.ts";
 import { parseLine, renderCommandError } from "./render.ts";
+import { readable } from "./readable.ts";
 import { realDeps, repl } from "./repl.ts";
 import { runWorkspace } from "./ui/app.ts";
 import { fullScreenSupported } from "./ui/screen.ts";
@@ -76,6 +77,13 @@ Traditional modes (default dynamic): dynamic = the agent starts with READ and th
 inside the workspace automatically (each one logged); riskier things (delete, network, install, commands that cannot
 be analyzed) still ask. ask = every write or command asks. read = nothing but reading. Approvals are asked
 interactively; without a terminal they are declined. --yes approves every request automatically (unsafe; use deliberately).`;
+
+/** What a person sees for one host reply: readable text, or the raw JSON only when they typed --json themselves. */
+let jsonOutput = false;
+function printLine(l: unknown): void {
+  if (jsonOutput) console.log(JSON.stringify(l, null, 2));
+  else console.log(readable(l, process.stdout.columns || 80));
+}
 
 type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
 const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned"]);
@@ -172,7 +180,7 @@ async function manage(cmd: string, sub: string | undefined, o: Opts): Promise<nu
     });
   }
   const r = hostCall(args, input);
-  if (r.line) console.log(JSON.stringify(r.line, null, 2));
+  if (r.line) printLine(r.line);
   if (!r.ok) process.stderr.write(renderCommandError(String(r.error)) + "\n");
   return r.ok ? 0 : 1;
 }
@@ -209,7 +217,7 @@ function readHidden(prompt: string): Promise<string> {
 function simple(sub: string, o: Opts, extra: string[]): number {
   const r = spawnSync(hostBinary(), [sub, ...extra, ...passthrough(o, ["state"])], { encoding: "utf8" });
   const lines = r.stdout.split("\n").map(parseLine).filter((x) => x !== null);
-  for (const l of lines) console.log(JSON.stringify(l, null, 2));
+  for (const l of lines) printLine(l);
   if (r.status !== 0) {
     for (const l of lines) if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
   }
@@ -224,6 +232,12 @@ async function main(): Promise<number> {
     if (a === "--classic") { process.env.NEXDRA_UI = "0"; return false; }
     return true;
   });
+  // --json (typed by the person) asks every command for the raw host reply. `run` handles it itself, so it keeps the flag; for the other
+  // commands it is removed here so it can stand anywhere on the line (`nexdra limits --json`, `nexdra limits show --json`).
+  if (argv[0] !== "run" && argv.includes("--json")) {
+    jsonOutput = true;
+    for (let i = argv.length - 1; i >= 0; i--) if (argv[i] === "--json") argv.splice(i, 1);
+  }
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "ui" || cmd === "classic") {
     if (process.stdin.isTTY === true && process.stdout.isTTY === true) {
@@ -337,7 +351,7 @@ async function main(): Promise<number> {
       if (!input) throw new Error("an empty secret is refused");
     } else if (sub !== "list" && sub !== "revoke") throw new Error("usage: nexdra secrets list | set NAME | revoke NAME");
     const r = spawnSync(hostBinary(), ["secrets", sub, ...o9.positional, ...extra], { encoding: "utf8", input });
-    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
+    for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : readable(l, process.stdout.columns || 80));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
   }
@@ -443,7 +457,7 @@ async function main(): Promise<number> {
     const o2 = parseArgs(rest.slice(1));
     const r = spawnSync(hostBinary(), ["hooks", rest[0] ?? "list", ...passthrough(o2, ["id", "reason", "extensions", "config"])], { encoding: "utf8" });
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
-      console.log(JSON.stringify(l, null, 2));
+      printLine(l);
       if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
     }
     return (r.status ?? 1) !== 0 ? 1 : 0;
@@ -453,7 +467,7 @@ async function main(): Promise<number> {
     const r = spawnSync(hostBinary(), ["features", rest[0] ?? "list", ...passthrough(o2, ["id", "path", "query", "version", "key", "sign-key", "config"]), ...(o2.flags.has("enable") ? ["--enable"] : []), ...(o2.flags.has("allow-unsigned") ? ["--allow-unsigned"] : [])], { encoding: "utf8" });
     let failed = (r.status ?? 1) !== 0;
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
-      console.log(JSON.stringify(l, null, 2));
+      printLine(l);
       if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
     }
     return failed ? 1 : 0;
@@ -462,7 +476,7 @@ async function main(): Promise<number> {
     const o2 = parseArgs(rest.slice(1));
     const r = spawnSync(hostBinary(), ["acs", rest[0] ?? "show", ...passthrough(o2, ["agent", "to", "reason", "id", "auto-delegation", "temporary", "auto-categories", "auto-max-risk", "task", "baseline", "default-duration", "max-duration", "max-active", "limit", "config"])], { encoding: "utf8" });
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
-      console.log(JSON.stringify(l, null, 2));
+      printLine(l);
       if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
     }
     return (r.status ?? 1) !== 0 ? 1 : 0;
@@ -471,7 +485,7 @@ async function main(): Promise<number> {
     const o2 = parseArgs(rest.slice(1));
     const r = spawnSync(hostBinary(), ["rules", rest[0] ?? "list", ...passthrough(o2, ["id", "action", "category", "pattern", "priority", "reason", "limit", "config"])], { encoding: "utf8" });
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) {
-      console.log(JSON.stringify(l, null, 2));
+      printLine(l);
       if (l.type === "error") process.stderr.write(renderCommandError(String(l.message)) + "\n");
     }
     return r.status ?? 1;

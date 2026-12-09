@@ -6,8 +6,8 @@ Nexdra has three command surfaces:
 2. **slash commands** typed inside the interactive interface — section 2;
 3. the lower-level **`nexdra-host`** machine interface, and the Bootstrap/Bootloader scripts — sections 3 and 4.
 
-`nexdra help` prints the authoritative usage text of your build. Output conventions: commands that manage configuration print
-JSON; errors use the layout `error: <what> [CODE]` with optional `why:` and `next:` lines and exit non-zero.
+`nexdra help` prints the authoritative usage text of your build. Output conventions: commands print readable text (tables, `key: value` lines, a short follow-up hint) and never
+raw JSON on their own; machine-readable JSON only with an explicit `--json`; errors use the layout `error: <what> [CODE]` with optional `why:` and `next:` lines and exit non-zero.
 
 ## 1. `nexdra` command line
 

@@ -1,8 +1,11 @@
 // Pure presentation helpers: turn host JSON lines into short human-readable lines. No I/O here.
 
+import { brief } from "./readable.ts";
+
 export type HostLine = { type: string; [k: string]: unknown };
 
-const str = (v: unknown): string => (typeof v === "string" ? v : v === undefined || v === null ? "" : JSON.stringify(v));
+// Nested values become a short readable summary ("a, b, +2" or "k=v k=v"), never JSON.
+const str = (v: unknown): string => (typeof v === "string" ? v : v === undefined || v === null ? "" : brief(v));
 
 /** One line per interesting event; null for events that are not shown. Events never carry content. */
 /** Standard (default): what a person needs to follow the work. Developer: adds engine detail (model replies, tokens, trims,

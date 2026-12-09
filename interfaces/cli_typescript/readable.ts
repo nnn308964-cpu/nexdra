@@ -1,0 +1,114 @@
+/**
+ * Readable text for what the host returns, so a person never sees raw JSON.
+ *
+ * The host speaks JSON Lines (the contract in contracts/README.md does not change); this layer turns one host line into text:
+ * `key: value` lines for an object, a table for a list of objects, "(none)" for an empty list, and a short note for the follow-up.
+ * It is the generic fallback for EVERY command: a command without a special renderer, or with an unexpected reply shape, still
+ * comes out as text, never as braces and quotes. `--json` (typed by the person) bypasses it. Secrets are never printed: a value under
+ * a key that looks like a credential, and anything shaped like a known key, is shown as [hidden].
+ */
+
+type Json = unknown;
+
+const SECRET_KEY = /(key|secret|token|password|passwd|credential|authorization)/i;
+const SECRET_SHAPE = /(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|Bearer\s+[A-Za-z0-9._~+/=-]{16,})/g;
+// Keys that name a credential but only carry a label or a count are shown (an alias, a variable name, "stored").
+const SAFE_SECRET_KEYS = /^(key_env|key_status|key|key_source|keys|stored_key|secret_name|secret_names|aliases|token_budget|tokens|max_tokens|input_tokens|output_tokens|key_available)$/i;
+
+/** One scalar as text. Never JSON; strings are cut to `max` characters. */
+export function scalar(v: Json, key = "", max = 120): string {
+  if (v === null || v === undefined) return "-";
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000);
+  let s = String(v);
+  if (SECRET_KEY.test(key) && !SAFE_SECRET_KEYS.test(key) && s.length > 0) return "[hidden]";
+  s = s.replace(SECRET_SHAPE, "[hidden]").replace(/[\r\n\t]+/g, " ");
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+
+/** A value inside a table cell or an event line: short, one line, no braces. */
+export function brief(v: Json, key = "", max = 60): string {
+  if (Array.isArray(v)) {
+    const parts = v.slice(0, 4).map((x) => (x !== null && typeof x === "object" ? brief(x, key, 24) : scalar(x, key, 24)));
+    return (v.length === 0 ? "-" : parts.join(", ") + (v.length > 4 ? `, +${v.length - 4}` : "")).slice(0, max);
+  }
+  if (v !== null && typeof v === "object") {
+    const parts = Object.entries(v as Record<string, Json>)
+      .filter(([, x]) => x === null || typeof x !== "object")
+      .slice(0, 3)
+      .map(([k, x]) => `${k}=${scalar(x, k, 20)}`);
+    return (parts.length ? parts.join(" ") : "…").slice(0, max);
+  }
+  return scalar(v, key, max);
+}
+
+function isRecord(v: Json): v is Record<string, Json> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+const HIDDEN_KEYS = new Set(["type", "note", "next", "file"]);
+
+/** A list of objects as a table that fits `width` columns (columns are cut, never wrapped). */
+export function table(rows: Record<string, Json>[], width: number): string[] {
+  const cols: string[] = [];
+  for (const r of rows) for (const k of Object.keys(r)) if (!cols.includes(k) && !HIDDEN_KEYS.has(k)) cols.push(k);
+  // Prefer scalar columns, keep the order of first appearance, and never more than fits.
+  const scalarCols = cols.filter((c) => rows.some((r) => r[c] !== null && typeof r[c] !== "object"));
+  const chosen = (scalarCols.length ? scalarCols : cols).slice(0, 8);
+  const cell = (r: Record<string, Json>, c: string) => brief(r[c], c, 40);
+  const widths = chosen.map((c) => Math.min(Math.max(c.length, ...rows.map((r) => cell(r, c).length)), 40));
+  let total = widths.reduce((a, b) => a + b, 0) + 2 * (widths.length - 1) + 2;
+  while (widths.length > 1 && total > width) {
+    widths.pop();
+    chosen.pop();
+    total = widths.reduce((a, b) => a + b, 0) + 2 * (widths.length - 1) + 2;
+  }
+  const pad = (s: string, w: number) => (s.length > w ? s.slice(0, Math.max(1, w - 1)) + "…" : s.padEnd(w));
+  const line = (vals: string[]) => "  " + vals.map((v, i) => pad(v, widths[i])).join("  ").trimEnd();
+  return [line(chosen.map((c) => c.toUpperCase().replace(/_/g, " "))), ...rows.map((r) => line(chosen.map((c) => cell(r, c))))];
+}
+
+function renderValue(v: Json, indent: string, width: number, out: string[]): void {
+  if (Array.isArray(v)) {
+    if (v.length === 0) return void out.push(`${indent}(none)`);
+    if (v.every(isRecord)) return void out.push(...table(v as Record<string, Json>[], width - indent.length).map((l) => indent + l.slice(2)));
+    return void out.push(`${indent}${v.map((x) => brief(x, "", 80)).join(", ")}`);
+  }
+  if (!isRecord(v)) return void out.push(`${indent}${scalar(v)}`);
+  const entries = Object.entries(v).filter(([k]) => !HIDDEN_KEYS.has(k));
+  const keyW = Math.min(Math.max(0, ...entries.map(([k]) => k.length)), 22);
+  for (const [k, x] of entries) {
+    const label = k.replace(/_/g, " ");
+    if (Array.isArray(x) && x.length > 0 && x.every(isRecord)) {
+      out.push(`${indent}${label}:`);
+      renderValue(x, indent + "  ", width, out);
+    } else if (isRecord(x)) {
+      out.push(`${indent}${label}:`);
+      renderValue(x, indent + "  ", width, out);
+    } else if (Array.isArray(x)) {
+      out.push(`${indent}${(label + ":").padEnd(keyW + 2)} ${x.length === 0 ? "(none)" : x.map((y) => scalar(y, k, 40)).join(", ")}`);
+    } else {
+      out.push(`${indent}${(label + ":").padEnd(keyW + 2)} ${scalar(x, k, 200)}`);
+    }
+  }
+}
+
+/** The readable text of one host reply. Never throws and never returns JSON. */
+export function readable(line: Json, width = 80): string {
+  try {
+    const out: string[] = [];
+    if (isRecord(line)) {
+      if (line.type === "error") return `error: ${scalar(line.message, "message", 300)}`;
+      renderValue(line, "", Math.max(40, width), out);
+      const tail = [line.note, line.next].filter((x) => typeof x === "string" && x) as string[];
+      if (out.length === 0) out.push("Done.");
+      for (const t of tail) out.push("", scalar(t, "", 400));
+    } else {
+      renderValue(line, "", Math.max(40, width), out);
+    }
+    const text = out.join("\n").trimEnd();
+    return text || "Done.";
+  } catch {
+    return "Done.";
+  }
+}
