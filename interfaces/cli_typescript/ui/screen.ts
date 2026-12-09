@@ -25,7 +25,17 @@ export function colorEnabled(env: Env): boolean {
 // recall command history into the input line). It is set back before leaving.
 const ENTER = "\x1b[?1049h\x1b[?1007l\x1b[?25l\x1b[?2004h\x1b[2J";
 const LEAVE = "\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1007h\x1b[?1049l";
-// Mouse wheel reporting is opt-in (NEXDRA_MOUSE=1): while a terminal reports the mouse, selecting text to copy it needs Shift.
+// Mouse wheel reporting. Elsewhere it is opt-in (NEXDRA_MOUSE=1): while a terminal reports the mouse, selecting text to copy it needs Shift.
+// On Termux it is ON by default, because it is the only thing that makes touch scrolling safe: on the alternate screen Termux turns every
+// row of a finger swipe into an Up/Down ARROW KEY unless the application asked for mouse reporting (read from Termux's TerminalView.doScroll;
+// it ignores DECSET 1007), and arrow keys recall command history. With mouse reporting on, a swipe becomes wheel events (SGR button 64/65),
+// which this interface turns into scrolling. NEXDRA_MOUSE=0 turns it off again.
+export function isTermux(env: Env): boolean {
+  return env.TERMUX_VERSION !== undefined || (env.PREFIX ?? "").includes("com.termux");
+}
+export function mouseWanted(env: Env): boolean {
+  return env.NEXDRA_MOUSE === "1" || (env.NEXDRA_MOUSE !== "0" && isTermux(env));
+}
 const MOUSE_ON = "\x1b[?1000h\x1b[?1006h";
 const MOUSE_OFF = "\x1b[?1006l\x1b[?1000l";
 
@@ -41,7 +51,7 @@ export class Screen {
   constructor(out: ScreenOut, env: Env = process.env) {
     this.out = out;
     this.color = colorEnabled(env);
-    this.mouse = env.NEXDRA_MOUSE === "1";
+    this.mouse = mouseWanted(env);
   }
 
   get isActive(): boolean {

@@ -125,7 +125,7 @@ function decodeKeys(chunk: string): Key[] {
           else if (params === "5") out.push({ name: "pageup" });
           else if (params === "6") out.push({ name: "pagedown" });
         } else if (params.startsWith("<") && (fin === "M" || fin === "m")) {
-          // SGR mouse report (only requested when NEXDRA_MOUSE=1): only the wheel is used; clicks and moves are ignored.
+          // SGR mouse report (requested on Termux by default and elsewhere with NEXDRA_MOUSE=1): only the wheel is used; clicks and moves are ignored.
           const b = Number(params.slice(1).split(";")[0]);
           if (fin === "M" && b === 64) out.push({ name: "wheelup" });
           else if (fin === "M" && b === 65) out.push({ name: "wheeldown" });

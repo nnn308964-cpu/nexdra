@@ -133,7 +133,7 @@ maximum, 64 active delegations. Built-in rules (for example `default-write-works
 | `NEXDRA_PLAN_PREVIEW=1` | Show the capability plan before each request |
 | `NEXDRA_UI=0`, `NEXDRA_CLASSIC=1` | Use the classic interface |
 | `NEXDRA_VIEW=developer\|standard` | Output view |
-| `NEXDRA_MOUSE=1` | Mouse-wheel scrolling in the workspace |
+| `NEXDRA_MOUSE=1` / `0` | Mouse-wheel reporting in the workspace. Off by default (it makes selecting text need Shift), except on Termux where it is ON by default because it is what makes touch scrolling safe (see TROUBLESHOOTING); `0` turns it off |
 | `NEXDRA_NO_HISTORY=1` | Do not persist REPL history |
 | `NEXDRA_NO_SERVE=1` | One host process per request in the REPL |
 | `NEXDRA_LANG=en\|ar` | Interface language for Bootstrap and reports |

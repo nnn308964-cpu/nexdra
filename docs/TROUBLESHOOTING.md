@@ -91,7 +91,8 @@ Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, 
 |---|---|
 | The full-screen workspace does not suit your terminal | `nexdra classic`, `nexdra --classic`, `NEXDRA_UI=0` or `NEXDRA_CLASSIC=1`. It also falls back by itself when the output is not a terminal, `TERM=dumb` or `TERM` is unset |
 | Colours or box characters look wrong | `NO_COLOR=1` disables colour; the workspace uses ASCII borders when Unicode is unavailable |
-| Mouse wheel does not scroll | Wheel support is opt-in: `NEXDRA_MOUSE=1`; text selection then usually needs Shift |
+| Mouse wheel does not scroll | Wheel support is opt-in outside Termux: `NEXDRA_MOUSE=1`; text selection then usually needs Shift |
+| Termux: scrolling with a finger puts old commands into the input line | Termux turns each row of a swipe on the alternate screen into an Up/Down arrow key unless the program asks for mouse reporting. Nexdra now asks for it on Termux by default, so a swipe scrolls the conversation. If you set `NEXDRA_MOUSE=0` you get the arrow keys back (a burst of three or more in one read is still treated as scrolling, never as history). Selecting text with mouse reporting on: long-press may behave differently; `NEXDRA_MOUSE=0` restores normal selection |
 | Keys do not register on Termux | `NEXDRA_INPUT_DEBUG=1` records input categories (never text) to `<config>/logs/input-debug.log` |
 | Pasted multi-line text | A paste arrives as one block (`[pasted N lines]`); typed multi-line input is not supported |
 | `Choose a number:` shown twice on a device | Reported once on Termux; not reproduced. A hint now appears for blank or invalid input. Please report with `--diagnose` output |
