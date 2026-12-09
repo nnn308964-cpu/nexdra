@@ -87,16 +87,16 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual((reps["oa"]["listed"], reps["an"]["listed"]), (2, 1))
         models = {m["provider"] + "/" + m["model_id"]: m for m in self.ok("models.list")["models"]}
         self.assertIn("oa/gpt-x", models)
-        self.assertIn("an/claude-x", models)
+        self.assertIn("an/anthropic-model-x", models)
         self.assertIsNone(models["oa/gpt-x"]["tools"], "capabilities the provider did not report stay UNKNOWN")
         self.assertTrue(any(n["params"]["type"] == "model.discovered" for n in self.c.notes))
 
     def test_03_manual_registration_and_routing(self):
-        for key in ("oa/gpt-x", "an/claude-x"):
+        for key in ("oa/gpt-x", "an/anthropic-model-x"):
             p, m = key.split("/")
             self.ok("models.register", {"provider": p, "model_id": m, "fields": {"tools": True, "streaming": True, "quality_tier": 3}})
         ranked = self.ok("route", {"requirements": {"needs_tools": True}})["ranked"]
-        self.assertEqual({c["key"] for c in ranked}, {"oa/gpt-x", "an/claude-x"})
+        self.assertEqual({c["key"] for c in ranked}, {"oa/gpt-x", "an/anthropic-model-x"})
         rej = self.ok("route", {"requirements": {"needs_vision": True}})
         self.assertEqual(rej["ranked"], [])
         self.assertTrue(all("UNKNOWN" in r["reason"] or "not supported" in r["reason"] for r in rej["rejected"]))
@@ -104,12 +104,12 @@ class ModuleTests(unittest.TestCase):
     def test_04_same_request_works_through_either_provider(self):
         body = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 50}
         results = {}
-        for key in ("oa/gpt-x", "an/claude-x"):
+        for key in ("oa/gpt-x", "an/anthropic-model-x"):
             r = self.ok("generate", {"requirements": {"mode": "manual", "model": key, "needs_tools": True}, "request": body})
             results[key] = r
             self.assertEqual((r["text"], r["finish_reason"], r["model"]), ("Hello world", "stop", key))
             self.assertEqual((r["usage"]["input_tokens"], r["usage"]["output_tokens"]), (5, 4))
-        self.assertEqual(results["oa/gpt-x"]["text"], results["an/claude-x"]["text"])
+        self.assertEqual(results["oa/gpt-x"]["text"], results["an/anthropic-model-x"]["text"])
 
     def test_05_prompt_render_with_metadata_and_errors(self):
         r = self.ok("prompt.render", {"name": "tasks/planning", "variables": {"goal": "ship"}})

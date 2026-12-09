@@ -238,7 +238,7 @@ class Anthropic(Common, unittest.TestCase):
 
     def test_model_list_has_display_names(self):
         m = self.p.list_models()[0]
-        self.assertEqual((m.model_id, m.display_name), ("claude-x", "Claude X"))
+        self.assertEqual((m.model_id, m.display_name), ("anthropic-model-x", "Anthropic Model X"))
 
     def test_structured_response_is_reported_unsupported_not_faked(self):
         with self.assertRaises(ProviderError) as cm:

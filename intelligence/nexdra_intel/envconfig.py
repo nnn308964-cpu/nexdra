@@ -2,7 +2,7 @@
 
   NEXDRA_PROVIDER   gemini | openrouter | openai | anthropic | groq | ollama-cloud
   NEXDRA_API_KEY    the key (read from the environment only; never written to files, events or logs)
-  NEXDRA_MODEL      model id, e.g. gemini-2.5-flash or anthropic/claude-sonnet-4.5
+  NEXDRA_MODEL      model id, e.g. gemini-2.5-flash or anthropic/<model-id>
   NEXDRA_BASE_URL   optional override (https, or http on loopback only)
 Optional fallback, used when the primary fails in a way another model could fix (rate limit, outage, ...):
   NEXDRA_FALLBACK_PROVIDER / NEXDRA_FALLBACK_API_KEY / NEXDRA_FALLBACK_MODEL / NEXDRA_FALLBACK_BASE_URL

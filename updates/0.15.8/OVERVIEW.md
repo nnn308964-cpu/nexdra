@@ -13,7 +13,7 @@ Nothing you use day to day changes. Your settings, conversations, memory, provid
 - **Documents no longer claim a wrong version.** Titles and sentences such as "(v0.13.0)" or "this repository is 0.13.0" were replaced by wording that
   says when something was introduced or what an old check was written against. The current version lives only in `release.conf` (shown by `nexdra version`).
 - **The test report says what each section covers** (which release, which environment, who ran it) and what was never run.
-- **`AGENTS.md` and `CLAUDE.md`**: instructions for AI assistants working on Nexdra. Their first rule is version discipline; they also repeat the rules
+- **`AGENTS.md`**: instructions for AI assistants working on Nexdra. Its first rule is version discipline; it also repeats the rules
   about honest test claims, integrity checks and secrets.
 - **A new check** (`python3 scripts/release_check.py --audit`, also part of `scripts/check.sh`): it lists every version string in the documents and
   reports statements that claim a version as "current" or put one in a title.

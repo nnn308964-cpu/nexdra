@@ -1,6 +1,6 @@
 # Instructions for AI assistants working on Nexdra
 
-Read this file completely before you change anything. These rules apply to every AI coding assistant (Claude, Copilot, Cursor, Codex, Gemini and
+Read this file completely before you change anything. These rules apply to every AI coding assistant (Copilot, Cursor, Codex, Gemini and
 others) and complement [PROJECT_RULES.md](PROJECT_RULES.md) and [CONTRIBUTING.md](CONTRIBUTING.md). A human owner reviews and merges.
 
 ## 0. The rule that matters most: versions

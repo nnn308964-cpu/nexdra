@@ -49,7 +49,7 @@ development and are kept as history; statements in them describe the state at th
 
 ## 0.15.8 Alpha
 - **Version discipline.** Stale version statements in the documents were corrected (titles with a version, "this repository is 0.13.0", an architecture note describing a release it was not written for); `TEST_REPORT.md` now opens with a table of which release and environment each section covers.
-- **`AGENTS.md` / `CLAUDE.md`**: rules for AI assistants, led by version discipline (one source of truth `release.conf`, documents never state the current version, history is labelled, every test result names its release/commit and environment, `release_check.py --audit` before finishing). `PROJECT_RULES.md`, `CONTRIBUTING.md` and `README.md` point to them.
+- **`AGENTS.md`**: rules for AI assistants, led by version discipline (one source of truth `release.conf`, documents never state the current version, history is labelled, every test result names its release/commit and environment, `release_check.py --audit` before finishing). `PROJECT_RULES.md`, `CONTRIBUTING.md` and `README.md` point to them.
 - **`scripts/release_check.py`**: `--audit` lists every version string in the documents with file and line; the release gate and `scripts/check.sh` now also fail on a document that claims a version as current or puts one in a title (`scripts/test_release_check.py`).
 - No Rust, Python-runtime or interface code changed.
 

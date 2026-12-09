@@ -38,7 +38,8 @@ class StaleVersionClaims(unittest.TestCase):
         text = open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read()
         for needle in ("release.conf", "set_version.sh", "release_check.py --audit", "OVERVIEW.md", "Documents never state the current version"):
             self.assertIn(needle, text)
-        self.assertIn("AGENTS.md", open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8").read())
+        for pointer in ("CONTRIBUTING.md", "PROJECT_RULES.md"):
+            self.assertIn("AGENTS.md", open(os.path.join(ROOT, pointer), encoding="utf-8").read(), pointer)
 
 
 class VersionConsistency(unittest.TestCase):

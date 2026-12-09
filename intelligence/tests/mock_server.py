@@ -67,7 +67,7 @@ class Mock:
                         {"id": "vendor/unknown-model"}]})
                 if self.path.split("?")[0] == "/v1/models":
                     if "anthropic-version" in self.headers:
-                        return self._send(200, {"data": [{"id": "claude-x", "display_name": "Claude X"}]})
+                        return self._send(200, {"data": [{"id": "anthropic-model-x", "display_name": "Anthropic Model X"}]})
                     return self._send(200, {"data": [{"id": "gpt-x"}, {"id": "qwen-x"}]})
                 self._send(404, {"error": "not found"})
 
