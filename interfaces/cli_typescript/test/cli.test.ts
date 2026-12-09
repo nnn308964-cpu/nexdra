@@ -354,7 +354,7 @@ test("workspace manager: a run gives its folder a stable identity, records what 
   assert.equal(list.length, 1);
   assert.equal(list[0].status, "active");
   assert.ok(list[0].conversation_ids.length >= 1);
-  const found = JSON.parse(spawnSync(process.env.NEXDRA_HOST_BIN ?? "nexdra-host", ["workspace", "for", "--conversation", list[0].conversation_ids[0], "--state", f.state], { encoding: "utf8" }).stdout);
+  const found = JSON.parse(spawnSync("node", [cli, "workspace", "for", "--conversation", list[0].conversation_ids[0], "--state", f.state, "--json"], { encoding: "utf8" }).stdout);
   assert.equal(found.workspace_id, st.workspace_id);
   // the installation/state folder is never a workspace
   const bad = spawnSync("node", [cli, "workspace", "status", "--workspace", f.state, "--state", f.state], { encoding: "utf8" });
@@ -458,4 +458,22 @@ test("session delegation: a category the person delegated is approved and logged
     run(g, "run python", [...ask, "--delegate", other]);
     assert.ok(!existsSync(join(g.ws, "made.txt")), `--delegate ${other} must not approve a command`);
   }
+});
+
+test("everyday tools are offered from the first step: a model that never calls discover_capabilities can still use read, write and shell; NEXDRA_CORE_TOOLS=0 restores discovery-only", () => {
+  const go = (core: string) => {
+    const f = setup(WRITE_SCRIPT);
+    const r = spawnSync("node", [cli, "run", "write a file", "--workspace", f.ws, "--state", f.state, "--providers", f.providers, "--register", "scripted/m", "--allow-test-providers", "--permission-mode", "traditional", "--allow", "READ,WRITE", "--no-plan"], {
+      env: { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg"), NEXDRA_CORE_TOOLS: core },
+      encoding: "utf8",
+      input: "",
+      timeout: 90_000,
+    });
+    return { r, wrote: existsSync(join(f.ws, "out.txt")) };
+  };
+  const on = go("1");
+  assert.equal(on.r.status, 0, on.r.stderr + on.r.stdout);
+  assert.ok(on.wrote, "write was usable without any discovery step");
+  const off = go("0");
+  assert.ok(!off.wrote, "discovery-only: the same call is refused until the tool is loaded");
 });

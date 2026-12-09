@@ -417,7 +417,8 @@ async function main(): Promise<number> {
     // The Workspace Manager: identity and file provenance of the folder the agent works in (the current folder unless --workspace).
     const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "status";
     const o12 = parseArgs(rest[0] && !rest[0].startsWith("--") ? rest.slice(1) : rest);
-    if (!["status", "list", "files", "explain"].includes(sub)) throw new Error("usage: nexdra workspace [status] | list | files | explain PATH   [--workspace DIR]");
+    if (!["status", "list", "files", "explain", "for"].includes(sub)) throw new Error("usage: nexdra workspace [status] | list | files | explain PATH | for --conversation ID   [--workspace DIR]");
+    if (sub === "for") return simple("workspace", o12, ["for", "--conversation", val(o12, "conversation") ?? "", ...passthrough(o12, ["config"])]);
     if (sub === "explain" && o12.positional.length !== 1) throw new Error("usage: nexdra workspace explain PATH   (who owns the file and whether the agent may change it)");
     return simple("workspace", o12, [sub, "--workspace", val(o12, "workspace") ?? process.cwd(), ...(sub === "explain" ? ["--path", o12.positional[0]] : []), ...passthrough(o12, ["config"])]);
   }

@@ -44,7 +44,13 @@ struct Proc {
 
 fn host(f: &Fix, args: &[&str], keep_stdin: bool) -> Proc {
     let mut c = Command::new(HOST);
-    c.args(args).args(["--state", f.state.to_str().unwrap()]).env("NEXDRA_HOME", repo()).env("NEXDRA_CONFIG_DIR", f.base.join("cfg")).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.args(args)
+        .args(["--state", f.state.to_str().unwrap()])
+        .env("NEXDRA_HOME", repo())
+        .env("NEXDRA_CONFIG_DIR", f.base.join("cfg"))
+        .env("NEXDRA_CORE_TOOLS", "0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     c.stdin(if keep_stdin { Stdio::piped() } else { Stdio::null() });
     let mut child = c.spawn().unwrap();
     let out = child.stdout.take().unwrap();

@@ -70,6 +70,17 @@ impl Rule {
     }
 }
 
+/// Where a new rule applies and who made it (kept apart from the text so `Store::add` stays readable).
+#[derive(Debug, Clone, Copy)]
+pub struct Meta<'a> {
+    pub scope: &'a str,
+    pub project_id: &'a str,
+    pub task_type: &'a str,
+    pub topic: &'a str,
+    pub priority: i64,
+    pub source: &'a str,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Store {
     pub rules: Vec<Rule>,
@@ -153,7 +164,8 @@ impl Store {
         }
     }
 
-    pub fn add(&mut self, text: &str, scope: &str, project_id: &str, task_type: &str, topic: &str, priority: i64, source: &str) -> Result<Rule, String> {
+    pub fn add(&mut self, text: &str, m: Meta) -> Result<Rule, String> {
+        let Meta { scope, project_id, task_type, topic, priority, source } = m;
         let text = check_text(text)?;
         if !matches!(scope, "global" | "project" | "task") {
             return Err("scope must be global, project or task".into());
@@ -313,10 +325,10 @@ mod tests {
     fn rules_persist_across_loads_and_have_scopes_and_precedence() {
         let d = tmp("persist");
         let mut s = Store::load(&d);
-        s.add("Answer in Arabic", "global", "", "", "language", 0, "command").unwrap();
-        s.add("Developer reports in English with an Arabic summary", "task", "", "developer report", "language", 0, "command").unwrap();
-        s.add("Use tabs in this project", "project", "proj-1", "", "", 0, "command").unwrap();
-        s.add("Use spaces in the other project", "project", "proj-2", "", "", 0, "command").unwrap();
+        s.add("Answer in Arabic", Meta { scope: "global", project_id: "", task_type: "", topic: "language", priority: 0, source: "command" }).unwrap();
+        s.add("Developer reports in English with an Arabic summary", Meta { scope: "task", project_id: "", task_type: "developer report", topic: "language", priority: 0, source: "command" }).unwrap();
+        s.add("Use tabs in this project", Meta { scope: "project", project_id: "proj-1", task_type: "", topic: "", priority: 0, source: "command" }).unwrap();
+        s.add("Use spaces in the other project", Meta { scope: "project", project_id: "proj-2", task_type: "", topic: "", priority: 0, source: "command" }).unwrap();
         s.save(&d).unwrap();
         let s = Store::load(&d);
         assert_eq!(s.rules.len(), 4);
@@ -340,7 +352,7 @@ mod tests {
     #[test]
     fn disable_edit_delete_and_undo_each_restore_what_was_there() {
         let mut s = Store::default();
-        let a = s.add("Check dependencies before editing", "global", "", "", "", 0, "command").unwrap();
+        let a = s.add("Check dependencies before editing", Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).unwrap();
         s.set_enabled(&a.id, false).unwrap();
         assert!(s.applicable("p").is_empty());
         assert_eq!(s.undo().unwrap(), format!("undid disable of {}", a.id));
@@ -361,15 +373,21 @@ mod tests {
     #[test]
     fn bad_rules_are_refused_with_a_reason() {
         let mut s = Store::default();
-        assert!(s.add("hi", "global", "", "", "", 0, "command").is_err());
-        assert!(s.add(&"x".repeat(601), "global", "", "", "", 0, "command").is_err());
-        assert!(s.add("use key sk-abcdefghijklmnopqrstuvwx always", "global", "", "", "", 0, "command").unwrap_err().contains("secret")); // audit-allow: deliberate fake key
-        assert!(s.add("rule with password=hunter2 inside", "global", "", "", "", 0, "command").is_err());
-        assert!(s.add("fine rule", "weird", "", "", "", 0, "command").is_err());
-        assert!(s.add("project rule", "project", "", "", "", 0, "command").is_err());
-        assert!(s.add("task rule", "task", "", "", "", 0, "command").is_err());
-        s.add("Same   Rule", "global", "", "", "", 0, "command").unwrap();
-        assert!(s.add("same rule", "global", "", "", "", 0, "command").unwrap_err().contains("already exists"), "spacing and case do not make a new rule");
+        assert!(s.add("hi", Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).is_err());
+        assert!(s.add(&"x".repeat(601), Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).is_err());
+        assert!(s
+            .add("use key sk-abcdefghijklmnopqrstuvwx always", Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }) // audit-allow: deliberate fake key
+            .unwrap_err()
+            .contains("secret")); // audit-allow: deliberate fake key
+        assert!(s.add("rule with password=hunter2 inside", Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).is_err());
+        assert!(s.add("fine rule", Meta { scope: "weird", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).is_err());
+        assert!(s.add("project rule", Meta { scope: "project", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).is_err());
+        assert!(s.add("task rule", Meta { scope: "task", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).is_err());
+        s.add("Same   Rule", Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).unwrap();
+        assert!(
+            s.add("same rule", Meta { scope: "global", project_id: "", task_type: "", topic: "", priority: 0, source: "command" }).unwrap_err().contains("already exists"),
+            "spacing and case do not make a new rule"
+        );
         assert!(s.set_enabled("b99", true).is_err());
     }
 }

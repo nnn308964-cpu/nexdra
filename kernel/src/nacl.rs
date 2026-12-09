@@ -190,13 +190,13 @@ pub fn shorten_log(text: &str, max_bytes: usize, id: &str) -> Option<Shortened> 
         let (mut head_b, mut tail_b) = (0usize, 0usize);
         keep = items.iter().map(|x| x.critical).collect();
         let mut a = 0;
-        while a < items.len() && head_b + items[a].text.len() + 1 <= budget / 3 {
+        while a < items.len() && head_b + items[a].text.len() < budget / 3 {
             keep[a] = true;
             head_b += items[a].text.len() + 1;
             a += 1;
         }
         let mut b = items.len();
-        while b > a && tail_b + items[b - 1].text.len() + 1 <= budget * 2 / 3 - head_b.min(budget / 3) {
+        while b > a && tail_b + items[b - 1].text.len() < budget * 2 / 3 - head_b.min(budget / 3) {
             keep[b - 1] = true;
             tail_b += items[b - 1].text.len() + 1;
             b -= 1;

@@ -66,6 +66,9 @@ pub struct AgentConfig {
     /// loaded through it. Any other tool call is refused with the way to load it. None: every allowed tool is offered
     /// (child agents, which are already bounded by `allowed_tools`).
     pub catalog: Option<Arc<Catalog>>,
+    /// Tools offered from the first step even in Harness-first mode (their schema is in the request, no discovery call needed). Models that
+    /// do not think to call `discover_capabilities` otherwise answer without using any tool at all. Empty: only the meta-tool and `plan`.
+    pub core_tools: Vec<String>,
 }
 
 /// Callback holder that keeps `AgentConfig` printable and cloneable.
@@ -154,6 +157,7 @@ impl Default for AgentConfig {
             context_observer: None,
             resume: None,
             catalog: None,
+            core_tools: Vec::new(),
         }
     }
 }
@@ -634,7 +638,7 @@ impl Agent {
 
     /// In Harness-first mode only the meta-tool and loaded tools are visible.
     fn tool_visible(&self, id: &str) -> bool {
-        self.config.catalog.as_ref().is_none_or(|c| id == META_TOOL_ID || c.is_loaded(id))
+        self.config.catalog.as_ref().is_none_or(|c| id == META_TOOL_ID || c.is_loaded(id) || self.config.core_tools.iter().any(|t| t == id))
     }
 
     fn tool_allowed(&self, id: &str) -> bool {

@@ -6,7 +6,7 @@
 //! really stored (the rule as saved, with its id), never what was intended, and the person can undo the last change at any time
 //! (`nexdra behavior undo`).
 
-use crate::behavior::Store;
+use crate::behavior::{Meta, Store};
 use crate::{file_tool_platforms, schema};
 use nexdra_kernel::json::Value;
 use nexdra_kernel::permissions::{Category, Grant, PermissionEngine, Risk};
@@ -92,7 +92,22 @@ impl Tool for ManageBehaviorTool {
         };
         let mut trial = store.clone();
         let check = match action.as_str() {
-            "add" => trial.add(&s("text"), &scope, &self.project_id, &s("task_type"), &s("topic"), input.get("priority").and_then(|p| p.as_i64()).unwrap_or(0), "natural_language").map(|_| ()),
+            "add" => {
+                let (task_type, topic) = (s("task_type"), s("topic"));
+                trial
+                    .add(
+                        &s("text"),
+                        Meta {
+                            scope: &scope,
+                            project_id: &self.project_id,
+                            task_type: &task_type,
+                            topic: &topic,
+                            priority: input.get("priority").and_then(|p| p.as_i64()).unwrap_or(0),
+                            source: "natural_language",
+                        },
+                    )
+                    .map(|_| ())
+            }
             "edit" => {
                 let new_text = s("text");
                 trial.edit(&s("id"), if new_text.is_empty() { None } else { Some(new_text.as_str()) }, input.get("priority").and_then(|p| p.as_i64()), None).map(|_| ())

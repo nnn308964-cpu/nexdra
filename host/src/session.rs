@@ -546,6 +546,15 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     };
     // A greeting needs no tools, no long working manual, no memory retrieval and no memory curator: it stays cheap and quiet.
     let small_talk = crate::smalltalk::is_small_talk(&o.prompt) || o.summarize;
+    // Harness-first: the model starts with the discovery meta-tool; tools are loaded (schema + skill together) on demand. The everyday tools
+    // (read, write, shell, and the two that check and fetch results) are offered from the first step too: a model that does not think to
+    // call discover_capabilities used to answer without using any tool at all. NEXDRA_CORE_TOOLS=0 restores discovery-only.
+    let core_tools: Vec<String> = if o.all_tools || matches!(std::env::var("NEXDRA_CORE_TOOLS").ok().as_deref().map(str::trim), Some("0") | Some("off")) {
+        Vec::new()
+    } else {
+        ["read", "write", "shell", "verify_service", "retrieve_output"].iter().map(|s| s.to_string()).collect()
+    };
+    let core_tools_for_prompt = !core_tools.is_empty();
     let system_prompt = {
         let mut tools = exec.tool_ids();
         tools.push("task".to_string());
@@ -565,7 +574,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             .with("permission_mode", Value::str(&mode_text(mode)))
             .with("requestable", Value::str(&if mode == PermissionMode::Acs { "any capability, through the request_capability tool (see Permission mode)".to_string() } else { let r: Vec<String> = agent_requestable.iter().map(|c| c.name().to_string()).collect(); let mut t = if r.is_empty() { "none".to_string() } else { r.join(", ") }; if o.rules_relax { t.push_str(&format!(" (Dynamic Mode: {} policy rules are active; a request an ALLOW rule covers is approved automatically and logged with the rule's reason, a request a DENY rule covers is refused with that reason, and anything the rules do not cover or that is risky still asks the person)", rule_count)); } t }))
             .with("plan_required", Value::str(if o.require_plan { "Yes. Before any tool that changes anything (write, run commands, install, delete) you must call the `plan` tool; the runtime refuses those calls until a valid plan exists. Reading and searching are allowed first." } else { "No." }))
-            .with("tools", Value::str(&if o.all_tools { tools.join(", ") } else { "discover_capabilities (finds and loads every other capability on demand), plan".to_string() }))
+            .with("tools", Value::str(&if o.all_tools { tools.join(", ") } else if core_tools_for_prompt { "read, write, shell, verify_service and retrieve_output are available directly; discover_capabilities finds and loads every other capability on demand; plan".to_string() } else { "discover_capabilities (finds and loads every other capability on demand), plan".to_string() }))
             .with("platform", Value::str(&format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)))
             .with("today", Value::str(&utc_date()))
             .with("max_steps", Value::Num(o.max_steps as f64));
@@ -765,7 +774,6 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             None
         }
     };
-    // Harness-first: the model starts with the discovery meta-tool only; tools are loaded (schema + skill together) on demand.
     let harness_catalog = if o.all_tools {
         None
     } else {
@@ -835,6 +843,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         allowed_tools: if small_talk { Some(Vec::new()) } else { None },
         plan_enforcement: nexdra_agent_loop::controller::Enforcement::parse(&o.plan_enforcement).unwrap_or(nexdra_agent_loop::controller::Enforcement::Warn),
         catalog: if small_talk { None } else { harness_catalog.clone() },
+        core_tools: if small_talk { Vec::new() } else { core_tools.clone() },
         resume: match &o.resume_checkpoint {
             Some(f) => Some(
                 nexdra_kernel::json::parse(&std::fs::read_to_string(f).map_err(|e| format!("cannot read the checkpoint {}: {}", f, e))?)

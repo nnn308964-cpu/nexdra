@@ -1146,12 +1146,14 @@ fn real_main() -> Result<(), String> {
                     let scope = args.get("scope").unwrap_or("global");
                     let r = store.add(
                         args.get("text").ok_or("--text is required")?,
-                        scope,
-                        args.get("project").unwrap_or(&project),
-                        args.get("task-type").unwrap_or(""),
-                        args.get("topic").unwrap_or(""),
-                        args.get("priority").and_then(|p| p.parse().ok()).unwrap_or(0),
-                        "command",
+                        nexdra_builtin_tools::behavior::Meta {
+                            scope,
+                            project_id: args.get("project").unwrap_or(&project),
+                            task_type: args.get("task-type").unwrap_or(""),
+                            topic: args.get("topic").unwrap_or(""),
+                            priority: args.get("priority").and_then(|p| p.parse().ok()).unwrap_or(0),
+                            source: "command",
+                        },
                     )?;
                     Some(format!("added {}", r.id))
                 }
