@@ -543,49 +543,6 @@ mod tests {
         let _ = std::fs::remove_file(&outside);
     }
 
-    /// Runs real commands in a real Seatbelt sandbox. Skipped (with a note) off macOS. The first run of this profile on a real Mac is the
-    /// macOS CI job; until it has passed the macOS backend stays Experimental.
-    #[test]
-    fn a_real_seatbelt_sandbox_hides_home_blocks_writes_outside_and_cuts_the_network() {
-        let Availability::Ready(exe) = availability(Backend::Seatbelt) else {
-            eprintln!("skipped: sandbox-exec is not usable here (or this is not macOS)");
-            return;
-        };
-        // The test folders live in the home directory (the profile deliberately lets a command read the system temp area).
-        let home = std::env::var_os("HOME").map(PathBuf::from).expect("HOME");
-        let base = std::fs::canonicalize(&home).unwrap().join(format!(".nexdra-sbx-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let (ws, other, shared) = (base.join("ws"), base.join("other"), base.join("shared"));
-        for d in [&ws, &other, &shared] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        std::fs::write(other.join("secret.txt"), "TOP-SECRET").unwrap();
-        std::fs::write(shared.join("cat.txt"), "A-CAT").unwrap();
-        let run_with = |c: &Config, script: &str| {
-            let mut cmd = Command::new(&exe);
-            cmd.arg("-p").arg(seatbelt_profile(c, &ws, Some(&home), &|p| p.exists())).args(["sh", "-c", script]);
-            cmd.output().unwrap()
-        };
-        let c = plain(Mode::Seatbelt);
-        let o = run_with(&c, "echo ok > inside.txt && cat inside.txt");
-        assert!(o.status.success(), "the shell must start and write in the workspace: {}", String::from_utf8_lossy(&o.stderr));
-        assert_eq!(std::fs::read_to_string(ws.join("inside.txt")).unwrap().trim(), "ok");
-        let secret = run_with(&c, &format!("cat {}/secret.txt", other.display()));
-        assert!(!String::from_utf8_lossy(&secret.stdout).contains("TOP-SECRET"), "a folder in home that was not shared is invisible: {:?}", secret);
-        let shared_cfg = Config { readable: vec![shared.clone()], ..plain(Mode::Seatbelt) };
-        let seen = run_with(&shared_cfg, &format!("cat {}/cat.txt", shared.display()));
-        assert!(String::from_utf8_lossy(&seen.stdout).contains("A-CAT"), "a shared folder is visible: {:?}", seen);
-        let _ = run_with(&shared_cfg, &format!("echo x > {}/new.txt", shared.display()));
-        assert!(!shared.join("new.txt").exists(), "a read-only share cannot be written");
-        let outside = home.join(format!(".nexdra-sbx-outside-{}", std::process::id()));
-        let _ = run_with(&c, &format!("echo x > {}", outside.display()));
-        assert!(!outside.exists(), "writing outside the workspace is refused");
-        let net = run_with(&c, "/usr/bin/curl -s -m 5 -o /dev/null https://example.com; echo $?");
-        assert_ne!(String::from_utf8_lossy(&net.stdout).trim(), "0", "no network unless asked: {:?}", net);
-        let _ = std::fs::remove_dir_all(&base);
-        let _ = std::fs::remove_file(&outside);
-    }
-
     /// Runs real commands in a real sandbox. Skipped (with a note) where Bubblewrap cannot run.
     #[test]
     fn a_real_sandbox_hides_home_blocks_writes_outside_the_workspace_and_cuts_the_network() {

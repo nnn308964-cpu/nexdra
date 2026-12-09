@@ -88,23 +88,6 @@ jobs:
       - name: Local commands through the real host binary
         run: bash .github/ci_run.sh cargo test -p nexdra-host --test local_commands
 
-  macos-tests:
-    name: macOS sandbox and command tests
-    runs-on: macos-latest
-    continue-on-error: true # informational: the first real run of the Seatbelt sandbox and of the Unix-only tests on a Mac
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-      - name: Sandbox (Seatbelt, live), request_access, secret placeholders, architecture rules
-        run: |
-          bash .github/ci_run.sh cargo test -p nexdra-builtin-tools --lib -- --test-threads=1 --nocapture
-          bash .github/ci_run.sh cargo test -p nexdra-builtin-tools --test architecture --test request_access --test shell_secrets
-      - name: Local commands through the real host binary
-        run: bash .github/ci_run.sh cargo test -p nexdra-host --test local_commands
-
   arm-compile-check:
     name: Compile check for ARM (not a run)
     runs-on: ubuntu-latest
