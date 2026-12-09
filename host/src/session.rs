@@ -125,6 +125,8 @@ pub struct RunOptions {
     /// (no tools, no plan, no memory lookup) and leaves no trace beyond its own snapshot: nothing is archived into memory, the memory curator
     /// does not run, and an unfinished task of the conversation is neither recorded nor cleared.
     pub summarize: bool,
+    /// Names of attachments (long pasted texts the interface saved in `<state>/attachments`) sent with this request.
+    pub attachments: Vec<String>,
 }
 
 fn ev(bus: &EventBus, t: &str, p: Value) {
@@ -426,6 +428,20 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
             protected.push(c.dir);
         }
         nexdra_builtin_tools::register_access(&exec, engine.clone(), protected)?;
+    }
+    // Long pasted texts: linked to this conversation, readable only through `read_attachment` (the state folder is protected from every other tool).
+    {
+        let conv = conversation_id.clone().unwrap_or_else(|| session.clone());
+        let (names, warnings) = crate::attachments::link(&state_dir, &conv, &o.attachments);
+        for w in &warnings {
+            warn(&ui, w);
+        }
+        if names.is_empty() {
+            nexdra_builtin_tools::attachment::set_store(None);
+        } else {
+            nexdra_builtin_tools::attachment::set_store(Some((crate::attachments::dir(&state_dir), names)));
+            nexdra_builtin_tools::register_attachments(&exec)?;
+        }
     }
     nexdra_dev_tools::register_all(&exec, &state_dir.join("tasks"))?;
     nexdra_dev_tools::workflow::register(&exec)?;

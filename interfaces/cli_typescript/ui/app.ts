@@ -12,7 +12,8 @@ import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { compactNow } from "../compact.ts";
-import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, longPasteHook, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { labelBefore } from "../attachments.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -344,17 +345,25 @@ export class Workspace {
           this.syncInput(v.cursor + graphemes(k.text ?? "").length);
           break;
         case "paste": {
-          const g = graphemes(normalizePaste(k.text ?? ""));
+          // A very long paste becomes an attachment: a short label goes into the input, the text is saved untouched.
+          const long = longPasteHook(this.s)(normalizePaste(k.text ?? ""));
+          const g = graphemes(long ? long.value : normalizePaste(k.text ?? ""));
           this.buf.splice(v.cursor, 0, ...g);
           this.syncInput(v.cursor + g.length);
           break;
         }
-        case "backspace":
-          if (v.cursor > 0) {
+        case "backspace": {
+          // An attachment label is removed whole, so a half-deleted label never reaches the message.
+          const whole = labelBefore(this.buf, v.cursor);
+          if (whole > 0) {
+            this.buf.splice(v.cursor - whole, whole);
+            this.syncInput(v.cursor - whole);
+          } else if (v.cursor > 0) {
             this.buf.splice(v.cursor - 1, 1);
             this.syncInput(v.cursor - 1);
           }
           break;
+        }
         case "delete":
           if (v.cursor < this.buf.length) {
             this.buf.splice(v.cursor, 1);

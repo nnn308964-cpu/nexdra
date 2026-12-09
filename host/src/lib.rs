@@ -5,6 +5,7 @@ pub mod acs_admin;
 pub mod acs_styles;
 pub mod adapters_admin;
 pub mod admission;
+pub mod attachments;
 pub mod builtin_hooks;
 pub mod compact;
 pub mod complete;

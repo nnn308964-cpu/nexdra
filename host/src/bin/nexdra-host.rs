@@ -648,6 +648,7 @@ fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) 
         python: nexdra_host::pyfind::find_python(args.get("python")),
         allow_test_providers: args.flag("allow-test-providers"),
         summarize: false,
+        attachments: args.get("attachments").map(|s| s.split(',').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
     };
     Ok(opts)
 }

@@ -177,6 +177,8 @@ export type ReadLineOptions = {
   history?: string[];
   /** The items a command offers after its name (argument completion); null or unset: none. */
   args?: (command: string, words: string[]) => ArgItem[] | null;
+  /** A paste long enough to become an attachment: the label to show and submit instead of the text (null: insert it normally). */
+  longPaste?: (text: string) => { value: string; shown: string } | null;
 };
 
 /** One unit of the edit buffer: a typed character, or a whole multi-line paste shown as a short label. Editing keys
@@ -250,7 +252,8 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
         edited();
         break;
       case "paste": {
-        const atoms = atomsOf(k.text ?? "");
+        const long = o.longPaste?.(k.text ?? "");
+        const atoms = long ? [{ value: long.value, shown: long.shown, width: displayWidth(long.shown) }] : atomsOf(k.text ?? "");
         buf.splice(cur, 0, ...atoms);
         cur += atoms.length;
         edited();

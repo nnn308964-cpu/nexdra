@@ -4,6 +4,7 @@
 pub mod access;
 pub mod acs;
 pub mod artifact;
+pub mod attachment;
 pub mod diff;
 pub mod help;
 pub mod journal;
@@ -41,6 +42,11 @@ pub fn register_acs(exec: &Executor, engine: Arc<nexdra_kernel::permissions::Per
 /// Registers `nexdra_help` (read-only pages that explain Nexdra's features on demand). Set the folder with `help::set_dir`.
 pub fn register_help(exec: &Executor) -> Result<(), String> {
     exec.register(Arc::new(help::HelpTool::new()))
+}
+
+/// Registers `read_attachment` (long pasted texts, read in pieces). Set the folder and names with `attachment::set_store`.
+pub fn register_attachments(exec: &Executor) -> Result<(), String> {
+    exec.register(Arc::new(attachment::ReadAttachmentTool::new()))
 }
 
 /// Registers `request_access`: how the agent asks the person to let isolated shell commands see a folder outside the workspace.

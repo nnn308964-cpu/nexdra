@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough, Writable } from "node:stream";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Terminal } from "../tui.ts";
@@ -62,7 +62,7 @@ class Grid {
   }
 }
 
-function rig(opts: { cols?: number; rows?: number; run?: (p: SessionParams, n: number) => Promise<{ code: number; result: HostLine | null }>; hostCall?: Deps["hostCall"]; tty?: boolean; env?: Record<string, string> } = {}) {
+function rig(opts: { cols?: number; rows?: number; run?: (p: SessionParams, n: number) => Promise<{ code: number; result: HostLine | null }>; hostCall?: Deps["hostCall"]; tty?: boolean; env?: Record<string, string>; stateDir?: string } = {}) {
   const cols = opts.cols ?? 80;
   const rows = opts.rows ?? 24;
   const grid = new Grid(cols, rows);
@@ -97,7 +97,7 @@ function rig(opts: { cols?: number; rows?: number; run?: (p: SessionParams, n: n
     },
   };
   const term = new Terminal(input as never, output as never, false);
-  const state: ReplState = { term, out: output, err: output, workspace: mkdtempSync(join(tmpdir(), "nexdra-ui-")), allow: ["READ"], history: [] };
+  const state: ReplState = { term, out: output, err: output, workspace: mkdtempSync(join(tmpdir(), "nexdra-ui-")), allow: ["READ"], history: [], ...(opts.stateDir ? { state: opts.stateDir } : {}) };
   const ws = new Workspace(state, deps, { input: input as never, output: output as never, env: { TERM: "xterm", LANG: "en_US.UTF-8", ...(opts.env ?? {}) }, version: "0.13.0" });
   const done = ws.run();
   const type = async (s: string) => {
@@ -645,5 +645,28 @@ test("repeated waiting notices and repeated cancellation are shown once with a c
   } finally {
     process.off("SIGINT", onInt);
   }
+  assert.equal(await stop(t), 0);
+});
+
+test("a very long paste becomes an attachment: a label in the input, the text saved untouched, the label (not the text) sent with --attachments", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "nexdra-att-ui-"));
+  const t = rig({ stateDir, run: async () => ({ code: 0, result: { type: "result", outcome: "completed", final_text: "ok", steps: 1 } as HostLine }) });
+  const big = "word ".repeat(2500);
+  await t.type(`\x1b[200~${big}\x1b[201~`);
+  await wait(60);
+  assert.equal(t.sessions.length, 0, "pasting never sends");
+  const screen = t.grid.lines().join("\n");
+  assert.match(screen, /\[attached pasted-content-001\.txt/);
+  assert.ok(!screen.includes("word word word"), "the text is not shown in the input");
+  await t.type("\x1b[200~ and more\x1b[201~");
+  await t.type("\r");
+  await wait(60);
+  assert.equal(t.sessions.length, 1);
+  const a = t.sessions[0].hostArgs;
+  assert.equal(a[a.indexOf("--attachments") + 1], "pasted-content-001.txt");
+  const prompt = a[a.indexOf("--prompt") + 1];
+  assert.match(prompt, /Attachment pasted-content-001\.txt: 12,500 characters, not read yet/);
+  assert.ok(!prompt.includes("word word word") && prompt.includes("and more"));
+  assert.equal(readFileSync(join(stateDir, "attachments", "pasted-content-001.txt"), "utf8"), big);
   assert.equal(await stop(t), 0);
 });

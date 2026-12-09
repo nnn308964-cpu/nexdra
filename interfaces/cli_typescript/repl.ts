@@ -23,6 +23,7 @@ import { loadDeps, offerMissing, offerOne, showDeps, type DepsEnv } from "./deps
 import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
 import { readable } from "./readable.ts";
+import { expandAttachments, longPaste } from "./attachments.ts";
 import { fileURLToPath } from "node:url";
 
 export const COMMANDS: Command[] = [
@@ -169,6 +170,17 @@ export function serveFor(s: ReplState): ServeConnection | undefined {
   s.serveConn = new ServeConnection(state);
   return s.serveConn;
 }
+/** The folder where the host keeps state (and so the attachments): the one given with --state, else what the host reports. */
+export function attachmentStateDir(s: ReplState): string | undefined {
+  if (s.state) return resolve(s.state);
+  if (centralState) return centralState;
+  const r = hostCall(["paths"]);
+  return r.ok && typeof r.line?.root === "string" ? (centralState = String(r.line.root)) : undefined;
+}
+
+/** A paste that is long enough becomes an attachment (see attachments.ts); the hook the input line and the workspace screen use. */
+export const longPasteHook = (s: ReplState) => (text: string) => longPaste(attachmentStateDir(s), text);
+
 export const realDeps: Deps = { hostCall, hostCallAsync, runSession, serve: serveFor };
 
 /** The host call compaction uses: the asynchronous one when the dependencies have it, otherwise their own `hostCall` (tests inject a fake host). */
@@ -698,8 +710,9 @@ export async function hasModel(s: ReplState, d: Deps): Promise<boolean> {
 }
 
 /** The host arguments for one request. Shared by the classic REPL and the full-screen workspace so both behave the same. */
-export function chatHostArgs(s: ReplState, prompt: string): string[] {
-  const hostArgs = ["--prompt", prompt, "--workspace", s.workspace, ...(s.traditionalSet ? ["--allow", s.allow.join(","), "--mode", s.mode ?? "dynamic"] : []), ...(s.agent ? ["--agent", s.agent] : []), ...cfg(s)];
+export function chatHostArgs(s: ReplState, promptIn: string): string[] {
+  const { prompt, names } = expandAttachments(promptIn);
+  const hostArgs = [...(names.length ? ["--attachments", names.join(",")] : []), "--prompt", prompt, "--workspace", s.workspace, ...(s.traditionalSet ? ["--allow", s.allow.join(","), "--mode", s.mode ?? "dynamic"] : []), ...(s.agent ? ["--agent", s.agent] : []), ...cfg(s)];
   if (s.state) hostArgs.push("--state", s.state);
   if (s.resume) hostArgs.push("--resume", s.resume);
   const budget = prefsOf(s).budget;
@@ -1357,7 +1370,7 @@ async function replLoop(s: ReplState, d: Deps): Promise<number> {
   if (s.term.input.isTTY) await offerMissing(depsEnv(s, d)); // only on a real terminal; the answer is remembered
   let interrupts = 0;
   for (;;) {
-    const r = await readLine(s.term, { prompt: "nexdra> ", commands: COMMANDS, history: s.history, args: completionSource(s, d) });
+    const r = await readLine(s.term, { prompt: "nexdra> ", commands: COMMANDS, history: s.history, args: completionSource(s, d), longPaste: longPasteHook(s) });
     if (r.kind === "eof") return 0;
     if (r.kind === "interrupt") {
       if (++interrupts >= 2) return 0;
