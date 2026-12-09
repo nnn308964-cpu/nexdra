@@ -3,7 +3,7 @@
 export type KeyName =
   | "up" | "down" | "left" | "right" | "home" | "end" | "delete"
   | "enter" | "tab" | "escape" | "backspace" | "pageup" | "pagedown"
-  | "wheelup" | "wheeldown" | "ctrl-c" | "ctrl-d" | "ctrl-u" | "ctrl-w" | "ctrl-a" | "ctrl-e" | "char" | "paste";
+  | "wheelup" | "wheeldown" | "ctrl-c" | "ctrl-d" | "ctrl-u" | "ctrl-w" | "ctrl-a" | "ctrl-e" | "ctrl-p" | "ctrl-n" | "char" | "paste";
 
 export type Key = { name: KeyName; text?: string };
 
@@ -35,7 +35,8 @@ export function parseKeys(chunk: string, st?: ParseState, final = st === undefin
   let rest = st.pending + chunk;
   st.pending = "";
   if (!final) {
-    const tail = st.inPaste ? partialTail(rest, PASTE_END) : /\x1b(?:\[[0-9;?]*|O)?$/.exec(rest)?.[0] ?? "";
+    // A split mouse report is held back too: "\x1b[<6" | "4;10;5M" would otherwise type "4;10;5M" into the input line.
+    const tail = st.inPaste ? partialTail(rest, PASTE_END) : /\x1b(?:\[M[^]{0,2}|\[[0-?]*|O)?$/.exec(rest)?.[0] ?? "";
     if (tail.length > 0) {
       st.pending = tail;
       rest = rest.slice(0, rest.length - tail.length);
@@ -124,6 +125,17 @@ function decodeKeys(chunk: string): Key[] {
           else if (params === "4" || params === "8") out.push({ name: "end" });
           else if (params === "5") out.push({ name: "pageup" });
           else if (params === "6") out.push({ name: "pagedown" });
+        } else if (fin === "M" && params === "" && cs.length - j > 3) {
+          // X10 mouse report: ESC [ M then three bytes (button+32, column+32, row+32). Only the wheel (64/65) is used.
+          const b = (cs[j + 1].codePointAt(0) ?? 32) - 32;
+          if (b === 64) out.push({ name: "wheelup" });
+          else if (b === 65) out.push({ name: "wheeldown" });
+          i = j + 3;
+        } else if (fin === "M" && /^[0-9]+;[0-9]+;[0-9]+$/.test(params)) {
+          // urxvt-style mouse report (DECSET 1015): ESC [ button ; column ; row M, button = 32 + 64 (up) or 32 + 65 (down).
+          const b = Number(params.split(";")[0]);
+          if (b === 96) out.push({ name: "wheelup" });
+          else if (b === 97) out.push({ name: "wheeldown" });
         } else if (params.startsWith("<") && (fin === "M" || fin === "m")) {
           // SGR mouse report (requested on Termux by default and elsewhere with NEXDRA_MOUSE=1): only the wheel is used; clicks and moves are ignored.
           const b = Number(params.slice(1).split(";")[0]);
@@ -144,6 +156,8 @@ function decodeKeys(chunk: string): Key[] {
     else if (c === "\x17") out.push({ name: "ctrl-w" });
     else if (c === "\x01") out.push({ name: "ctrl-a" });
     else if (c === "\x05") out.push({ name: "ctrl-e" });
+    else if (c === "\x10") out.push({ name: "ctrl-p" });
+    else if (c === "\x0e") out.push({ name: "ctrl-n" });
     else if (c < " ") continue; // other control characters are ignored
     else out.push({ name: "char", text: c });
   }

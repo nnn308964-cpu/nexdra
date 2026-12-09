@@ -670,3 +670,130 @@ test("a very long paste becomes an attachment: a label in the input, the text sa
   assert.equal(readFileSync(join(stateDir, "attachments", "pasted-content-001.txt"), "utf8"), big);
   assert.equal(await stop(t), 0);
 });
+
+test("smooth scrolling: wheel events move the conversation a little at a time, it follows the finger, stops at the top and bottom, and a new message returns to the bottom", async () => {
+  const body = Array.from({ length: 90 }, (_, i) => `line-${String(i).padStart(2, "0")}`).join(String.fromCharCode(10));
+  const t = rig({
+    run: async (p) => {
+      p.onLine?.({ type: "delta", text: body });
+      const result = { type: "result", outcome: "completed", steps: 1, tokens: 10, session_id: "sess1", final_text: body } as HostLine;
+      p.onLine?.(result);
+      return { code: 0, result };
+    },
+  });
+  await t.type("hello there");
+  await t.type("\r");
+  await wait(120);
+  const view = () => t.grid.lines().join(String.fromCharCode(10));
+  /** How many rows the view is scrolled up (0 at the bottom), read from the status line the screen shows. */
+  const up = () => Number(/↑ (\d+) rows up/.exec(view())?.[1] ?? 0);
+  assert.ok(view().includes("line-89") && up() === 0, view());
+  const WUP = "\x1b[<64;5;5M";
+  const WDOWN = "\x1b[<65;5;5M";
+  // one wheel event: a small move
+  await t.type(WUP);
+  await wait(300);
+  assert.equal(up(), 3, "one event moves three rows (one on Termux)");
+  // intermediate frames exist: a bigger move is seen part-way shortly after it starts
+  const seen = new Set<number>();
+  for (let i = 0; i < 6; i++) await t.type(WUP);
+  for (let i = 0; i < 12; i++) {
+    seen.add(up());
+    await wait(25);
+  }
+  await wait(400);
+  assert.ok(seen.size >= 3, "the view passes through intermediate positions, it does not jump: " + [...seen].join(","));
+  assert.ok(up() > 12, "a burst goes further than single events: " + up());
+  // all the way up: stops at the first line and does not break
+  for (let i = 0; i < 40; i++) await t.type(WUP);
+  await wait(1500);
+  assert.ok(view().includes("line-00"), "reached the top");
+  const top = up();
+  for (let i = 0; i < 8; i++) await t.type(WUP);
+  await wait(400);
+  assert.equal(up(), top, "does not go past the top");
+  // and back down to the end
+  for (let i = 0; i < 60; i++) await t.type(WDOWN);
+  await wait(2000);
+  assert.equal(up(), 0, "back at the bottom");
+  assert.ok(view().includes("line-89"));
+  // scrolled up, then a new message arrives: the view returns to the bottom instead of being dragged by the old animation
+  for (let i = 0; i < 10; i++) await t.type(WUP);
+  await wait(300);
+  assert.ok(up() > 0);
+  await t.type("again please");
+  await t.type("\r");
+  await wait(700);
+  assert.equal(up(), 0, "after sending, the bottom is shown");
+  assert.equal(await stop(t), 0);
+});
+
+test("/scroll test reports what arrived during a swipe", async () => {
+  const { ScrollProbe } = await import("../ui/scrollprobe.ts");
+  const p = new ScrollProbe();
+  for (let i = 0; i < 6; i++) p.feed("\x1b[<64;5;9M");
+  p.feed("\x1b[<0;5;9M\x1b[<0;5;9m");
+  const r = p.report(true, true).join("\n");
+  assert.match(r, /Wheel \/ swipe events:  6/);
+  assert.match(r, /Taps \/ clicks:         2/);
+  assert.match(r, /VERDICT: wheel events arrive/);
+  const a = new ScrollProbe();
+  for (let i = 0; i < 4; i++) a.feed("\x1b[A");
+  assert.match(a.report(false, true).join("\n"), /turns a swipe into arrow keys \(4\)[^]*Mouse reporting is off/);
+  assert.match(new ScrollProbe().report(true, true).join("\n"), /VERDICT: nothing arrived/);
+});
+
+test("/scroll mouse on|off switches mouse reporting for this session and it is switched off again on exit", async () => {
+  const t = rig();
+  const before = t.grid.raw.length;
+  await t.type("/scroll mouse on");
+  await t.type("\r");
+  await wait(150);
+  assert.ok(t.grid.raw.slice(before).includes("\x1b[?1000h\x1b[?1006h"), "reporting requested");
+  await t.type("/scroll mouse off");
+  await t.type("\r");
+  await wait(150);
+  assert.ok(t.grid.raw.lastIndexOf("\x1b[?1006l\x1b[?1000l") > t.grid.raw.lastIndexOf("\x1b[?1000h"), "and withdrawn");
+  assert.equal(await stop(t), 0);
+});
+
+test("on Termux the arrow keys a swipe sends scroll the conversation and the keyboard history is Ctrl+P / Ctrl+N; elsewhere arrows still walk the history", async () => {
+  const body = Array.from({ length: 70 }, (_, i) => `row-${String(i).padStart(2, "0")}`).join(String.fromCharCode(10));
+  const answer = async (p: SessionParams) => {
+    p.onLine?.({ type: "delta", text: body });
+    const result = { type: "result", outcome: "completed", steps: 1, tokens: 1, session_id: "s1", final_text: body } as HostLine;
+    p.onLine?.(result);
+    return { code: 0, result };
+  };
+  const up = (t: ReturnType<typeof rig>) => Number(/↑ (\d+) rows up/.exec(t.grid.lines().join(String.fromCharCode(10)))?.[1] ?? 0);
+  const input = (t: ReturnType<typeof rig>) => t.grid.lines().find((l) => l.includes("> "))?.replace(/[|]/g, "").trim() ?? "";
+  // Termux: a single Up arrow scrolls, the input line is untouched
+  const m = rig({ run: answer, env: { TERMUX_VERSION: "0.118.0" } });
+  await m.type("first question");
+  await m.type("\r");
+  await wait(150);
+  await m.type("\x1b[A");
+  await wait(300);
+  assert.equal(up(m), 1, "one row older");
+  assert.ok(!input(m).includes("first question"), "history was not recalled: " + input(m));
+  for (let i = 0; i < 6; i++) await m.type("\x1b[A");
+  await wait(500);
+  assert.ok(up(m) >= 6, "a burst of arrows (a swipe) scrolls further: " + up(m));
+  await m.type("\x1b[B");
+  await wait(300);
+  assert.ok(up(m) >= 1);
+  // Ctrl+P recalls the last message on Termux
+  await m.type("\x10");
+  await wait(150);
+  assert.ok(input(m).includes("first question"), "Ctrl+P is history: " + input(m));
+  assert.equal(await stop(m), 0);
+  // elsewhere: Up recalls the history as before
+  const n = rig({ run: answer });
+  await n.type("first question");
+  await n.type("\r");
+  await wait(150);
+  await n.type("\x1b[A");
+  await wait(150);
+  assert.ok(input(n).includes("first question"), "Up is history: " + input(n));
+  assert.equal(await stop(n), 0);
+});

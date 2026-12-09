@@ -15,6 +15,9 @@ import { compactNow } from "../compact.ts";
 import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, longPasteHook, delegationRequest, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { labelBefore } from "../attachments.ts";
 import { recognizeDelegation } from "../delegation.ts";
+import { Scroller } from "./scroll.ts";
+import { ScrollProbe } from "./scrollprobe.ts";
+import { arrowsScroll, isTermux } from "./screen.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -25,7 +28,7 @@ import type { TermIn } from "../tui.ts";
 export type WorkspaceIO = { input: TermIn; output: ScreenOut; env: Env; version?: string };
 
 const NO_MODEL = "No model is selected yet. Add a provider with /provider, then choose a model with /models (or set NEXDRA_PROVIDER, NEXDRA_API_KEY and NEXDRA_MODEL).";
-const NATIVE = new Set(["/exit", "/quit", "/new", "/clear", "/help", "/conversations", "/resume", "/diff"]);
+const NATIVE = new Set(["/scroll", "/exit", "/quit", "/new", "/clear", "/help", "/conversations", "/resume", "/diff"]);
 
 const sinkStream = () => new Writable({ write: (_c, _e, cb) => cb() });
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
@@ -68,6 +71,12 @@ export class Workspace {
   /** A full-height scrollable page (diff, help, agents, settings); keys scroll it and Esc closes it. */
   private viewer: { title: string; lines: ViewerLine[]; scroll: number; hint?: string; kind: string } | null = null;
   private planLine: HostLine | null = null;
+  /** Smooth scrolling: wheel events, swipes and page keys move a target and the view eases toward it (ui/scroll.ts). */
+  private scroller!: Scroller;
+  private viewerScroller!: Scroller;
+  private overlayMax = 0;
+  /** `/scroll test`: what the terminal sends while the person swipes, counted from the raw input. */
+  private probe: { end: number; p: ScrollProbe } | null = null;
   private unverified: number | null = null;
 
   constructor(s: ReplState, d: Deps, io: WorkspaceIO) {
@@ -77,6 +86,13 @@ export class Workspace {
     this.screen = new Screen(io.output, io.env);
     const unicode = !/^(C|POSIX)$/.test(io.env.LC_ALL || io.env.LANG || "") && io.env.TERM !== "linux" && !(process.platform === "win32" && !io.env.WT_SESSION);
     this.view = { messages: [], input: "", cursor: 0, scroll: 0, generating: false, header: { version: io.version }, events: [], unicode };
+    this.scroller = new Scroller({ get: () => this.view.scroll, set: (n) => void (this.view.scroll = n), max: () => this.lastMax, draw: () => this.requestDraw() });
+    this.viewerScroller = new Scroller({ get: () => this.viewer?.scroll ?? 0, set: (n) => void (this.viewer && (this.viewer.scroll = n)), max: () => this.overlayMax, draw: () => this.requestDraw() });
+  }
+
+  /** Lines per wheel event: one per event on Termux (a swipe sends one event per row, so the text follows the finger), three for a wheel notch. */
+  private wheelStep(): number {
+    return isTermux(this.io.env) ? 1 : 3;
   }
 
   // ---- state helpers -------------------------------------------------------------------------------------------
@@ -168,6 +184,7 @@ export class Workspace {
       f = renderFrame(this.view, cols, rows, this.cache);
     }
     this.lastMax = f.maxScroll;
+    this.overlayMax = f.overlayMax;
     this.view.scroll = f.shownScroll;
     this.screen.draw(f.buffer, f.cursor);
   }
@@ -209,6 +226,7 @@ export class Workspace {
     const onData = (d: Buffer | string, final = false) => {
       if (hold) clearTimeout(hold);
       const text = typeof d === "string" ? d : d.toString("utf8");
+      if (this.probe && Date.now() < this.probe.end && text) this.probe.p.feed(text);
       const keys = parseKeys(text, ps, final);
       void this.keys(keys).catch((e) => this.system(renderCommandError(String(e instanceof Error ? e.message : String(e))), "error"));
       if (ps.pending && !ps.inPaste) hold = setTimeout(() => onData("", true), 60);
@@ -288,14 +306,14 @@ export class Workspace {
     const v = this.viewer!;
     const page = Math.max(1, (this.screen.size().rows - 8) || 1);
     switch (k.name) {
-      case "up": v.scroll = Math.max(0, v.scroll - 1); break;
-      case "down": v.scroll += 1; break;
-      case "wheelup": v.scroll = Math.max(0, v.scroll - 3); break;
-      case "wheeldown": v.scroll += 3; break;
-      case "pageup": v.scroll = Math.max(0, v.scroll - page); break;
-      case "pagedown": v.scroll += page; break;
-      case "home": v.scroll = 0; break;
-      case "end": v.scroll = 1e9; break;
+      case "up": this.viewerScroller.nudge(-1, false); break;
+      case "down": this.viewerScroller.nudge(1, false); break;
+      case "wheelup": this.viewerScroller.nudge(-this.wheelStep()); break;
+      case "wheeldown": this.viewerScroller.nudge(this.wheelStep()); break;
+      case "pageup": this.viewerScroller.nudge(-page, false); break;
+      case "pagedown": this.viewerScroller.nudge(page, false); break;
+      case "home": this.viewerScroller.jump(0); break;
+      case "end": this.viewerScroller.jump(1e9); break;
       case "escape": return this.closeViewer();
       case "char": {
         const c = (k.text ?? "").toLowerCase();
@@ -401,20 +419,16 @@ export class Workspace {
           break;
         }
         case "wheelup":
-          v.scroll += 3;
-          this.requestDraw();
+          this.scroller.nudge(this.wheelStep());
           break;
         case "wheeldown":
-          v.scroll = Math.max(0, v.scroll - 3);
-          this.requestDraw();
+          this.scroller.nudge(-this.wheelStep());
           break;
         case "pageup":
-          v.scroll += page;
-          this.requestDraw();
+          this.scroller.nudge(page, false);
           break;
         case "pagedown":
-          v.scroll = Math.max(0, v.scroll - page);
-          this.requestDraw();
+          this.scroller.nudge(-page, false);
           break;
         case "up":
         case "down":
@@ -422,7 +436,16 @@ export class Workspace {
             this.suggestIdx += k.name === "down" ? 1 : this.matches().length - 1;
             this.updateSuggestions();
             this.requestDraw();
+          } else if (arrowsScroll(this.io.env)) {
+            // A swipe on Termux's alternate screen IS a stream of arrow keys, so here they scroll (fast ones gain speed); history is Ctrl+P / Ctrl+N.
+            this.scroller.nudge(k.name === "up" ? this.wheelStep() : -this.wheelStep());
           } else this.history(k.name === "up" ? -1 : 1);
+          break;
+        case "ctrl-p":
+          this.history(-1);
+          break;
+        case "ctrl-n":
+          this.history(1);
           break;
         case "tab": {
           const entries = this.matches();
@@ -525,6 +548,25 @@ export class Workspace {
     const cmd = line.split(/\s+/)[0];
     if (NATIVE.has(cmd)) {
       switch (cmd) {
+        case "/scroll": {
+          const sub = line.split(/\s+/).slice(1);
+          if (sub[0] === "mouse") {
+            if (sub[1] !== "on" && sub[1] !== "off") return this.system(`Mouse reporting is ${this.screen.mouse ? "on" : "off"}. /scroll mouse on|off changes it for this session (NEXDRA_MOUSE=1 or 0 sets it for every start). On: swipes and the wheel scroll the conversation, and selecting text may need a different gesture.`);
+            this.screen.setMouse(sub[1] === "on");
+            return this.system(`Mouse reporting is now ${sub[1]}. ${sub[1] === "on" ? "Swipe up and down to scroll." : "Your terminal handles scrolling itself again."}`);
+          }
+          // Shows what the terminal sends for a swipe (nothing is changed); the keys still work while it listens.
+          const secs = 8;
+          this.probe = { end: Date.now() + secs * 1000, p: new ScrollProbe() };
+          this.system(`Scroll test: for ${secs} seconds, swipe up and down on the conversation (and try the Page keys). The result opens when the time is up.`);
+          const t = setTimeout(() => {
+            const p = this.probe;
+            this.probe = null;
+            if (p) this.openViewer("scroll", "SCROLL TEST", p.p.report(this.screen.mouse, isTermux(this.io.env)), "Esc close");
+          }, secs * 1000 + 100);
+          t.unref?.();
+          return;
+        }
         case "/exit":
         case "/quit":
           return this.finish(0);

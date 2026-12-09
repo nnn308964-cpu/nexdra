@@ -162,6 +162,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/permission [acs\|traditional\|hybrid -- why]` | Show or change the permission mode; the reason after `--` is required |
 | `/rules` | `list`, `allow\|prompt\|deny CATEGORY PATTERN [priority=N] -- reason`, `edit`, `delete`, `enable`, `disable`, `validate`, `reload`, `audit` |
 | `/capabilities <task>` | Predict the capabilities a task needs and how each would be handled (grants nothing) |
+| `/scroll test` / `mouse on\|off` | (workspace screen) `test` listens for 8 seconds and shows what the terminal sends when you swipe, with a verdict; `mouse on\|off` switches mouse reporting for this session |
 | `/delegation [status\|revoke]` | What you allowed the agent to do without asking for this session. Say it in your own words ("you may edit files in this project for the whole session, don't ask me") and you are shown exactly what it covers before it starts; a new session starts without it |
 | `/behavior [list]` / `add` / `edit` / `enable` / `disable` / `delete` / `undo` / `show` / `session TEXT` | Behavioral rules (see `nexdra behavior`); `session TEXT` sets one for this conversation only and stores nothing |
 | `/workspace [status]` / `list` / `files` / `explain PATH` / `switch PATH` / `PATH` | Show the active workspace, list all, show file ownership, or move to another folder (validated; Nexdra's own folders are refused). `/resume` restores the workspace a conversation used |

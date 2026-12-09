@@ -323,7 +323,7 @@ test("/capabilities shows the host's plan and says nothing is granted", () => {
 });
 
 import { parseKeys } from "../keys.ts";
-import { isTermux, mouseWanted } from "../ui/screen.ts";
+import { arrowsScroll, isTermux, mouseWanted } from "../ui/screen.ts";
 test("mouse: wheel reports scroll, clicks and moves are ignored, and reporting is requested only with NEXDRA_MOUSE=1 and always switched off", async () => {
   assert.deepEqual(parseKeys("\x1b[<64;10;5M").map((k) => k.name), ["wheelup"]);
   assert.deepEqual(parseKeys("\x1b[<65;10;5M").map((k) => k.name), ["wheeldown"]);
@@ -357,20 +357,21 @@ test("the status row does not show the idle scroll/commands hint", () => {
   }
 });
 
-test("Termux: mouse reporting is on by default (it is what stops a swipe from becoming Up/Down keys), NEXDRA_MOUSE=0 turns it off, other terminals are unchanged", async () => {
+test("Termux: mouse reporting stays OFF by default (it stops a tap from bringing up the keyboard), arrows scroll instead, and both are switchable", async () => {
   assert.ok(isTermux({ TERMUX_VERSION: "0.118.0" }) && isTermux({ PREFIX: "/data/data/com.termux/files/usr" }));
   assert.ok(!isTermux({}) && !isTermux({ PREFIX: "/usr/local" }));
-  assert.equal(mouseWanted({ TERMUX_VERSION: "0.118.0" }), true);
-  assert.equal(mouseWanted({ TERMUX_VERSION: "0.118.0", NEXDRA_MOUSE: "0" }), false);
-  assert.equal(mouseWanted({}), false, "a normal terminal keeps text selection");
-  assert.equal(mouseWanted({ NEXDRA_MOUSE: "1" }), true);
+  assert.equal(mouseWanted({ TERMUX_VERSION: "0.118.0" }), false, "no mouse reporting by default, even on Termux");
+  assert.equal(mouseWanted({ TERMUX_VERSION: "0.118.0", NEXDRA_MOUSE: "1" }), true);
+  assert.equal(mouseWanted({}), false);
+  assert.equal(arrowsScroll({ TERMUX_VERSION: "0.118.0" }), true, "on Termux a swipe is a stream of arrow keys: they scroll");
+  assert.equal(arrowsScroll({ TERMUX_VERSION: "0.118.0", NEXDRA_ARROWS: "history" }), false);
+  assert.equal(arrowsScroll({}), false, "elsewhere arrows walk the history");
+  assert.equal(arrowsScroll({ NEXDRA_ARROWS: "scroll" }), true);
   const t = fakeOut();
   const s = new Screen(t.o, { TERM: "xterm", TERMUX_VERSION: "0.118.0" });
   await s.run(() => {}, async () => {});
-  assert.ok(t.text.includes("\x1b[?1000h\x1b[?1006h"), "requested on entering");
-  assert.ok(t.text.indexOf("\x1b[?1006l\x1b[?1000l") > t.text.indexOf("\x1b[?1000h"), "and switched off on leaving");
-  // what Termux sends for a swipe with reporting on is the SGR wheel report, which scrolls and never touches the input line
+  assert.ok(!t.text.includes("?1000h"), "the screen does not take the mouse on Termux");
+  // with the mouse taken, taps and swipes arrive as these reports: wheel scrolls, taps are ignored and never typed
   assert.deepEqual(parseKeys("\x1b[<64;5;9M\x1b[<64;5;9M\x1b[<65;5;9M").map((k) => k.name), ["wheelup", "wheelup", "wheeldown"]);
-  // and the old arrow burst (terminals that send arrows anyway) is still a scroll, not history
-  assert.deepEqual(parseKeys("\x1b[A\x1b[A\x1b[A\x1b[A").map((k) => k.name), ["wheelup", "wheelup", "wheelup", "wheelup"]);
+  assert.deepEqual(parseKeys("\x1b[<0;5;9M\x1b[<0;5;9m").map((k) => k.name), []);
 });

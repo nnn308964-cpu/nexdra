@@ -25,16 +25,22 @@ export function colorEnabled(env: Env): boolean {
 // recall command history into the input line). It is set back before leaving.
 const ENTER = "\x1b[?1049h\x1b[?1007l\x1b[?25l\x1b[?2004h\x1b[2J";
 const LEAVE = "\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1007h\x1b[?1049l";
-// Mouse wheel reporting. Elsewhere it is opt-in (NEXDRA_MOUSE=1): while a terminal reports the mouse, selecting text to copy it needs Shift.
-// On Termux it is ON by default, because it is the only thing that makes touch scrolling safe: on the alternate screen Termux turns every
-// row of a finger swipe into an Up/Down ARROW KEY unless the application asked for mouse reporting (read from Termux's TerminalView.doScroll;
-// it ignores DECSET 1007), and arrow keys recall command history. With mouse reporting on, a swipe becomes wheel events (SGR button 64/65),
-// which this interface turns into scrolling. NEXDRA_MOUSE=0 turns it off again.
+// Mouse reporting is opt-in everywhere (NEXDRA_MOUSE=1, or `/scroll mouse on`): while a terminal reports the mouse, selecting text to copy it needs
+// Shift, and on Termux it also stops a tap from bringing up the on-screen keyboard (a tap becomes a mouse click instead). That is why it is NOT
+// on by default on Termux even though it would turn a swipe into wheel events: it made the keyboard unusable. On Termux a swipe on the alternate
+// screen arrives as Up/Down arrow keys (Termux's TerminalView.doScroll; it ignores DECSET 1007) and the workspace turns those into scrolling
+// itself (see arrowsScroll in ui/app.ts).
 export function isTermux(env: Env): boolean {
   return env.TERMUX_VERSION !== undefined || (env.PREFIX ?? "").includes("com.termux");
 }
 export function mouseWanted(env: Env): boolean {
-  return env.NEXDRA_MOUSE === "1" || (env.NEXDRA_MOUSE !== "0" && isTermux(env));
+  return env.NEXDRA_MOUSE === "1";
+}
+
+/** Whether Up/Down arrows scroll the conversation instead of walking the command history: on Termux (where a swipe IS a stream of arrow
+ * keys), unless NEXDRA_ARROWS=history; anywhere else only with NEXDRA_ARROWS=scroll. History is then Ctrl+P / Ctrl+N. */
+export function arrowsScroll(env: Env): boolean {
+  return env.NEXDRA_ARROWS === "scroll" || (env.NEXDRA_ARROWS !== "history" && isTermux(env));
 }
 const MOUSE_ON = "\x1b[?1000h\x1b[?1006h";
 const MOUSE_OFF = "\x1b[?1006l\x1b[?1000l";
@@ -44,7 +50,7 @@ export class Screen {
   private active = false;
   private onResize: (() => void) | null = null;
   readonly color: boolean;
-  readonly mouse: boolean;
+  mouse: boolean;
 
   private out: ScreenOut;
 
@@ -74,6 +80,13 @@ export class Screen {
       onResize();
     };
     this.out.on?.("resize", this.onResize);
+  }
+
+  /** Turns mouse reporting on or off while the screen is up (`/scroll mouse on|off`), and remembers it so leaving switches it off again. */
+  setMouse(on: boolean): void {
+    if (on === this.mouse) return;
+    this.mouse = on;
+    if (this.active) this.out.write(on ? MOUSE_ON : MOUSE_OFF);
   }
 
   /** Draws a frame (changed rows only) and places the cursor, or hides it when `cursor` is null. */

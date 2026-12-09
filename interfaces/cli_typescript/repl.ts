@@ -37,6 +37,7 @@ export const COMMANDS: Command[] = [
   { name: "/allow", description: "Show or set the agent's permissions, e.g. /allow READ,WRITE", takesArgs: true },
   { name: "/workspace", description: "Show or set the working directory", takesArgs: true },
   { name: "/delegation", description: "What you allowed the agent to do without asking, for this session", takesArgs: true },
+  { name: "/scroll", description: "Test scrolling: shows what your terminal sends when you swipe", takesArgs: false },
   { name: "/behavior", description: "Rules about how you want Nexdra to work (kept for future conversations)", takesArgs: true },
   { name: "/new", description: "Start a new conversation (the agent forgets the current one)" },
   { name: "/conversations", description: "List your conversations, pick one to read and continue" },
@@ -1409,6 +1410,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/workspace": workspaceSlash(s, d, arg); break;
     case "/behavior": behaviorSlash(s, arg); break;
     case "/delegation": delegationStatus(s, arg); break;
+    case "/scroll": say(s, "The scroll test belongs to the workspace screen (the default on a terminal). This classic prompt does not take over the screen: your terminal scrolls its own history."); break;
     case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
     case "/conversations": case "/resume": await conversationsCommand(s, d); break;
     case "/mode": await modeCommand(s, arg); break;

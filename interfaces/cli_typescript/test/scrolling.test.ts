@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseKeys, scrollBursts, SCROLL_BURST } from "../keys.ts";
+import { newParseState, parseKeys, scrollBursts, SCROLL_BURST } from "../keys.ts";
 
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
@@ -41,4 +41,26 @@ test("pasting never submits: text with a newline in one read is a paste, a lone 
   assert.deepEqual(parseKeys("\r\n").map((k) => k.name), ["enter"]);
   assert.deepEqual(parseKeys("a").map((k) => k.name), ["char"]);
   assert.deepEqual(parseKeys("\x1b[200~line1\nline2\n\x1b[201~").map((k) => k.name), ["paste"]);
+});
+
+test("every common mouse wheel report is understood: SGR, X10 and urxvt; clicks are ignored", () => {
+  assert.deepEqual(parseKeys("\x1b[<64;10;5M\x1b[<65;10;5M").map((k) => k.name), ["wheelup", "wheeldown"]);
+  assert.deepEqual(parseKeys("\x1b[M`!!\x1b[Ma!!").map((k) => k.name), ["wheelup", "wheeldown"], "X10: button 64+32 = '`', 65+32 = 'a'");
+  assert.deepEqual(parseKeys("\x1b[96;10;5M\x1b[97;10;5M").map((k) => k.name), ["wheelup", "wheeldown"], "urxvt 1015");
+  assert.deepEqual(parseKeys("\x1b[<0;10;5M\x1b[<0;10;5m\x1b[M #!").map((k) => k.name), [], "a tap or a release does nothing and types nothing");
+});
+
+test("a mouse report split between two reads is joined, never typed into the input line", () => {
+  for (const cut of [3, 4, 5, 7, 9]) {
+    const s = "\x1b[<64;10;5M";
+    const st = newParseState();
+    const a = parseKeys(s.slice(0, cut), st, false);
+    const b = parseKeys(s.slice(cut), st, false);
+    assert.deepEqual([...a, ...b].map((k) => k.name), ["wheelup"], `cut at ${cut}`);
+  }
+  const st = newParseState();
+  const x = [...parseKeys("\x1b[M`", st, false), ...parseKeys("!!", st, false)];
+  assert.deepEqual(x.map((k) => k.name), ["wheelup"], "X10 split after its first byte");
+  // plain typing is not held back
+  assert.deepEqual(parseKeys("a", newParseState(), false).map((k) => k.name), ["char"]);
 });
