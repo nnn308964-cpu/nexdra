@@ -263,7 +263,7 @@ test("Screen enters the alternate screen and always restores the terminal, inclu
   }), /boom/);
   await new Promise((r) => setImmediate(r));
   assert.ok(f.text.includes("\x1b[?1049h") && f.text.includes("\x1b[?1049l"), "alternate screen entered and left");
-  assert.ok(f.text.endsWith("\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l"), "cursor shown, paste mode off, colors reset on the way out");
+  assert.ok(f.text.endsWith("\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1007h\x1b[?1049l"), "cursor shown, paste mode off, colors reset on the way out");
   assert.equal(s.isActive, false);
   s.leave(); // idempotent
 });
@@ -335,7 +335,7 @@ test("mouse: wheel reports scroll, clicks and moves are ignored, and reporting i
   const s1 = new Screen(on.o, { TERM: "xterm", NEXDRA_MOUSE: "1" });
   await assert.rejects(s1.run(() => {}, async () => { throw new Error("x"); }));
   await new Promise((r) => setImmediate(r));
-  assert.ok(on.text.includes("\x1b[?1000h\x1b[?1006h") && on.text.endsWith("\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l"));
+  assert.ok(on.text.includes("\x1b[?1000h\x1b[?1006h") && on.text.endsWith("\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1007h\x1b[?1049l"));
 });
 
 import { blocks, diffStyle, renderMessage } from "../ui/messages.ts";

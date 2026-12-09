@@ -6,6 +6,8 @@ development and are kept as history; statements in them describe the state at th
 [ALPHA_RELEASE_NOTES.md](ALPHA_RELEASE_NOTES.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Unreleased
+- **Touch scrolling no longer recalls command history** (Termux): the workspace screen asks the terminal not to turn scrolling into Up/Down arrows (DECSET 1007), and a burst of three or more identical Up/Down keys in one read is treated as a scroll gesture (wheel events), never as history navigation. A single physical Up/Down press still walks the history. The cause was reasoned from the terminal behaviour, not reproduced on a device.
+- **Pasting never submits**: without bracketed paste, a read that holds text together with a newline (including a single line ending in a newline) is now a paste that is inserted into the input, not sent. Bracketed paste was already handled.
 - `acs show` and `inspect` have their own readable layouts (agent and permission system, what is granted automatically, how to change it; session outcome, prompt, answer, counts of tools and denials, a hint for `--transcript`).
 - Completion: values that follow their option or position (`--auto-max-risk` GREEN|YELLOW|RED, categories after `deny`, `--action`), providers after `/model`; a test checks that every subcommand offered is documented in `docs/COMMANDS.md`. `/resource` and `/intent` replies without ready text go through the readable renderer.
 - Release: the git bundle listed in `SHA256SUMS` is now attached to the release too.

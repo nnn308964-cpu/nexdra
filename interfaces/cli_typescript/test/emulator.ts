@@ -94,6 +94,16 @@ export function fakeTerminal(cols = 60) {
   }) as unknown as TermOut;
   (output as { columns: number }).columns = cols;
   const type = async (s: string) => {
+    // A person's Enter is its own key press. Text followed by Enter in one string is typed as text, then Enter, as on a real
+    // terminal (one read holding text and a newline is a paste, which is never submitted). Strings with several lines or
+    // escape sequences are written as they are.
+    const m = /^([^\r\n\x1b]{2,})([\r\n]+)$/.exec(s);
+    if (m) {
+      (input as unknown as PassThrough).write(m[1]);
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      s = m[2];
+    }
     (input as unknown as PassThrough).write(s);
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));

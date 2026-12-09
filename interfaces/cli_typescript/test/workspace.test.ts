@@ -402,7 +402,7 @@ test("exit restores the terminal: alternate screen left, cursor shown, raw mode 
   const t = rig();
   await wait();
   assert.equal(await stop(t), 0);
-  assert.ok(t.grid.raw.includes("\x1b[?1049l") && t.grid.raw.endsWith("\x1b[?25h\x1b[?1049l"));
+  assert.ok(t.grid.raw.includes("\x1b[?1049l") && t.grid.raw.endsWith("\x1b[?25h\x1b[?1007h\x1b[?1049l"));
   assert.equal(t.input.rawModes.at(-1), false);
 });
 

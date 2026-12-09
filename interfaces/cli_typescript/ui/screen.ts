@@ -21,8 +21,10 @@ export function colorEnabled(env: Env): boolean {
   return env.NO_COLOR === undefined && (env.TERM ?? "") !== "dumb";
 }
 
-const ENTER = "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[2J";
-const LEAVE = "\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l";
+// ?1007l: the terminal must not translate wheel or touch scrolling into Up/Down arrows on the alternate screen (they would
+// recall command history into the input line). It is set back before leaving.
+const ENTER = "\x1b[?1049h\x1b[?1007l\x1b[?25l\x1b[?2004h\x1b[2J";
+const LEAVE = "\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1007h\x1b[?1049l";
 // Mouse wheel reporting is opt-in (NEXDRA_MOUSE=1): while a terminal reports the mouse, selecting text to copy it needs Shift.
 const MOUSE_ON = "\x1b[?1000h\x1b[?1006h";
 const MOUSE_OFF = "\x1b[?1006l\x1b[?1000l";

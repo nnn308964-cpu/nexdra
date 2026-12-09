@@ -72,13 +72,35 @@ function partialTail(text: string, marker: string): string {
   return "";
 }
 
-/** Without bracketed paste (a terminal that ignores the request), several lines arriving in one read still are a
- * paste: a typed Enter never has text after it in the same read. */
+/** Without bracketed paste (a terminal that ignores the request) pasted text is still recognised: a typed Enter is its own key
+ * press, so a read that holds two or more characters of text together with a newline (before it, after it, or both, as in
+ * "text\n") is a paste. It is inserted into the input and NEVER submitted: pasting is input, not consent to send. */
 function decode(chunk: string): Key[] {
   const nl = chunk.search(/[\r\n]/);
   const onlyText = /^[\x20-\u{10ffff}\r\n\t]*$/u.test(chunk) && !/\x7f/.test(chunk);
-  if (nl >= 0 && onlyText && /[^\r\n]/.test(chunk.slice(nl))) return [{ name: "paste", text: normalizePaste(chunk) }];
-  return decodeKeys(chunk);
+  if (nl >= 0 && onlyText && Array.from(chunk.replace(/[\r\n]/g, "")).length >= 2) return [{ name: "paste", text: normalizePaste(chunk) }];
+  return scrollBursts(decodeKeys(chunk));
+}
+
+/** Touch scrolling is viewport navigation, not command input. Some terminals (Termux among them) turn a finger swipe on the
+ * alternate screen into a burst of Up/Down arrow sequences ("alternate scroll"); a person pressing a key never produces
+ * three of them in one read (key repeat arrives one per read). A run of three or more identical Up or Down keys in one read is
+ * therefore a scroll gesture and becomes wheel events, which never touch the input line or the history. The terminal is also
+ * asked not to translate scrolling at all (screen.ts, DECSET 1007), so this only covers terminals that ignore that request. */
+export const SCROLL_BURST = 3;
+export function scrollBursts(keys: Key[]): Key[] {
+  const out: Key[] = [];
+  for (let i = 0; i < keys.length; ) {
+    const k = keys[i];
+    if (k.name === "up" || k.name === "down") {
+      let j = i;
+      while (j < keys.length && keys[j].name === k.name) j++;
+      const wheel: KeyName = k.name === "up" ? "wheelup" : "wheeldown";
+      for (let n = i; n < j; n++) out.push(j - i >= SCROLL_BURST ? { name: wheel } : keys[n]);
+      i = j;
+    } else out.push(keys[i++]);
+  }
+  return out;
 }
 
 function decodeKeys(chunk: string): Key[] {
