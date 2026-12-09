@@ -14,9 +14,9 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [redaction](redaction.md) | Credentials are removed from saved conversations, and an old save can be cleaned. | nexdra redact-saved | 148 |
 | [resume](resume.md) | After a crash, a plan step that was in progress is checked before it is repeated. | none (automatic) | 125 |
 | [rollback](rollback.md) | Undo the files a request changed, including what shell commands changed. | nexdra rollback | 152 |
-| [sandbox](sandbox.md) | Optional isolation for shell commands: read-only filesystem, hidden home, writable workspace only, no network. | nexdra sandbox | 248 |
+| [sandbox](sandbox.md) | Optional isolation for shell commands: read-only filesystem, hidden home, writable workspace only, no network. | nexdra sandbox | 260 |
 | [secrets](secrets.md) | Use a stored secret in a shell command without ever seeing its value. | nexdra secrets | 192 |
 | [storage](storage.md) | What uses the state directory, and an optional retention policy that removes old saved data. | nexdra storage | 168 |
 | [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 121 |
 
-All pages together: about 2065 tokens; this index: about 472 tokens.
+All pages together: about 2077 tokens; this index: about 472 tokens.

@@ -17,8 +17,9 @@
 //! Platforms (be exact about what exists):
 //! * Linux: Bubblewrap with unprivileged user namespaces. Implemented, covered by unit tests, and by a live test that runs where it works.
 //! * macOS: Seatbelt through `sandbox-exec` (Apple marks the tool deprecated, but it is still shipped). The profile is generated here and
-//!   has NOT been run on a real Mac by the maintainers: treat it as experimental. It denies by default, so a mistake makes commands fail
-//!   rather than exposes files.
+//!   the live test passed on a GitHub Actions macOS runner (one virtual machine, one macOS version): the shell starts, the workspace is
+//!   writable, an unshared home folder is invisible, a shared folder is read-only, writes outside are refused and there is no network. Not
+//!   tested on other versions or real toolchains. It denies by default, so a missing allowance makes a command fail rather than exposes files.
 //! * Windows and Android/Termux: NO sandbox exists. Windows has no unprivileged filesystem sandbox that can be used without native
 //!   API code (the project allows no third-party code); Android/Termux has no user namespaces and `proot` is neither read-only nor a
 //!   security boundary. `NEXDRA_SANDBOX` on these platforms refuses to run shell commands rather than pretend.
@@ -500,8 +501,7 @@ mod tests {
         }
     }
 
-    /// Runs real commands in a real Seatbelt sandbox. Skipped (with a note) off macOS. The first run of this profile on a real Mac is the
-    /// macOS CI job; until it has passed the macOS backend stays Experimental.
+    /// Runs real commands in a real Seatbelt sandbox. Skipped (with a note) off macOS. It runs in the macOS CI job (informational).
     #[test]
     fn a_real_seatbelt_sandbox_hides_home_blocks_writes_outside_and_cuts_the_network() {
         let Availability::Ready(exe) = availability(Backend::Seatbelt) else {
