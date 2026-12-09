@@ -1611,7 +1611,7 @@ class Install:
             for rel in todo["delete"]:
                 p = self.safe_install_path(rel)
                 if actual_before[rel] is not None:
-                    os.remove(p)
+                    self._remove_file(p)
                     added_dirs.add(os.path.dirname(p))
                 done += 1
                 ui.progress(done, max(total, 1))
