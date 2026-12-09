@@ -21,7 +21,7 @@ test("an object becomes key: value lines, nested objects are indented, booleans 
   assert.match(s, /^agent:\s+main$/m);
   assert.match(s, /^stored:\s+no$/m);
   assert.match(s, /^policy:$/m);
-  assert.match(s, /^ {2}auto max risk:\s+YELLOW$/m);
+  assert.match(s, /^ {2}auto_max_risk:\s+YELLOW$/m);
   assert.match(s, /^ {2}baseline:\s+READ$/m);
   assert.match(s, /^extra:\s+-$/m);
 });

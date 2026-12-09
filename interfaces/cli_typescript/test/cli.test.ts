@@ -75,11 +75,11 @@ test("run: end to end through the CLI, with readable progress and exit code 0", 
   assert.match(r.stderr, /tool write ok/);
   assert.match(r.stdout, /completed/);
   assert.match(r.stdout, /wrote out\.txt/);
-  const s = spawnSync("node", [cli, "sessions", "--state", f.state], { encoding: "utf8" });
+  const s = spawnSync("node", [cli, "sessions", "--state", f.state, "--json"], { encoding: "utf8" });
   assert.equal(JSON.parse(s.stdout).sessions[0].outcome, "completed");
-  const i = spawnSync("node", [cli, "inspect", "c1", "--state", f.state], { encoding: "utf8" });
+  const i = spawnSync("node", [cli, "inspect", "c1", "--state", f.state, "--json"], { encoding: "utf8" });
   assert.equal(JSON.parse(i.stdout).snapshot.final_text, "wrote out.txt");
-  const rec = spawnSync("node", [cli, "recover", "--state", f.state], { encoding: "utf8" });
+  const rec = spawnSync("node", [cli, "recover", "--state", f.state, "--json"], { encoding: "utf8" });
   assert.equal(JSON.parse(rec.stdout).interrupted_sessions.length, 0);
 });
 

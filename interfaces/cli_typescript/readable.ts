@@ -95,7 +95,7 @@ function renderValue(v: Json, indent: string, width: number, out: string[], name
   const entries = Object.entries(v).filter(([k]) => !HIDDEN_KEYS.has(k));
   const keyW = Math.min(Math.max(0, ...entries.map(([k]) => k.length)), 22);
   for (const [k, x] of entries) {
-    const label = k.replace(/_/g, " ");
+    const label = k; // the exact name, so it can be typed back (`/limits set max_wait_s 30`)
     if (Array.isArray(x) && x.length > 0 && x.every(isRecord)) {
       out.push(`${indent}${label} (${x.length}):`);
       renderValue(x, indent + "  ", width, out, k);
