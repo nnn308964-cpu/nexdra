@@ -37,8 +37,7 @@ If the model cannot use tools, mark it with `nexdra model select --provider P --
   options: decline, approve once, or approve a missing category for the session.
 - **Seeing what happened.** `/diff` shows the last request's file changes; `/thinking` summarises what the agent did from
   recorded events; `/activity` shows live activity; `/context` shows where the context budget goes.
-- **Undoing.** `/rollback preview` then `/rollback` undoes the last request's changes made with the write tool. Changes made
-  by shell commands are not covered.
+- **Undoing.** `/rollback preview` then `/rollback` undoes the last request's changes made with the write tool and by shell commands (the workspace is copied before each command; very large, secret-named and excluded files are listed as "cannot"). A file you changed afterwards is left alone.
 - **Long conversations.** `/compact` replaces everything older than the last two exchanges by a summary that the model writes in one separate
   request (it costs tokens like any request; if it fails, a mechanical summary is used and you are told). Nexdra does this by itself when the saved conversation reaches 95% of the selected model's context window and tells you in one
   line; change the percentage with `/compact auto <1-100>` or turn it off with `/compact auto off`. A summary keeps the main points, not every detail, and a model can

@@ -26,7 +26,7 @@ providers were run live ([FEATURES.md](FEATURES.md)).
 4. `/context` and `/thinking summary` to inspect the run.
 5. Non-interactive: `nexdra run "summarise notes.txt" --workspace . --allow READ`.
 
-**Limits:** rollback covers write-tool changes only, not shell commands.
+**Limits:** rollback covers write-tool and shell-command changes to workspace files that could be copied; it does not cover very large or secret-named files, directories, permissions, or anything outside the workspace.
 
 ## Level 3 — Skills
 

@@ -6,9 +6,18 @@
 //! process) changed it since, that file is reported as a conflict and left alone, because overwriting someone's
 //! later work to undo the agent's earlier work would trade one loss for another.
 //!
-//! What is NOT covered: files changed by commands run through the Shell tool (the runtime cannot see what a
-//! command touched), directories created by `create_dirs`, file permissions, and files over `MAX_BLOB_BYTES`
-//! (recorded as unrecoverable). Only the files the agent changed are stored, so the journal is differential.
+//! Shell commands: the runtime cannot know what a command will touch, so before each command it keeps a copy of the
+//! workspace's regular files (content addressed, `blobs/s-<sha256>`, each file once however many commands see it; unchanged
+//! files are recognised by size and modified time and not read again). After the command, files it created, changed or
+//! deleted are journaled with the same records the Write tool uses, so the same `rollback` restores them, with the same
+//! conflict rule. Limits: files over `MAX_BLOB_BYTES`, files beyond the per-session copy budget `SHELL_SNAPSHOT_BUDGET`,
+//! files past the scan limits, and files whose names look like secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, ...) are NOT
+//! copied and stay reported as unrecoverable; a change that keeps both size and modified time is not seen; `.git`, `target`,
+//! `node_modules`, `.venv`, `__pycache__` and the state directory are not scanned.
+//!
+//! What is NOT covered by either path: directories created by `create_dirs` or by a command, file permissions, symbolic
+//! links, and anything a command changed outside the workspace directory. Only the files that changed are restorable, but
+//! the copies are taken before the command, so the journal can grow up to the budget even when nothing changes.
 
 use nexdra_kernel::checksum::sha256_hex;
 use nexdra_kernel::json::{self, Value};
@@ -22,6 +31,10 @@ const RECORDS: &str = "journal.jsonl";
 struct Active {
     dir: PathBuf,
     seq: AtomicU64,
+    /// path -> (size, modified time, sha256) of the copy already stored for it: an unchanged file is not read again.
+    cache: Mutex<std::collections::HashMap<PathBuf, (u64, u128, String)>>,
+    /// Bytes of shell-snapshot copies stored so far in this journal.
+    stored: AtomicU64,
 }
 
 static ACTIVE: Mutex<Option<Arc<Active>>> = Mutex::new(None);
@@ -34,7 +47,8 @@ fn active() -> Option<Arc<Active>> {
 pub fn activate(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir.join("blobs")).map_err(|e| format!("journal: cannot create {}: {}", dir.display(), e))?;
     let existing = std::fs::read_to_string(dir.join(RECORDS)).map(|t| t.lines().count() as u64).unwrap_or(0);
-    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(Active { dir: dir.to_path_buf(), seq: AtomicU64::new(existing) }));
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(Arc::new(Active { dir: dir.to_path_buf(), seq: AtomicU64::new(existing), cache: Mutex::new(Default::default()), stored: AtomicU64::new(0) }));
     Ok(())
 }
 
@@ -99,9 +113,11 @@ type Manifest = std::collections::BTreeMap<PathBuf, (u64, u128)>;
 
 const SCAN_MAX_FILES: usize = 5000;
 const SCAN_MAX_DEPTH: usize = 8;
-const SCAN_SKIP: [&str; 5] = [".git", "target", "node_modules", ".venv", "__pycache__"];
+const SCAN_SKIP: [&str; 6] = [".git", "target", "node_modules", ".venv", "__pycache__", ".nexdra"];
+/// Most bytes of workspace copies one journal (one session) will store for shell commands.
+pub const SHELL_SNAPSHOT_BUDGET: u64 = 256 << 20;
 
-fn scan(root: &Path) -> (Manifest, bool) {
+fn scan(root: &Path, journal_dir: &Path) -> (Manifest, bool) {
     let mut m = Manifest::new();
     let mut truncated = false;
     let mut stack = vec![(root.to_path_buf(), 0usize)];
@@ -111,7 +127,7 @@ fn scan(root: &Path) -> (Manifest, bool) {
             let Ok(ft) = e.file_type() else { continue };
             let p = e.path();
             if ft.is_dir() {
-                if depth < SCAN_MAX_DEPTH && !SCAN_SKIP.contains(&e.file_name().to_string_lossy().as_ref()) {
+                if depth < SCAN_MAX_DEPTH && !SCAN_SKIP.contains(&e.file_name().to_string_lossy().as_ref()) && p != journal_dir {
                     stack.push((p, depth + 1));
                 }
             } else if ft.is_file() {
@@ -134,31 +150,79 @@ pub struct ShellWatch {
     a: Arc<Active>,
     root: PathBuf,
     before: Manifest,
+    /// Files whose content was copied before the command: path -> sha256 (the copy is `blobs/s-<sha256>`).
+    stored: std::collections::BTreeMap<PathBuf, String>,
+}
+
+/// Names that look like secrets: never copied into the journal (a changed one is reported as unrecoverable).
+fn sensitive_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == ".env"
+        || n.starts_with(".env.")
+        || n == ".netrc"
+        || n.starts_with("credentials")
+        || n.starts_with("id_rsa")
+        || n.starts_with("id_ed25519")
+        || [".pem", ".key", ".p12", ".pfx", ".kdbx"].iter().any(|e| n.ends_with(e))
+}
+
+fn snapshot_before(a: &Active, before: &Manifest) -> std::collections::BTreeMap<PathBuf, String> {
+    let mut stored = std::collections::BTreeMap::new();
+    let mut cache = a.cache.lock().unwrap_or_else(|e| e.into_inner());
+    for (p, (len, t)) in before {
+        if *len > MAX_BLOB_BYTES || p.file_name().is_some_and(|n| sensitive_name(&n.to_string_lossy())) {
+            continue;
+        }
+        if let Some((l, mt, sha)) = cache.get(p) {
+            if l == len && mt == t && a.dir.join("blobs").join(format!("s-{}", sha)).is_file() {
+                stored.insert(p.clone(), sha.clone());
+                continue;
+            }
+        }
+        if a.stored.load(Ordering::SeqCst) + len > SHELL_SNAPSHOT_BUDGET {
+            continue;
+        }
+        let Ok(data) = std::fs::read(p) else { continue };
+        let sha = sha256_hex(&data);
+        let blob = a.dir.join("blobs").join(format!("s-{}", sha));
+        if !blob.is_file() {
+            if std::fs::write(&blob, &data).is_err() {
+                continue;
+            }
+            a.stored.fetch_add(data.len() as u64, Ordering::SeqCst);
+        }
+        cache.insert(p.clone(), (*len, *t, sha.clone()));
+        stored.insert(p.clone(), sha);
+    }
+    stored
 }
 
 /// Call before a shell command. `None` when journaling is off.
 pub fn watch_begin(root: &Path) -> Option<ShellWatch> {
     let a = active()?;
-    Some(ShellWatch { a, root: root.to_path_buf(), before: scan(root).0 })
+    let before = scan(root, &a.dir).0;
+    let stored = snapshot_before(&a, &before);
+    Some(ShellWatch { a, root: root.to_path_buf(), before, stored })
 }
 
-/// Call after the command: files it created, changed or deleted (found by size and modified time) are recorded as
-/// "seen but not restorable". The runtime cannot know what a command intended, so it does not claim it can undo it;
-/// it makes sure rollback reports these files instead of silently ignoring them.
+/// Call after the command: files it created, changed or deleted (found by size and modified time) are journaled. When the
+/// content before the command was copied the record is restorable by `rollback` exactly like a Write-tool change (the file is
+/// put back only if it still holds what the command left); otherwise it is recorded as seen but not restorable, so rollback
+/// reports it instead of silently ignoring it.
 pub fn watch_end(w: Option<ShellWatch>) {
     use std::io::Write;
     let Some(w) = w else { return };
-    let (after, truncated) = scan(&w.root);
-    let mut changes: Vec<(String, &str)> = Vec::new();
+    let (after, truncated) = scan(&w.root, &w.a.dir);
+    let mut changes: Vec<(PathBuf, &str)> = Vec::new();
     for (p, v) in &after {
         match w.before.get(p) {
-            None => changes.push((p.display().to_string(), "created")),
-            Some(b) if b != v => changes.push((p.display().to_string(), "modified")),
+            None => changes.push((p.clone(), "created")),
+            Some(b) if b != v => changes.push((p.clone(), "modified")),
             _ => {}
         }
     }
     for p in w.before.keys().filter(|p| !after.contains_key(*p)) {
-        changes.push((p.display().to_string(), "deleted"));
+        changes.push((p.clone(), "deleted"));
     }
     if changes.is_empty() && !truncated {
         return;
@@ -167,12 +231,28 @@ pub fn watch_end(w: Option<ShellWatch>) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(w.a.dir.join(RECORDS)) {
         for (path, change) in changes {
             let seq = w.a.seq.fetch_add(1, Ordering::SeqCst);
-            let rec = Value::obj()
+            let after_sha = if change == "deleted" { None } else { after.get(&path).filter(|(len, _)| *len <= MAX_BLOB_BYTES).and_then(|_| std::fs::read(&path).ok()).map(|d| sha256_hex(&d)) };
+            let before_sha = w.stored.get(&path);
+            // Restorable: the content before is stored (modified, deleted) or there was none (created), and for a file that
+            // still exists we know what the command left, so rollback can tell a later change by the person.
+            let restorable = match change {
+                "created" => after_sha.is_some(),
+                "modified" => before_sha.is_some() && after_sha.is_some(),
+                _ => before_sha.is_some(),
+            };
+            let mut rec = Value::obj()
                 .with("seq", Value::Num(seq as f64))
                 .with("ts", Value::Num(ts as f64))
                 .with("op", Value::str(&format!("shell-{}", change)))
-                .with("path", Value::str(&path))
-                .with("unrecoverable", Value::Bool(true));
+                .with("path", Value::str(&path.display().to_string()))
+                .with("unrecoverable", Value::Bool(!restorable));
+            if restorable {
+                rec = rec
+                    .with("existed", Value::Bool(change != "created"))
+                    .with("before_sha", before_sha.map(|s| Value::str(s)).unwrap_or(Value::Null))
+                    .with("blob", before_sha.map(|s| Value::str(&format!("s-{}", s))).unwrap_or(Value::Null))
+                    .with("after_sha", after_sha.as_deref().map(Value::str).unwrap_or(Value::Null));
+            }
             let _ = writeln!(f, "{}", json::to_string(&rec));
         }
         if truncated {
@@ -479,23 +559,86 @@ mod tests {
     }
 
     #[test]
-    fn changes_made_by_a_shell_command_are_seen_and_reported_as_not_restorable() {
+    fn changes_made_by_a_shell_command_are_snapshotted_and_rolled_back() {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (j, w) = (tmp("sh-j"), tmp("sh-w"));
         activate(&j).unwrap();
         std::fs::write(w.join("old.txt"), "x").unwrap();
-        std::fs::write(w.join("gone.txt"), "x").unwrap();
+        std::fs::write(w.join("gone.txt"), "keep me").unwrap();
         let watch = watch_begin(&w);
         std::fs::write(w.join("new.txt"), "n").unwrap();
         std::fs::write(w.join("old.txt"), "changed and longer").unwrap();
         std::fs::remove_file(w.join("gone.txt")).unwrap();
         watch_end(watch);
         deactivate();
+        let dry = rollback(&j, true).unwrap();
+        assert!(dry.unrecoverable.is_empty(), "{:?}", dry);
+        assert_eq!((dry.restored.len(), dry.removed.len()), (2, 1), "{:?}", dry);
+        assert_eq!(std::fs::read_to_string(w.join("old.txt")).unwrap(), "changed and longer", "a dry run touches nothing");
+        let rep = rollback(&j, false).unwrap();
+        assert!(rep.conflicts.is_empty() && rep.unrecoverable.is_empty(), "{:?}", rep);
+        assert_eq!(std::fs::read_to_string(w.join("old.txt")).unwrap(), "x");
+        assert_eq!(std::fs::read_to_string(w.join("gone.txt")).unwrap(), "keep me");
+        assert!(!w.join("new.txt").exists());
+    }
+
+    #[test]
+    fn a_shell_change_the_person_edited_afterwards_is_a_conflict_not_overwritten() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (j, w) = (tmp("shc-j"), tmp("shc-w"));
+        activate(&j).unwrap();
+        std::fs::write(w.join("a.txt"), "original").unwrap();
+        let watch = watch_begin(&w);
+        std::fs::write(w.join("a.txt"), "command output that is longer").unwrap();
+        watch_end(watch);
+        deactivate();
+        std::fs::write(w.join("a.txt"), "the person kept working").unwrap();
+        let rep = rollback(&j, false).unwrap();
+        assert_eq!(rep.conflicts.len(), 1, "{:?}", rep);
+        assert_eq!(std::fs::read_to_string(w.join("a.txt")).unwrap(), "the person kept working");
+    }
+
+    #[test]
+    fn secret_named_files_are_never_copied_and_stay_unrecoverable() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (j, w) = (tmp("shs-j"), tmp("shs-w"));
+        activate(&j).unwrap();
+        std::fs::write(w.join(".env"), "TOKEN=abc").unwrap();
+        let watch = watch_begin(&w);
+        std::fs::write(w.join(".env"), "TOKEN=something-else-entirely").unwrap();
+        watch_end(watch);
+        deactivate();
+        for e in std::fs::read_dir(j.join("blobs")).unwrap() {
+            let p = e.unwrap().path();
+            assert!(!std::fs::read_to_string(&p).unwrap_or_default().contains("TOKEN"), "a secret file was copied: {}", p.display());
+        }
         let rep = rollback(&j, true).unwrap();
-        assert_eq!(rep.unrecoverable.len(), 3, "{:?}", rep);
-        assert!(rep.restored.is_empty() && rep.removed.is_empty());
-        let untouched = std::fs::read_to_string(w.join("old.txt")).unwrap();
-        assert_eq!(untouched, "changed and longer", "the runtime never guesses at undoing a command");
+        assert_eq!(rep.unrecoverable.len(), 1, "{:?}", rep);
+        assert!(rep.restored.is_empty());
+    }
+
+    #[test]
+    fn an_unchanged_workspace_is_not_copied_again_and_a_new_command_sees_the_previous_one() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (j, w) = (tmp("sh2-j"), tmp("sh2-w"));
+        activate(&j).unwrap();
+        std::fs::write(w.join("a.txt"), "one").unwrap();
+        std::fs::write(w.join("b.txt"), "two").unwrap();
+        let blobs = || std::fs::read_dir(j.join("blobs")).unwrap().count();
+        watch_end(watch_begin(&w));
+        assert_eq!(blobs(), 2);
+        watch_end(watch_begin(&w));
+        assert_eq!(blobs(), 2, "same content is stored once");
+        let watch = watch_begin(&w);
+        std::fs::write(w.join("a.txt"), "one, then more").unwrap();
+        watch_end(watch);
+        let watch = watch_begin(&w);
+        std::fs::write(w.join("a.txt"), "third version here").unwrap();
+        watch_end(watch);
+        deactivate();
+        let rep = rollback(&j, false).unwrap();
+        assert!(rep.conflicts.is_empty() && rep.unrecoverable.is_empty(), "{:?}", rep);
+        assert_eq!(std::fs::read_to_string(w.join("a.txt")).unwrap(), "one", "both commands are undone, newest first");
     }
 
     #[test]

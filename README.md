@@ -26,7 +26,7 @@ Every answer below has a limit, and the limit is part of the answer.
 
 | The problem you have | What Nexdra does | Its limit |
 |---|---|---|
-| [The agent may wreck your files](docs/problems/FILES.md) | `/diff` shows what the agent changed in the last request; `/rollback` undoes it | Covers changes made by the agent's file-writing tool only, not changes made by shell commands |
+| [The agent may wreck your files](docs/problems/FILES.md) | `/diff` shows what the agent changed in the last request; `/rollback` undoes it | Covers the file-writing tool and, by copying the workspace before each command, shell commands; not secret-named, very large or excluded files, directories, permissions, or anything outside the workspace |
 | [A model writes shell commands on your system](docs/problems/COMMANDS.md) | A permission engine that denies by default; ACS gives scoped, temporary, revocable capabilities; rules need reasons | No operating-system sandbox: approved commands run with your account's rights |
 | [The context fills up and tokens run out](docs/problems/CONTEXT.md) | `/compact`, automatic compaction at 95% of the model's window, `/budget` and `/tokens` | Sizes are estimates (about four characters per token): there is no real tokenizer |
 | [An update breaks your setup or needs heavy tools](docs/problems/UPDATES.md) | `nexdra update` changes system files only, never yours; backup and rollback; no third-party dependencies | The update archive is not signed |

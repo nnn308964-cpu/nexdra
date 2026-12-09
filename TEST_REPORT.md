@@ -120,6 +120,7 @@ Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a de
 
 - **Passed:** `cargo test -p nexdra-kernel --lib redact` (7 tests) and `cargo test -p nexdra-state --test state` (18 tests, including the 2 new ones); `cargo build -p nexdra-host` compiles.
 - **Not run:** `bash scripts/check.sh` (the Rust integration tests of this project use `std::os::unix` and do not compile on Windows, and the shell and pty suites need a Unix shell), Clippy, the Python and Node suites, `scripts/release_check.py --audit`, Linux, macOS, Android/Termux. `state/tests/format_v1.rs` fails on this Windows checkout with and without the change (`core.autocrlf=true` rewrites the golden event-log fixture; the failure is unrelated to this change).
+- **Shell snapshot (same Windows environment):** `cargo test -p nexdra-builtin-tools --lib journal` (10 tests, 4 new or rewritten for the shell snapshot) passed. `capabilities/builtin_tools/tests/shell_journal.rs` was rewritten but **not run** (it runs `echo` through the shell tool; Unix only), and neither was the TypeScript CLI test suite.
 - **Not tested:** `nexdra redact-saved` through the real host binary; the redactor against real transcripts. Recognition is pattern based and has false negatives by design.
 
 ## 5. Not Tested

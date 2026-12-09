@@ -978,7 +978,7 @@ export async function rollbackCommand(s: ReplState, d: Deps, arg: string): Promi
   if (total === 0) return say(s, "No file changes to undo in the last request.");
   say(s, preview ? "This would happen:" : "Undoing the last request's file changes:");
   show(first.line);
-  say(s, "Files changed with the write tool are restored. Files changed by commands the agent ran are listed as \"cannot\": they were seen, but no copy was kept.");
+  say(s, "Files changed with the write tool, and by commands the agent ran, are restored. Files listed as \"cannot\" had no copy (very large, secret-looking names, or past the copy budget).");
   if (preview) return;
   const ok = await pick(s.term, "Go ahead?", [
     { label: "No", value: false },

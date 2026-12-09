@@ -199,8 +199,7 @@ a failed answer or one slower than 8 seconds falls back to the deterministic dec
 ## 18. Rollback and diff
 
 Changes made with the write tool are journalled. `/diff` shows a unified diff per file while the file still matches what the
-agent wrote; `/rollback` (`nexdra rollback`) restores them and refuses to overwrite later changes. Changes made by shell
-commands are not recorded and cannot be restored. **Tested.**
+agent wrote; `/rollback` (`nexdra rollback`) restores them and refuses to overwrite later changes. Before each shell command the workspace's files are copied (limits in [problems/FILES.md](problems/FILES.md)); what the command created, changed or deleted is restored by the same rollback. **Tested** (unit and shell-tool integration tests; the integration test was not run on Windows).
 
 ## 19. Crash recovery
 

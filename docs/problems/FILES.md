@@ -15,6 +15,5 @@ last request changed, one diff per file. `/rollback` restores those files, and r
 
 **Limits.**
 
-- Only changes made by the agent's file-writing tool are recorded. Changes made by **shell commands** (`rm`, `sed -i`, a build script) are not
-  in the journal and cannot be rolled back. A snapshot before shell commands is planned, not implemented (see the [roadmap](../../ROADMAP.md)).
+- Changes made by **shell commands** (`rm`, `sed -i`, a build script) are restorable only for files that were copied before the command: Before each shell command the workspace's files are copied (content-addressed, up to 256 MiB per session, files up to 8 MiB; not `.git`, `target`, `node_modules`, `.venv`, `__pycache__`, the state directory, or files named like secrets such as `.env` or `*.pem`). Other changed files are listed as unrecoverable. A change that keeps the same size and modified time is not seen. Directories and permissions are not restored.
 - Files outside the workspace, and effects on the network, cannot be undone.

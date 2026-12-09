@@ -114,7 +114,7 @@ Every permission change needs a reason and is audited. `auto_max_risk` is the hi
 | `nexdra sessions [--state DIR]` | List sessions |
 | `nexdra conversations [--open ID] [--state DIR]` | List conversations, or show one as messages |
 | `nexdra inspect <session> [--state DIR] [--transcript]` | One session's record |
-| `nexdra rollback <session> [--path FILE] [--dry-run] [--state DIR]` | Undo the file changes made with the write tool (all, or one file) |
+| `nexdra rollback <session> [--path FILE] [--dry-run] [--state DIR]` | Undo the file changes made with the write tool and by shell commands (all, or one file) |
 | `nexdra recover [--state DIR]` | Report on and repair durable state |
 | `nexdra memory …` / `nexdra thinking …` | Non-interactive forms of `/memory` and `/thinking` (`--state`, `--conversation`, `--lang ar\|en`, `--limit`) |
 

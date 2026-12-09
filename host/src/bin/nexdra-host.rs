@@ -760,7 +760,7 @@ fn real_main() -> Result<(), String> {
                 .with("removed", list(&r.removed))
                 .with("conflicts", list(&r.conflicts))
                 .with("unrecoverable", list(&r.unrecoverable))
-                .with("note", Value::str("Restores files changed by the Write tool. Changes made by shell commands are listed under unrecoverable: they were seen but no copy was kept, so they cannot be undone here. A file changed after the agent wrote it is left alone (conflict).")));
+                .with("note", Value::str("Restores files changed by the Write tool and by shell commands (the workspace is copied before each command). Listed under unrecoverable: files without a copy (over 8 MiB, beyond the per-session copy budget, secret-looking names such as .env or *.pem, or past the scan limits). A file changed after the agent or a command wrote it is left alone (conflict).")));
             Ok(())
         }
         "conversations" => {

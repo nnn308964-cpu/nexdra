@@ -1,5 +1,5 @@
-//! A command run through the shell tool changes files without going through the write tool. The journal cannot
-//! restore those (it kept no copy), but it must see them and say so. Own test binary: the journal is process-wide.
+//! A command run through the shell tool changes files without going through the write tool. The journal copies the
+//! workspace before the command, sees what changed and restores it on rollback. Own test binary: the journal is process-wide.
 
 use nexdra_builtin_tools::{journal, register_all};
 use nexdra_kernel::event_bus::EventBus;
@@ -9,7 +9,7 @@ use nexdra_tool_runtime::Executor;
 use std::sync::Arc;
 
 #[test]
-fn files_changed_by_a_shell_command_are_listed_as_not_restorable_and_never_touched_by_rollback() {
+fn files_changed_by_a_shell_command_are_snapshotted_and_restored_by_rollback() {
     let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-shj-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (ws, jd) = (base.join("ws"), base.join("journal"));
@@ -27,10 +27,11 @@ fn files_changed_by_a_shell_command_are_listed_as_not_restorable_and_never_touch
     exec.execute(&p, "shell", &input, None).unwrap();
     journal::deactivate();
     let rep = journal::rollback(&jd, true).unwrap();
-    assert_eq!(rep.unrecoverable.len(), 2, "{:?}", rep);
-    assert!(rep.restored.is_empty() && rep.removed.is_empty());
+    assert!(rep.unrecoverable.is_empty(), "{:?}", rep);
+    assert_eq!((rep.restored.len(), rep.removed.len()), (1, 1), "{:?}", rep);
+    assert!(ws.join("created.txt").exists(), "a dry run touches nothing");
     let real = journal::rollback(&jd, false).unwrap();
-    assert!(real.restored.is_empty());
-    assert_eq!(std::fs::read_to_string(ws.join("keep.txt")).unwrap(), "changed-longer-than-before\n", "rollback never guesses at undoing a command");
-    assert!(ws.join("created.txt").exists());
+    assert!(real.conflicts.is_empty(), "{:?}", real);
+    assert_eq!(std::fs::read_to_string(ws.join("keep.txt")).unwrap(), "before");
+    assert!(!ws.join("created.txt").exists());
 }
