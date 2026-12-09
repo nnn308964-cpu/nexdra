@@ -173,7 +173,13 @@ pub fn project_id(state_dir: &Path, workspace: &Path) -> String {
     if let Some(id) = known.get(&key).and_then(|v| v.as_str()) {
         return id.to_string();
     }
-    let id = format!("proj-{:x}", now_ms());
+    // Two folders registered within the same millisecond must not share an id: take the next free number.
+    let taken: Vec<String> = known.as_object().map(|m| m.values().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut n = now_ms();
+    while taken.contains(&format!("proj-{:x}", n)) {
+        n += 1;
+    }
+    let id = format!("proj-{:x}", n);
     let _ = write_atomic(&file, &json::to_string(&known.with(&key, Value::str(&id))));
     id
 }
@@ -245,5 +251,18 @@ mod tests {
         assert_eq!(project_id(&d, &c), project_id(&d, &c));
         std::fs::write(c.join(".nexdra-project"), "my-id\n").unwrap();
         assert_eq!(project_id(&d, &c), "my-id");
+    }
+
+    #[test]
+    fn folders_registered_in_the_same_instant_get_different_project_ids() {
+        let base = std::env::temp_dir().join(format!("nexdra-pid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (state, a, b, c) = (base.join("state"), base.join("a"), base.join("b"), base.join("c"));
+        for d in [&state, &a, &b, &c] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let ids = [project_id(&state, &a), project_id(&state, &b), project_id(&state, &c)];
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2], "{:?}", ids);
+        assert_eq!(project_id(&state, &a), ids[0], "and a folder keeps its id");
     }
 }
