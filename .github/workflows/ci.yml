@@ -55,13 +55,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build the host (Linux only; Windows runs the tests that need no host)
+      - name: Build the host (Linux)
         if: runner.os == 'Linux'
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
           bash .github/ci_run.sh cargo build --release -p nexdra-host
           echo "NEXDRA_HOST_BIN=$PWD/target/release/nexdra-host" >> "$GITHUB_ENV"
+      - name: Build the host (Windows; the CLI tests then run against it instead of failing with "host not found")
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          bash .github/ci_run.sh cargo build --release -p nexdra-host
+          echo "NEXDRA_HOST_BIN=$(cygpath -w "$PWD/target/release/nexdra-host.exe")" >> "$GITHUB_ENV"
       - name: Update system tests (Python)
         shell: bash
         run: |
@@ -87,6 +95,28 @@ jobs:
           bash .github/ci_run.sh cargo test -p nexdra-builtin-tools --test architecture --test request_access --test shell_secrets
       - name: Local commands through the real host binary
         run: bash .github/ci_run.sh cargo test -p nexdra-host --test local_commands
+
+  linux-arm64-check:
+    name: Full check (Linux ARM64)
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true # informational: the first real run on ARM64 hardware (the other ARM job only compiles)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Rust
+        run: |
+          v=$(tr -d '[:space:]' < TESTED_RUST_VERSION)
+          if ! bash .github/ci_run.sh rustup toolchain install "$v" --profile minimal --component rustfmt --component clippy; then
+            bash .github/ci_run.sh rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+            v=stable
+          fi
+          rustup default "$v"
+          rustc --version
+          uname -m
+      - name: scripts/check.sh
+        run: bash .github/ci_run.sh bash scripts/check.sh
 
   arm-compile-check:
     name: Compile check for ARM (not a run)
