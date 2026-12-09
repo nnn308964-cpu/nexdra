@@ -63,7 +63,7 @@ Not part of this row (stays Open): admitting each retry the module makes, and "p
 |---|---|---|
 | 1 | Admission control: per-attempt permits inside the intelligence module | Per-call admission is done (see "Done after 0.16.0"). The module's same-provider retries and its fallback to another model still happen inside one permit; admitting each attempt needs a host callback from the Python module, which does not exist |
 | 2 | Real adapters (GitHub, mail, public APIs) reaching ACTIVE | Needs the netguard-enforced adapter runtime |
-| 2 | Scheduler as a permanent service under the same permissions | Verify the `serve` wiring first |
+| 2 | Scheduler as a permanent service under the same permissions | The `serve` wiring was read and is NOT a service: `nexdra-host serve` (`host/src/bin/nexdra-host.rs`, `serve`) is a stdio server that one interface process starts and talks to (protocol v2, a scheduler with `--max-running`, a durable request journal, recovery of what was running); it has no listener, no schedule and no unattended mode, so there is nothing to run permanently under an operating-system service manager. A permanent service needs, first: a transport other than the parent's pipes, a way to define scheduled or queued tasks, and the `unattended` permission style (now available) as its policy. Not started |
 | 3 | Semantic memory search (embeddings), graph search in normal runs | Must stay dependency-free |
 | 3 | MCP tested against real servers (disconnects, slowness, hostile servers, version skew) | |
 | 3 | Live tests per provider | Needs keys; results go to TEST_REPORT.md with release and environment |
