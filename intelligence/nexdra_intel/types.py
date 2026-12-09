@@ -95,6 +95,10 @@ class ToolCall:
     id: str
     name: str
     arguments: dict
+    # Opaque provider continuation data that must travel with the call and be echoed back to the SAME provider (for Gemini:
+    # {"gemini": {"thought_signature": ..., "id": ...}}). The core stores it with the call and never reads or edits it; each
+    # adapter reads only its own key, so other providers are unaffected.
+    meta: Optional[dict] = field(default=None, compare=False)  # transport data, not part of the call's identity
 
 
 @dataclass(frozen=True)

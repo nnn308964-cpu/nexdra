@@ -321,6 +321,41 @@ class Gemini(Common, unittest.TestCase):
         self.assertEqual(contents[1]["parts"][0]["thoughtSignature"], "sig-abc")
         self.assertEqual(contents[2], {"role": "user", "parts": [{"functionResponse": {"name": "get_time", "response": {"output": "12:00"}}}]})
 
+    def test_signature_travels_with_the_call_and_survives_a_new_process(self):
+        # A resumed task or a restarted host talks to a provider object that never saw the original response.
+        a = self.p.generate(req("tool", tools=(TOOL,))).tool_calls[0]
+        self.assertEqual(a.meta, {"gemini": {"thought_signature": "sig-abc"}}, "the response carries the signature on the call")
+        fresh = GeminiProvider("gemini", base_url=self.p.base_url, api_key_env=self.p.api_key_env)
+        follow = Request("tool", (Message("user", "time?"), Message("assistant", "", tool_calls=(a,)),
+                                  Message("tool", "12:00", tool_call_id=a.id)), tools=(TOOL,))
+        fresh.generate(follow)
+        part = self.mock.requests[-1][3]["contents"][1]["parts"][0]
+        self.assertEqual(part["thoughtSignature"], "sig-abc")
+
+    def test_signatures_stay_with_their_own_calls_and_are_never_invented(self):
+        sig = {"gemini": {"thought_signature": "SIG-1"}}
+        sig2 = {"gemini": {"thought_signature": "SIG-2", "id": "g-77"}}
+        # one parallel turn: only the first call has a signature (as Gemini returns it); the second must not receive one
+        parallel = (ToolCall("p1", "get_time", {}, sig), ToolCall("p2", "other", {}))
+        # a later sequential step with its own signature and a provider id
+        later = (ToolCall("s1", "get_time", {"tz": "UTC"}, sig2),)
+        msgs = (Message("user", "go"), Message("assistant", "", tool_calls=parallel),
+                Message("tool", "1", tool_call_id="p1"), Message("tool", "2", tool_call_id="p2"),
+                Message("assistant", "", tool_calls=later), Message("tool", "3", tool_call_id="s1"))
+        fresh = GeminiProvider("gemini", base_url=self.p.base_url, api_key_env=self.p.api_key_env)
+        fresh.generate(Request("m", msgs, tools=(TOOL,)))
+        c = self.mock.requests[-1][3]["contents"]
+        self.assertEqual([p.get("thoughtSignature") for p in c[1]["parts"]], ["SIG-1", None])
+        self.assertEqual(c[3]["parts"][0]["thoughtSignature"], "SIG-2")
+        self.assertEqual(c[3]["parts"][0]["functionCall"]["id"], "g-77")
+        self.assertEqual(c[4]["parts"][0]["functionResponse"]["id"], "g-77", "the response echoes the provider's own call id")
+
+    def test_a_call_without_a_signature_is_sent_without_one(self):
+        fresh = GeminiProvider("gemini", base_url=self.p.base_url, api_key_env=self.p.api_key_env)
+        msgs = (Message("user", "go"), Message("assistant", "", tool_calls=(ToolCall("n1", "get_time", {}),)), Message("tool", "1", tool_call_id="n1"))
+        fresh.generate(Request("m", msgs, tools=(TOOL,)))
+        self.assertNotIn("thoughtSignature", self.mock.requests[-1][3]["contents"][1]["parts"][0])
+
     def test_parallel_tool_results_share_one_user_content(self):
         calls = (ToolCall("x1", "get_time", {}), ToolCall("x2", "other", {}))
         msgs = (Message("user", "go"), Message("assistant", "", tool_calls=calls),

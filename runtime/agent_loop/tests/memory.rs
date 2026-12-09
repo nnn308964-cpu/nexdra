@@ -22,7 +22,8 @@ impl ModelClient for Lean {
         self.biggest.fetch_max(json::to_string(request).len(), Ordering::SeqCst);
         let mut a = Value::obj();
         a = a.with("path", Value::str("big.txt"));
-        let (text, calls) = if i < self.total { (String::new(), vec![ToolCallRequest { id: format!("c{}", i), name: "read".into(), arguments: a }]) } else { ("done".to_string(), vec![]) };
+        let (text, calls) =
+            if i < self.total { (String::new(), vec![ToolCallRequest { id: format!("c{}", i), name: "read".into(), arguments: a, provider_meta: None }]) } else { ("done".to_string(), vec![]) };
         let finish = if calls.is_empty() { "stop" } else { "tool_calls" };
         Ok(ModelReply {
             text,

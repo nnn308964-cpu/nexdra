@@ -28,7 +28,7 @@ impl ModelClient for Scripted {
 fn reply(calls: &[(&str, &str, Value)], text: &str) -> Result<ModelReply, ModelError> {
     Ok(ModelReply {
         text: text.into(),
-        tool_calls: calls.iter().map(|(id, n, a)| ToolCallRequest { id: id.to_string(), name: n.to_string(), arguments: a.clone() }).collect(),
+        tool_calls: calls.iter().map(|(id, n, a)| ToolCallRequest { id: id.to_string(), name: n.to_string(), arguments: a.clone(), provider_meta: None }).collect(),
         finish_reason: if calls.is_empty() { "stop" } else { "tool_calls" }.into(),
         input_tokens: Some(10),
         output_tokens: Some(5),

@@ -74,7 +74,7 @@ fn text(t: &str) -> Result<ModelReply, ModelError> {
 fn tools(calls: &[(&str, &str, Value)]) -> Result<ModelReply, ModelError> {
     Ok(ModelReply {
         text: "".into(),
-        tool_calls: calls.iter().map(|(id, name, args)| ToolCallRequest { id: id.to_string(), name: name.to_string(), arguments: args.clone() }).collect(),
+        tool_calls: calls.iter().map(|(id, name, args)| ToolCallRequest { id: id.to_string(), name: name.to_string(), arguments: args.clone(), provider_meta: None }).collect(),
         finish_reason: "tool_calls".into(),
         input_tokens: Some(10),
         output_tokens: Some(5),
@@ -1275,4 +1275,49 @@ fn tool_references_saved_by_an_earlier_request_are_restored_and_stale_ones_dropp
     let r = run(&e, "hi");
     assert_eq!(r.outcome, Outcome::Completed);
     assert!(r.tool_memory_state.is_empty(), "neither reference survives revalidation: {:?}", r.tool_memory_state);
+}
+
+#[test]
+fn provider_continuation_data_returns_with_its_own_call_unchanged() {
+    // Gemini returns an opaque thought signature with a function call and requires it back with that call in the next request.
+    let sig1 = Value::obj().with("gemini", Value::obj().with("thought_signature", Value::str("SIG-ONE")));
+    let sig2 = Value::obj().with("gemini", Value::obj().with("thought_signature", Value::str("SIG-TWO")).with("id", Value::str("g-2")));
+    let with_meta = |id: &str, meta: Option<Value>| ToolCallRequest { id: id.into(), name: "read".into(), arguments: args(&[("path", "a.txt")]), provider_meta: meta };
+    let reply = |calls: Vec<ToolCallRequest>| {
+        Ok(ModelReply {
+            text: "".into(),
+            tool_calls: calls,
+            finish_reason: "tool_calls".into(),
+            input_tokens: Some(1),
+            output_tokens: Some(1),
+            model: "scripted/m".into(),
+            model_changed: false,
+            cached_tokens: None,
+            reasoning_summary: None,
+        })
+    };
+    // step 1: two parallel calls, only the first carries a signature; step 2: one call with its own
+    let e = env("meta", &ALL, vec![reply(vec![with_meta("c1", Some(sig1.clone())), with_meta("c2", None)]), reply(vec![with_meta("c3", Some(sig2.clone()))]), text("done")], |_| {});
+    std::fs::write(e.root.join("a.txt"), "x").unwrap();
+    let r = run(&e, "go");
+    assert_eq!(r.outcome, Outcome::Completed);
+    let reqs = e.model.requests.lock().unwrap();
+    let calls_of =
+        |req: &Value| -> Vec<Value> { messages(req).iter().filter(|m| role(m) == "assistant").flat_map(|m| m.get("tool_calls").and_then(|c| c.as_array()).cloned().unwrap_or_default()).collect() };
+    let third = calls_of(&reqs[2]);
+    let meta_of = |id: &str| third.iter().find(|c| c.get("id").and_then(|i| i.as_str()) == Some(id)).and_then(|c| c.get("provider_meta")).cloned();
+    assert_eq!(meta_of("c1"), Some(sig1), "the first call gets its own signature back");
+    assert_eq!(meta_of("c2"), None, "the second parallel call is sent without one: nothing is moved or invented");
+    assert_eq!(meta_of("c3"), Some(sig2), "a later step keeps its own");
+    // and the stored transcript keeps them too (this is what a resumed task is rebuilt from)
+    let saved = r.transcript.iter().flat_map(|m| m.get("tool_calls").and_then(|c| c.as_array()).cloned().unwrap_or_default()).filter(|c| c.get("provider_meta").is_some()).count();
+    assert_eq!(saved, 2);
+}
+
+#[test]
+fn a_reply_parses_provider_metadata_only_when_it_is_an_object() {
+    let v = json::parse(r#"{"text":"","tool_calls":[{"id":"a","name":"x","arguments":{},"provider_meta":{"gemini":{"thought_signature":"S"}}},{"id":"b","name":"x","arguments":{},"provider_meta":"nope"},{"id":"c","name":"x","arguments":{}}]}"#).unwrap();
+    let r = nexdra_agent_loop::model::parse_reply(&v).unwrap();
+    assert!(r.tool_calls[0].provider_meta.is_some());
+    assert!(r.tool_calls[1].provider_meta.is_none() && r.tool_calls[2].provider_meta.is_none());
 }

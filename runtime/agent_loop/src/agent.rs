@@ -1066,11 +1066,15 @@ impl Agent {
             let mut calls: Vec<ToolCall> = Vec::new();
             let mut overflow: Vec<(String, String)> = Vec::new();
             let mut seen = std::collections::HashSet::new();
+            let mut provider_meta: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
             for (i, c) in reply.tool_calls.iter().enumerate() {
                 let mut id = if c.id.is_empty() { format!("call_{}_{}", step, i) } else { c.id.clone() };
                 if !seen.insert(id.clone()) {
                     id = format!("{}_{}_{}", id, step, i);
                     seen.insert(id.clone());
+                }
+                if let Some(m) = &c.provider_meta {
+                    provider_meta.insert(id.clone(), m.clone());
                 }
                 if calls.len() >= self.config.max_tool_calls_per_step {
                     overflow.push((id, c.name.clone()));
@@ -1083,8 +1087,21 @@ impl Agent {
                 Value::Arr(
                     calls
                         .iter()
-                        .map(|c| Value::obj().with("id", Value::str(&c.id)).with("name", Value::str(&c.tool_id)).with("arguments", c.input.clone()))
-                        .chain(overflow.iter().map(|(id, n)| Value::obj().with("id", Value::str(id)).with("name", Value::str(n)).with("arguments", Value::obj())))
+                        .map(|c| {
+                            let v = Value::obj().with("id", Value::str(&c.id)).with("name", Value::str(&c.tool_id)).with("arguments", c.input.clone());
+                            // Provider continuation data (e.g. a Gemini thought signature) goes back exactly as received.
+                            match provider_meta.get(&c.id) {
+                                Some(m) => v.with("provider_meta", m.clone()),
+                                None => v,
+                            }
+                        })
+                        .chain(overflow.iter().map(|(id, n)| {
+                            let v = Value::obj().with("id", Value::str(id)).with("name", Value::str(n)).with("arguments", Value::obj());
+                            match provider_meta.get(id) {
+                                Some(m) => v.with("provider_meta", m.clone()),
+                                None => v,
+                            }
+                        }))
                         .collect(),
                 ),
             );

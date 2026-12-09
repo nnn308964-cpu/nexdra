@@ -12,6 +12,9 @@ pub struct ToolCallRequest {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+    /// Opaque continuation data the provider adapter needs echoed back with this call (for Gemini, the thought signature).
+    /// The harness never reads or alters it: it is stored with the call in the transcript and returned as it came.
+    pub provider_meta: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +55,12 @@ pub fn parse_reply(v: &Value) -> Result<ModelReply, String> {
     for t in v.get("tool_calls").and_then(|c| c.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
         let name = t.get("name").and_then(|n| n.as_str()).ok_or("tool call without name")?;
         let args = t.get("arguments").cloned().unwrap_or_else(Value::obj);
-        calls.push(ToolCallRequest { id: t.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string(), name: name.to_string(), arguments: args });
+        calls.push(ToolCallRequest {
+            id: t.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string(),
+            name: name.to_string(),
+            arguments: args,
+            provider_meta: t.get("provider_meta").filter(|m| m.as_object().is_some()).cloned(),
+        });
     }
     let usage = v.get("usage");
     let tok = |k: &str| usage.and_then(|u| u.get(k)).and_then(|n| n.as_i64()).map(|n| n.max(0) as u64);

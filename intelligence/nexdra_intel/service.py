@@ -88,7 +88,7 @@ def _message(d) -> Message:
         content = parts
     elif not isinstance(content, str):
         raise ServiceError("content must be text or a list of parts")
-    calls = tuple(ToolCall(str(t["id"]), str(t["name"]), dict(t.get("arguments", {}))) for t in d.get("tool_calls", []))
+    calls = tuple(ToolCall(str(t["id"]), str(t["name"]), dict(t.get("arguments", {})), dict(t["provider_meta"]) if isinstance(t.get("provider_meta"), dict) else None) for t in d.get("tool_calls", []))
     return Message(d["role"], content, calls, str(d.get("tool_call_id", "")))
 
 
@@ -146,7 +146,7 @@ def build_requirements(d: dict) -> Requirements:
 def response_json(r: Response, model_key: str) -> dict:
     out = {"model": model_key, "text": r.text, "finish_reason": r.finish_reason,
            "usage": {"input_tokens": r.usage.input_tokens, "output_tokens": r.usage.output_tokens, "cached_input_tokens": r.usage.cached_input_tokens},
-           "tool_calls": [{"id": t.id, "name": t.name, "arguments": t.arguments} for t in r.tool_calls]}
+           "tool_calls": [{"id": t.id, "name": t.name, "arguments": t.arguments, **({"provider_meta": t.meta} if t.meta else {})} for t in r.tool_calls]}
     if getattr(r, "reasoning_summary", None):
         out["reasoning_summary"] = str(r.reasoning_summary)[:600]
     if len(json.dumps(out)) > MAX_RESULT_BYTES:

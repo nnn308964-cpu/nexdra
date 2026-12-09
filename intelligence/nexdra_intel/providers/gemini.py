@@ -105,17 +105,26 @@ class GeminiProvider(Provider):
     def build_body(self, req: Request) -> dict:
         contents: list = []
         names: Dict[str, str] = {}
+        pids: Dict[str, str] = {}
         for m in req.messages:
             if m.role == "assistant":
                 parts = self._parts(m)
                 for t in m.tool_calls:
                     names[t.id] = t.name
                     part = {"functionCall": {"name": t.name, "args": t.arguments}}
-                    pid = self._provider_id(t.id)
+                    # The call carries its own continuation data (travels with the transcript, so it survives a restart, a
+                    # resume and the cache below being emptied). The in-process cache is only the fallback for callers that
+                    # do not pass it. A signature is never invented: a call without one is sent without one.
+                    own = (t.meta or {}).get("gemini") if isinstance(t.meta, dict) else None
+                    own = own if isinstance(own, dict) else {}
+                    pid = str(own.get("id") or "") or self._provider_id(t.id)
                     if pid:
                         part["functionCall"]["id"] = pid
+                    if pid:
+                        pids[t.id] = pid
                     with self._lock:
                         sig = self._calls.get(t.id, ("", None, ""))[1]
+                    sig = own.get("thought_signature") or sig
                     if sig:
                         part["thoughtSignature"] = sig
                     parts.append(part)
@@ -126,7 +135,7 @@ class GeminiProvider(Provider):
                 if not name:
                     raise ProviderError(ErrorKind.INVALID_REQUEST, "tool result refers to an unknown tool call", self.name)
                 part = {"functionResponse": {"name": name, "response": {"output": m.text()}}}
-                pid = self._provider_id(m.tool_call_id)
+                pid = pids.get(m.tool_call_id) or self._provider_id(m.tool_call_id)
                 if pid:
                     part["functionResponse"]["id"] = pid
                 # Results of one assistant turn must arrive together in ONE user content.
@@ -180,7 +189,10 @@ class GeminiProvider(Provider):
                 args = fc.get("args") or {}
                 if not isinstance(args, dict) or not isinstance(fc.get("name"), str) or not fc.get("name"):
                     raise ProviderError(ErrorKind.BAD_RESPONSE, "malformed function call", self.name)
-                calls.append(ToolCall(self._remember(str(fc["name"]), part.get("thoughtSignature"), str(fc.get("id") or "")), str(fc["name"]), args))
+                sig = part.get("thoughtSignature")
+                gid = str(fc.get("id") or "")
+                meta = {"gemini": {**({"thought_signature": sig} if sig else {}), **({"id": gid} if gid else {})}} if (sig or gid) else None
+                calls.append(ToolCall(self._remember(str(fc["name"]), sig, gid), str(fc["name"]), args, meta))
         reason = c.get("finishReason") or ""
         if not isinstance(reason, str):
             reason = "OTHER"

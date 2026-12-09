@@ -35,7 +35,7 @@ fn reply_text(t: &str) -> Result<ModelReply, ModelError> {
 fn reply_tool(id: &str, name: &str, args: Value) -> Result<ModelReply, ModelError> {
     Ok(ModelReply {
         text: String::new(),
-        tool_calls: vec![ToolCallRequest { id: id.into(), name: name.into(), arguments: args }],
+        tool_calls: vec![ToolCallRequest { id: id.into(), name: name.into(), arguments: args, provider_meta: None }],
         finish_reason: "tool_calls".into(),
         input_tokens: Some(5),
         output_tokens: Some(5),
