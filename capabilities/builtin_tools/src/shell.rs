@@ -188,13 +188,22 @@ impl ShellTool {
         let until_deadline = ctx.deadline.saturating_duration_since(Instant::now());
         let budget = Duration::from_millis(requested.min(MAX_TIMEOUT_MS)).min(until_deadline);
 
+        let mut isolation = "none";
         let mut cmd = match self.flavor {
             Flavor::Sh => {
-                let mut c = Command::new("sh");
+                // Plain `sh`, or `bwrap ... sh` when NEXDRA_SANDBOX=bwrap. If the sandbox was asked for and cannot be used the command is
+                // refused, never run unisolated (see sandbox.rs).
+                let (mut c, iso) = crate::sandbox::shell_command(cwd).map_err(ToolError::Failed)?;
+                isolation = iso;
                 c.arg("-c").arg(command);
                 c
             }
             Flavor::PowerShell => {
+                if crate::sandbox::Config::from_env().map_err(ToolError::Failed)?.mode != crate::sandbox::Mode::Off {
+                    return Err(ToolError::Failed(
+                        "the sandbox (NEXDRA_SANDBOX) covers the sh shell tool only; PowerShell is not sandboxed, so the command was NOT run. Use the shell tool or turn the sandbox off".into(),
+                    ));
+                }
                 let exe = find_powershell().ok_or_else(|| ToolError::Failed("PowerShell is not installed (neither pwsh nor powershell is on PATH); install it or use the shell tool".into()))?;
                 let mut c = Command::new(exe);
                 c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]).arg(command);
@@ -249,6 +258,7 @@ impl ShellTool {
         let result = Value::obj()
             .with("exit_code", Value::Num(status.code().unwrap_or(-1) as f64))
             .with("signaled", Value::Bool(status.code().is_none()))
+            .with("isolation", Value::str(isolation))
             .with("duration_ms", Value::Num(started.elapsed().as_millis() as f64));
         let result = out.add_to(result, "stdout");
         Ok(err.add_to(result, "stderr"))

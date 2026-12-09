@@ -46,6 +46,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | GitHub rate-limit countdown and retry | Tested (header parsing, stored state, a real local HTTP server); not seen against the real GitHub limit | §20 |
 | Conversation compaction (`/compact`, automatic at 95% of the model window) | Tested (TypeScript and Rust unit tests; an end-to-end test with a scripted model); summary written by the model, mechanical fallback | §21 |
 | Request lifecycle and journal | Tested (unit); compiled for ARM as a check, not run on a device | §22 |
+| Optional Bubblewrap sandbox for the `sh` shell tool (`NEXDRA_SANDBOX=bwrap`, `nexdra sandbox`) | Partially Implemented: Linux only, off by default; argument construction, configuration and fail-closed behaviour have unit tests; the live test (real `bwrap`) skips where `bwrap` or user namespaces are unavailable and has not been run by the maintainers on a real Linux host; not Termux, macOS or Windows | SECURITY.md |
 | Storage report and retention policy (`nexdra storage`, `/storage`) | Tested (unit tests on Windows; the end-to-end CLI path was smoke-tested once by hand on Windows; not run on Linux) | COMMANDS.md |
 | Secret redaction before saving (`kernel/src/redact.rs`, `nexdra redact-saved`) | Partially Implemented: pattern based (unit tests, snapshot and scrub tests); misses secrets with no recognisable shape; not run on Linux or against real transcripts | SECURITY.md |
 | Request limits (admission control) | Tested (unit, end-to-end with a scripted model); not run against a real provider | §22a |
@@ -209,7 +210,7 @@ start a new request. **Tested.**
 
 ## Known technical limitations (summary)
 
-- No OS-level isolation; permission decisions state `isolation: none`.
+- No OS-level isolation by default; permission decisions state `isolation: none`. An optional Bubblewrap sandbox for the `sh` shell tool is described in SECURITY.md.
 - Command analysis is a name-based heuristic; path checks have a time-of-check/time-of-use window.
 - Secret redaction in audit events is best effort; transcripts can contain secrets that tools returned.
 - Protocol v1 has no cancel message: cancelling during a model call stops the model module process (the provider-side call

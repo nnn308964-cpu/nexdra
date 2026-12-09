@@ -41,7 +41,7 @@ user is **not** stopped; that cannot be prevented portably.
 
 ## 4. Execution isolation
 
-**There is no OS-level sandbox.** Permission decisions record `isolation: none`.
+**There is no OS-level sandbox by default.** An optional Bubblewrap sandbox for the `sh` Shell tool exists and is OFF until you set `NEXDRA_SANDBOX=bwrap` (Linux only; `nexdra sandbox` shows whether it is usable). When on: the filesystem is read-only, the home directory is hidden, only the workspace is writable, there is no network unless `NEXDRA_SANDBOX_NET=1`, and a command is refused (never run unisolated) if the sandbox cannot be created. It does not cover PowerShell, the Read and Write tools, or extensions; Termux, macOS and Windows have no such sandbox. Permission decisions still record `isolation: none` (they are made before the command runs); the Shell tool's result carries the real `isolation` value. Not a boundary against a determined attacker: it limits what a command can reach, and a kernel or Bubblewrap flaw defeats it.
 
 - Approved shell commands, build tools and extension processes run with the rights of your user account and can do anything
   that account can do. `dynamic` mode and ACS reduce questions; they do not confine programs. Use `ask` mode (or ACS with a
@@ -121,7 +121,7 @@ model output, file contents the model reads, extension and MCP output, registry 
 
 ## 9. Known security limitations
 
-- No OS sandbox; no resource limits for child processes.
+- No OS sandbox unless you turn on the optional Bubblewrap one (Shell tool only, Linux; see above); no resource limits for child processes.
 - Heuristic command analysis; time-of-check/time-of-use window on paths.
 - Plaintext `credentials.json`; unencrypted state and snapshots; no retention policy.
 - Best-effort redaction; transcripts may hold secrets.

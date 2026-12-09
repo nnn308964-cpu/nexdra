@@ -95,7 +95,7 @@ key. Optional: OpenSSL 3 command-line tool, `git`. See [docs/INSTALLATION.md](do
 1. The project is distributed under the [GNU General Public License v3.0](LICENSE). Modified and derivative versions must
    comply with GPLv3 and retain the project attribution described in [NOTICE](NOTICE).
 2. The archive is **unsigned**; verify it against checksums supplied by the publisher.
-3. **No OS-level sandbox.** Approved commands and extensions run with your user's rights ([SECURITY.md](SECURITY.md)).
+3. **No OS-level sandbox by default** (an optional, off-by-default Bubblewrap sandbox covers the `sh` shell tool on Linux only). Approved commands and extensions run with your user's rights ([SECURITY.md](SECURITY.md)).
 4. API keys are stored in plaintext (owner-only file) unless supplied by environment variable; state and snapshots are not
    encrypted.
 5. Windows and macOS: Not Tested. Linux ARM64: not run.

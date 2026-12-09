@@ -961,6 +961,11 @@ fn real_main() -> Result<(), String> {
             out(&v);
             Ok(())
         }
+        "sandbox" => {
+            // Local, no model: whether the optional Bubblewrap sandbox for the sh Shell tool is on and usable (see capabilities/builtin_tools/src/sandbox.rs).
+            out(&nexdra_builtin_tools::sandbox::status_value());
+            Ok(())
+        }
         "storage" => {
             // Local, no model, no network. `show` reports what uses the state directory; the retention policy (`<state>/retention.json`)
             // removes nothing until `prune --apply` is run (see host/src/storage.rs for the five prunable areas and what is never pruned).

@@ -9,6 +9,7 @@ pub mod output;
 mod platform_other;
 mod platform_unix;
 pub mod read;
+pub mod sandbox;
 pub mod shell;
 pub mod write;
 
