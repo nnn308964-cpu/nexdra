@@ -719,7 +719,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
                 // Atomic: a crash leaves the previous complete checkpoint, never half of one.
                 let _ = std::fs::create_dir_all(&dir);
                 let tmp = file.with_extension("json.tmp");
-                if std::fs::write(&tmp, nexdra_kernel::json::to_string(image)).is_ok() {
+                // The checkpoint carries the conversation contract: pasted credentials are removed before it is written.
+                let (clean, _) = nexdra_kernel::redact::redact_value(image);
+                if std::fs::write(&tmp, nexdra_kernel::json::to_string(&clean)).is_ok() {
                     let _ = std::fs::rename(&tmp, &file);
                 }
             })

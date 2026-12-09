@@ -37,6 +37,7 @@ Not part of this row (stays Open): admitting each retry the module makes, shared
 | `/adapters` ... the model can prepare a draft with the user's approval | `--origin model-draft` is recorded; a draft never activates | A model tool that proposes a draft as a pending request (needs the pending-request cards below) |
 | A blocked item is shown marked in completion | Disabled hooks, servers missing an environment variable, draft adapters and tools not supported on this OS are marked | Marking items denied by the permission rules themselves (rules match category and target, not item names, so this needs a per-item permission query) |
 | `/mcp add`, `/skills add`, `/hooks add`: unified list/show/add/edit for every kind | `/adapters` has the full set; `/mcp add`, `/mcp new`, `/skills new` exist | `show`/`edit` for MCP servers, skills, hooks and workflows; `/skills add`, `/hooks add` |
+| Redacting secrets from conversations and snapshots before they are saved, and a command that cleans saved ones | Snapshots, plan checkpoints and suspended-task objectives are redacted when written (`kernel/src/redact.rs`, `state/src/snapshot.rs`); `nexdra redact-saved [--apply]` cleans earlier files (`state/src/scrub.rs`). Tests: `kernel/src/redact.rs` unit tests, `state/tests/state.rs` (2) | Pattern based, so secrets with no recognisable shape are missed; tool output that reaches a transcript is covered only by the same patterns; redaction of `/memory` and user-memory stores; a `/redact` slash command in the interfaces; not run on Linux or through the real host binary |
 | README: screenshot or short recording; repository Topics; good-first-issue Issues | | Needs the owner: a real recording, and repository settings (Topics, Issues) that this change cannot make |
 
 ## Open (in the order the request gives, security first)
@@ -47,7 +48,6 @@ Not part of this row (stays Open): admitting each retry the module makes, shared
 | 1 | All tool and adapter connections through netguard | netguard is a library; there is no adapter runtime yet. Network tools must be moved behind it one by one |
 | 1 | Admission control: per-attempt permits inside the intelligence module, concurrency shared by several host processes | Per-call admission is done (see "Done after 0.16.0"); these two remain |
 | 1 | Snapshot of the workspace before shell commands, restore in one command | Rollback today covers the write tool only |
-| 1 | Redacting secrets from conversations and snapshots before they are saved, and a command that cleans saved ones | |
 | 1 | Retention policy and `/storage` | |
 | 2 | Real adapters (GitHub, mail, public APIs) reaching ACTIVE | Needs the netguard-enforced adapter runtime |
 | 2 | Resuming a plan after a crash without repeating an effectful step | |

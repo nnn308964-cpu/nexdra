@@ -6,6 +6,7 @@ pub mod ctxrender;
 pub mod event_log;
 pub mod labels;
 pub mod recovery;
+pub mod scrub;
 pub mod snapshot;
 
 use std::time::{SystemTime, UNIX_EPOCH};

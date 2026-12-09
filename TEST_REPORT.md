@@ -114,6 +114,14 @@ GitHub Actions run `48219664519` for commit `8af939eb6c1140f8e33726c738f260064c9
 
 GitHub Actions run `48222628107` for commit `9785cf46064c9707f838ec36e83b6d03482df1ca` passed the Linux full gate, Ubuntu CLI tests, and both ARM compile checks. Its Windows informational job failed in the same test while apply deleted the read-only old file `app/old.py`. The current follow-up routes planned deletions through the same Windows-aware helper. On Linux aarch64, after this latest code change, the 35 snapshot updater tests and 30 unified routing/cleanup tests passed. The Windows replace and remove paths have Linux-hosted simulation tests; Windows CI for this latest code change has not yet run. macOS, Android/Termux ARM32 or ARM64, Linux ARM64 device execution, private repositories, large real snapshots, and real concurrent multi-process updates were not tested. The sandbox is Linux aarch64; it does not establish Android or device support.
 
+## 4e. Unreleased changes after 0.16.0 (secret redaction before saving)
+
+Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a development session on the working tree that adds `kernel/src/redact.rs` and `state/src/scrub.rs`. Result belongs to that working tree; it is **not** a CI result.
+
+- **Passed:** `cargo test -p nexdra-kernel --lib redact` (7 tests) and `cargo test -p nexdra-state --test state` (18 tests, including the 2 new ones); `cargo build -p nexdra-host` compiles.
+- **Not run:** `bash scripts/check.sh` (the Rust integration tests of this project use `std::os::unix` and do not compile on Windows, and the shell and pty suites need a Unix shell), Clippy, the Python and Node suites, `scripts/release_check.py --audit`, Linux, macOS, Android/Termux. `state/tests/format_v1.rs` fails on this Windows checkout with and without the change (`core.autocrlf=true` rewrites the golden event-log fixture; the failure is unrelated to this change).
+- **Not tested:** `nexdra redact-saved` through the real host binary; the redactor against real transcripts. Recognition is pattern based and has false negatives by design.
+
 ## 5. Not Tested
 
 - Windows and macOS (the PowerShell and CMD launchers are present but were never run).

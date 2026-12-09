@@ -89,12 +89,16 @@ user is **not** stopped; that cannot be prevented portably.
 | Data | Location | Protection |
 |---|---|---|
 | Configuration, provider list, keys, history | `$NEXDRA_CONFIG_DIR` or `$XDG_CONFIG_HOME/nexdra` or `~/.config/nexdra` | Owner-only permissions; keys plaintext |
-| Sessions, conversations, events, snapshots, intent log, rollback journal | `<state>` (default `./.nexdra`, or `~/.nexdra` on limited storage) | Checksummed; closed to tools; **not encrypted**; snapshots contain prompts and transcripts; no retention policy |
+| Sessions, conversations, events, snapshots, intent log, rollback journal | `<state>` (default `./.nexdra`, or `~/.nexdra` on limited storage) | Checksummed; closed to tools; **not encrypted**; snapshots contain prompts and transcripts (credential patterns are replaced with `[REDACTED]` when they are written); no retention policy |
 | Waiting sub-agent conversations | `<state>/tasks`, keys in `<state>/keys` | Encrypted and signed with OpenSSL 3; without OpenSSL they last only for the session |
 | Resource registry and secrets | `<state>/resources/` | Integrity-checked registry; vault encrypted |
 
-Titles of conversations are the first request's text in plain files; do not paste secrets into prompts. Transcripts can contain
-secrets that tools returned and nothing scrubs them.
+Titles of conversations are the first request's text in plain files; do not paste secrets into prompts. Snapshots, plan checkpoints and
+suspended-task records are passed through a pattern-based redactor before they are written (`kernel/src/redact.rs`): provider and
+cloud keys, GitHub tokens, JWTs, `Bearer` tokens, PEM private keys, passwords in URLs and `password=`-style assignments become
+`[REDACTED]`. It is a best-effort filter, not a guarantee: a secret with no recognisable shape (a short password in plain prose) is
+not found, and a secret that already reached a provider or another file is not recalled. `nexdra redact-saved` (dry run; `--apply`
+to write) cleans files saved earlier. Tool output kept in the event log is unchanged: the event log holds no tool input or output.
 
 Model assistance is on by default: to order capability search results and to understand requests, short capability
 summaries (names and one-line descriptions of tools, skills, workflows and resources) and the request text are sent to the selected model

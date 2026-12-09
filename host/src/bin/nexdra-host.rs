@@ -832,6 +832,29 @@ fn real_main() -> Result<(), String> {
                 .with("note", Value::str(if lines.is_empty() { "nothing was damaged" } else { "damaged files were kept next to the originals with a .broken-<time> suffix" })));
             Ok(())
         }
+        "redact-saved" => {
+            // Local, no model, no network. Dry run unless --apply: credentials found in saved conversations, plan checkpoints and
+            // suspended-task records are replaced with [REDACTED] (see kernel/src/redact.rs for what is recognised).
+            let apply = args.flag("apply");
+            let r = nexdra_state::scrub::scrub_state_dir(&state, apply);
+            out(&Value::obj()
+                .with("type", Value::str("redact_saved"))
+                .with("applied", Value::Bool(apply))
+                .with("files_scanned", Value::Num(r.files_scanned as f64))
+                .with("files_with_secrets", Value::Num(r.changed.len() as f64))
+                .with("secrets", Value::Num(r.changed.iter().map(|(_, n)| *n).sum::<usize>() as f64))
+                .with("files", Value::Arr(r.changed.iter().map(|(p, n)| Value::obj().with("file", Value::str(&p.display().to_string())).with("secrets", Value::Num(*n as f64))).collect()))
+                .with("unreadable", Value::Arr(r.unreadable.iter().map(|s| Value::str(s)).collect()))
+                .with(
+                    "note",
+                    Value::str(if apply {
+                        "Saved files were rewritten with [REDACTED]. A key that was already sent to a provider or pasted elsewhere must still be revoked: cleaning files does not make it safe again."
+                    } else {
+                        "Dry run: nothing was changed. Run again with --apply to rewrite these files."
+                    }),
+                ));
+            Ok(())
+        }
         "suspended" => {
             out(&nexdra_host::persist::latest_task(&state).unwrap_or_else(|| Value::obj().with("type", Value::str("none"))));
             Ok(())

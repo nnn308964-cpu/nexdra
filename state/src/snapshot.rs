@@ -49,6 +49,10 @@ impl SnapshotStore {
         if !valid_name(name) {
             return Err(format!("invalid snapshot name '{}'", name));
         }
+        // Credentials are removed BEFORE anything is written: a snapshot holds the prompt and the transcript on purpose, and
+        // a pasted key or token must not be kept on disk (or in a backup of it). The checksum covers the cleaned data.
+        let (clean, _) = nexdra_kernel::redact::redact_value(data);
+        let data = &clean;
         let body = json::to_string(data);
         let env = Value::obj()
             .with("version", Value::Num(1.0))

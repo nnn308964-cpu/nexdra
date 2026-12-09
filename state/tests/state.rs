@@ -182,6 +182,62 @@ fn snapshot_roundtrip_keeps_last_n_and_falls_back_when_newest_is_corrupt() {
     assert!(s.save("../x", 1, &Value::Null).is_err());
 }
 
+#[test]
+fn a_snapshot_never_stores_a_pasted_credential_and_the_cleaned_file_still_verifies() {
+    let d = dir("snap-redact");
+    let s = SnapshotStore::open(&d, 3).unwrap();
+    let key = format!("sk-ant-{}", "q1W2e3R4".repeat(5));
+    let data = Value::obj().with("prompt", Value::str(&format!("deploy with {} please", key))).with("api_key", Value::str("abc")).with("steps", Value::Num(2.0));
+    let path = s.save("session-x", 7, &data).unwrap();
+    let raw = fs::read_to_string(path).unwrap();
+    assert!(!raw.contains(&key) && !raw.contains("\"abc\""), "the credential must not reach the disk: {}", raw);
+    let l = s.load_latest("session-x").unwrap().unwrap();
+    assert_eq!(l.data.get("prompt").and_then(|v| v.as_str()), Some("deploy with [REDACTED] please"));
+    assert_eq!(l.data.get("steps").and_then(|v| v.as_i64()), Some(2));
+    assert!(l.skipped_corrupt.is_empty(), "checksum is computed over the cleaned data");
+}
+
+#[test]
+fn scrub_cleans_old_files_only_when_applied_and_keeps_snapshots_valid() {
+    use nexdra_kernel::checksum::crc32;
+    use nexdra_kernel::json;
+    use nexdra_state::scrub::scrub_state_dir;
+    let state = dir("scrub");
+    let key = format!("ghp_{}", "Zx9Y".repeat(10));
+    // An old snapshot written before redaction existed: built by hand so the credential is on disk.
+    let snaps = state.join("snapshots");
+    fs::create_dir_all(&snaps).unwrap();
+    let data = Value::obj().with("prompt", Value::str(&format!("token {}", key)));
+    let env = Value::obj()
+        .with("version", Value::Num(1.0))
+        .with("name", Value::str("session-old"))
+        .with("log_seq", Value::Num(1.0))
+        .with("created", Value::Num(1.0))
+        .with("crc32", Value::str(&format!("{:08x}", crc32(json::to_string(&data).as_bytes()))))
+        .with("data", data);
+    fs::write(snaps.join("session-old.0000000001.snap"), json::to_string(&env)).unwrap();
+    fs::create_dir_all(state.join("checkpoints")).unwrap();
+    fs::write(state.join("checkpoints").join("c.json"), format!("{{\"goal\":\"use {}\"}}", key)).unwrap();
+    fs::write(state.join("checkpoints").join("broken.json"), "{nope").unwrap();
+
+    let dry = scrub_state_dir(&state, false);
+    assert_eq!(dry.files_scanned, 3);
+    assert_eq!(dry.changed.len(), 2);
+    assert_eq!(dry.unreadable.len(), 1);
+    assert!(fs::read_to_string(snaps.join("session-old.0000000001.snap")).unwrap().contains(&key), "a dry run writes nothing");
+
+    let done = scrub_state_dir(&state, true);
+    assert!(done.applied && done.changed.len() == 2);
+    assert!(!fs::read_to_string(snaps.join("session-old.0000000001.snap")).unwrap().contains(&key));
+    assert!(!fs::read_to_string(state.join("checkpoints").join("c.json")).unwrap().contains(&key));
+    assert_eq!(fs::read_to_string(state.join("checkpoints").join("broken.json")).unwrap(), "{nope", "an unreadable file is left alone");
+    let s = SnapshotStore::open(&snaps, 3).unwrap();
+    let l = s.load_latest("session-old").unwrap().unwrap();
+    assert!(l.skipped_corrupt.is_empty(), "the checksum was recomputed");
+    assert_eq!(l.data.get("prompt").and_then(|v| v.as_str()), Some("token [REDACTED]"));
+    assert!(scrub_state_dir(&state, true).changed.is_empty(), "a second run finds nothing");
+}
+
 // ------------------------------------------------------------------ context
 
 fn it(id: &str, kind: Kind, text: &str, ts: u64) -> ContextItem {

@@ -96,7 +96,7 @@ pub fn write_task(state_dir: &Path, t: &SuspendedTask) -> Result<(), String> {
         .with("task_id", Value::str(&format!("task-{}", t.session)))
         .with("conversation", Value::str(t.conversation))
         .with("session", Value::str(t.session))
-        .with("objective", Value::str(&t.objective.chars().take(4000).collect::<String>()))
+        .with("objective", Value::str(&nexdra_kernel::redact::redact_text(&t.objective.chars().take(4000).collect::<String>()).text))
         .with("status", Value::str(t.status))
         .with("reason", Value::str(t.reason))
         .with("steps", Value::Num(t.steps as f64))
