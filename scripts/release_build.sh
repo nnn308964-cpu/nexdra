@@ -13,6 +13,9 @@ git archive --format=zip --prefix="$slug-$v/" -o "dist/$slug-$v.zip" HEAD
 git bundle create "dist/$slug-$v.bundle" --all >/dev/null 2>&1
 (cd dist && sha256sum "$slug"-"$v".tar.gz "$slug"-"$v".zip "$slug"-"$v".bundle > SHA256SUMS && sha256sum -c SHA256SUMS)
 # the archive must contain what it needs and nothing that was never committed
-tar -tzf "dist/$slug-$v.tar.gz" | grep -q "$slug-$v/VERSION"
-! tar -tzf "dist/$slug-$v.tar.gz" | grep -qE "/(target|node_modules)/"
+# (listed to a file first: `tar | grep -q` can end with SIGPIPE, which `set -o pipefail` turns into a failure on Linux)
+tar -tzf "dist/$slug-$v.tar.gz" > dist/.archive-list
+grep -q "$slug-$v/VERSION" dist/.archive-list || { echo "the archive has no VERSION file" >&2; exit 1; }
+if grep -qE "/(target|node_modules)/" dist/.archive-list; then echo "the archive contains build output" >&2; exit 1; fi
+rm -f dist/.archive-list
 echo "release $v built in dist/ (unsigned):"; cat dist/SHA256SUMS

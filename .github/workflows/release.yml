@@ -61,7 +61,8 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Build the archives and SHA256SUMS
         if: steps.meta.outputs.skip != 'true'
-        run: bash scripts/release_build.sh
+        # ci_run.sh keeps the full output in the log and, on failure, publishes the last lines as a public annotation
+        run: bash .github/ci_run.sh bash scripts/release_build.sh
       - name: Write the release text
         if: steps.meta.outputs.skip != 'true'
         run: |
