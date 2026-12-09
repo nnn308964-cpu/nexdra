@@ -525,6 +525,11 @@ mod tests {
         };
         let c = plain(Mode::Seatbelt);
         let o = run_with(&c, "echo ok > inside.txt && cat inside.txt");
+        if !o.status.success() {
+            // One line that the CI annotation collector picks up (it greps for "panicked"), so the cause is readable without a login.
+            println!("seatbelt panicked-detail: status={:?} stderr={:?} stdout={:?}", o.status, String::from_utf8_lossy(&o.stderr).replace('
+', " | "), String::from_utf8_lossy(&o.stdout));
+        }
         assert!(o.status.success(), "the shell must start and write in the workspace: {}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(std::fs::read_to_string(ws.join("inside.txt")).unwrap().trim(), "ok");
         let secret = run_with(&c, &format!("cat {}/secret.txt", other.display()));
