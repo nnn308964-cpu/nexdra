@@ -66,6 +66,7 @@ export const COMMANDS: Command[] = [
   { name: "/intent", description: "How requests were routed: /intent shows recorded routing decisions (local, no model call)", takesArgs: true },
   { name: "/acs", description: "Capability grants and ACS policy: show | plan --task <text> | policy | grant | revoke | audit | adopt ... (same as: nexdra acs ...)", takesArgs: true },
   { name: "/network", description: "Network behaviour: /network, then show | set <key> <value> | reset (same as: nexdra network ...)", takesArgs: true },
+  { name: "/help-files", description: "Feature pages the agent can read on demand: /help-files, then show | on | off (same as: nexdra help-files ...)", takesArgs: true },
   { name: "/preset", description: "Permission mode of this project: /preset, then show | set acs|traditional|hybrid | clear (same as: nexdra preset ...)", takesArgs: true },
   { name: "/trust", description: "Trusted GitHub sources: /trust, then list | add <owner/name> | remove <owner/name> | check <owner/name> (same as: nexdra trust ...; default: only the official repository)", takesArgs: true },
   { name: "/access", description: "Folders and files the sandboxed shell may see: /access, then list | grant <path> [--write] [--for 2h] | revoke <path> | clear (same as: nexdra access ...)", takesArgs: true },
@@ -1136,7 +1137,7 @@ export function splitWords(line: string): string[] {
 /** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
 /** Runs the same command line as `nexdra <name> <arg>` and shows what it printed. One implementation of each command:
  * the slash command is a front door to the command-line one, so the two cannot drift apart. */
-const CLI_NEEDS_CONFIG = new Set(["acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset"]);
+const CLI_NEEDS_CONFIG = new Set(["acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files"]);
 const CLI_NEEDS_STATE = new Set(["sessions", "recover", "inspect", "storage", "doctor", "access"]);
 export function cliCommand(s: ReplState, name: string, arg: string): void {
   const words = splitWords(arg);
@@ -1293,7 +1294,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/resource": resourceCommand(s, d, "resource", arg); break;
     case "/secrets": resourceCommand(s, d, "secrets", arg); break;
     case "/intent": resourceCommand(s, d, "intent", arg); break;
-    case "/acs": case "/network": case "/limits": case "/features": case "/hooks": case "/sessions": case "/inspect": case "/recover": case "/config": case "/version": case "/storage": case "/doctor": case "/access": case "/trust": case "/preset":
+    case "/acs": case "/network": case "/limits": case "/features": case "/hooks": case "/sessions": case "/inspect": case "/recover": case "/config": case "/version": case "/storage": case "/doctor": case "/access": case "/trust": case "/preset": case "/help-files":
       cliCommand(s, cmd.slice(1), arg); break;
     case "/clear": s.term.write("\x1b[2J\x1b[H"); break;
     case "/exit": case "/quit": return false;

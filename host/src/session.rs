@@ -401,6 +401,16 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     let artifacts = nexdra_kernel::artifacts::ArtifactManager::open(&state_dir.join("artifacts"), bus.clone(), Default::default()).map_err(|e| e.to_string())?;
     nexdra_builtin_tools::register_all_with_artifacts(&exec, nexdra_builtin_tools::output::ArtifactTarget { manager: artifacts.clone(), session: session.clone() })?;
     nexdra_builtin_tools::register_acs(&exec, engine.clone())?;
+    // The explain pages (`docs/explain`): the agent reads how a feature works on demand through `nexdra_help`, instead of every feature
+    // being described in its prompt. On by default when the pages are installed; `nexdra help-files off` or NEXDRA_HELP_FILES=0 removes it.
+    {
+        let pages = repo_root.join("docs").join("explain");
+        let cfg_dir = UserConfig::locate(o.config_dir.as_deref()).ok().map(|c| c.dir);
+        if pages.is_dir() && crate::helpfiles::enabled(cfg_dir.as_deref(), std::env::var("NEXDRA_HELP_FILES").ok().as_deref()) {
+            nexdra_builtin_tools::help::set_dir(Some(pages));
+            nexdra_builtin_tools::register_help(&exec)?;
+        }
+    }
     // Folders outside the workspace that the person has let isolated shell commands see live in `<state>/access.json`. The tool the agent
     // asks with exists only while the sandbox is on (otherwise there is nothing to ask for), and the runtime's own folders are never grantable.
     nexdra_builtin_tools::access::set_store(Some(state_dir.join(nexdra_builtin_tools::access::FILE)));

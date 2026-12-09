@@ -133,6 +133,7 @@ Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a de
 - **macOS:** a CI job now exists for it (informational); its first result belongs to the commit that added it and is recorded on the Actions page, not here. Nothing about macOS was run by the author of this change.
 - **Credentials encryption (same Windows environment):** compiles and the other host lib tests are unchanged (the 3 known Windows failures remain); the new unit test is Unix only and **did not run here**.
 - **Resume check (same Windows environment):** `cargo test -p nexdra-agent-loop` : controller unit tests (15) and the two resume tests of `tests/agent.rs` passed; 3 other tests of that file fail on Windows with and without this change (they run `sh`).
+- **Explain files (same Windows environment):** `python scripts/check_explain.py` (13 pages, OK), `cargo test -p nexdra-builtin-tools --lib help` (2), `--test help_tool` (1, real executor) and `-p nexdra-host --lib helpfiles` (1) passed. Registering the tool changes the tool list of every session that has `docs/explain` installed; the Linux CI is the first run of the integration tests with it.
 - **Not tested:** `nexdra redact-saved` through the real host binary; the redactor against real transcripts. Recognition is pattern based and has false negatives by design.
 
 ## 5. Not Tested

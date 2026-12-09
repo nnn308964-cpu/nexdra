@@ -61,6 +61,7 @@ step "release installer tests (get-nexdra.sh)" python3 scripts/test_get_nexdra.p
 step "sbom tests"           python3 scripts/test_sbom.py
 step "sbom (no third-party dependencies)" python3 scripts/sbom.py --check
 step "install script (installs and runs a copy)" python3 -W ignore scripts/test_install.py
+step "explain files (pages, commands, index)" python3 scripts/check_explain.py
 step "project audit"         python3 scripts/audit.py
 step "release check tests"  python3 scripts/test_release_check.py
 step "version audit (documents)" python3 scripts/release_check.py --audit

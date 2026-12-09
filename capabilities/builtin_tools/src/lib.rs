@@ -5,6 +5,7 @@ pub mod access;
 pub mod acs;
 pub mod artifact;
 pub mod diff;
+pub mod help;
 pub mod journal;
 pub mod output;
 mod platform_other;
@@ -34,6 +35,11 @@ pub(crate) fn schema(text: &str) -> Value {
 /// Registers `request_capability` (ACS). It needs the engine, so it is separate from `register_all`.
 pub fn register_acs(exec: &Executor, engine: Arc<nexdra_kernel::permissions::PermissionEngine>) -> Result<(), String> {
     exec.register(Arc::new(acs::RequestCapabilityTool::new(engine)))
+}
+
+/// Registers `nexdra_help` (read-only pages that explain Nexdra's features on demand). Set the folder with `help::set_dir`.
+pub fn register_help(exec: &Executor) -> Result<(), String> {
+    exec.register(Arc::new(help::HelpTool::new()))
 }
 
 /// Registers `request_access`: how the agent asks the person to let isolated shell commands see a folder outside the workspace.

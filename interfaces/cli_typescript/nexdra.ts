@@ -33,6 +33,7 @@ const USAGE = `usage:
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
+  nexdra help-files [show] | on | off   whether the agent can read short pages that explain Nexdra features on demand (the nexdra_help tool); shows the size of each page
   nexdra preset [show] | set acs|traditional|hybrid | clear   the permission mode the project in this folder starts in (used when no --permission-mode is given; kept with your settings, not in the project)
   nexdra trust [list] | add OWNER/NAME [--note TEXT] | remove OWNER/NAME | check OWNER/NAME   the GitHub repositories Nexdra may install or update from (default: only the official one)
   nexdra access [list] | grant PATH [--write] [--for 2h|--forever] | revoke PATH | clear   the folders and files outside the workspace that the sandboxed shell may see (only while the sandbox is on; you decide, read-only unless --write)
@@ -336,6 +337,12 @@ async function main(): Promise<number> {
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
+  }
+  if (cmd === "help-files") {
+    const sub = rest[0] ?? "show";
+    const o12 = parseArgs(rest.slice(1));
+    if (sub === "show" || sub === "on" || sub === "off") return simple("help-files", o12, [sub, ...passthrough(o12, ["config"])]);
+    throw new Error("usage: nexdra help-files [show] | on | off   (whether the agent can read the feature pages with nexdra_help)");
   }
   if (cmd === "preset") {
     const sub = rest[0] ?? "show";

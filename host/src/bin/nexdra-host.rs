@@ -659,7 +659,24 @@ fn real_main() -> Result<(), String> {
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
     let has_sub = matches!(
         cmd.as_str(),
-        "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage" | "access" | "trust" | "preset"
+        "provider"
+            | "model"
+            | "rules"
+            | "config"
+            | "features"
+            | "hooks"
+            | "acs"
+            | "deps"
+            | "network"
+            | "limits"
+            | "usermem"
+            | "toolmem"
+            | "adapters"
+            | "storage"
+            | "access"
+            | "trust"
+            | "preset"
+            | "help-files"
     ) || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -971,6 +988,19 @@ fn real_main() -> Result<(), String> {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);
+            Ok(())
+        }
+        "help-files" => {
+            // The person's own setting: whether the agent gets the `nexdra_help` tool (see host/src/helpfiles.rs). Local, no model.
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let root = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
+            match sub {
+                "show" | "" => {}
+                "on" => nexdra_host::helpfiles::set(cfg.dir(), true)?,
+                "off" => nexdra_host::helpfiles::set(cfg.dir(), false)?,
+                other => return Err(format!("unknown help-files command '{}': use show, on or off", other)),
+            }
+            out(&nexdra_host::helpfiles::value(cfg.dir(), &root.map(|r| r.join("docs").join("explain")).unwrap_or_default()));
             Ok(())
         }
         "preset" => {
