@@ -396,12 +396,12 @@ mod classify_tests {
         std::fs::write(outside.join("o.txt"), "x").unwrap();
         // the workspace is the installation itself (developing Nexdra with Nexdra)
         let sys = SystemFiles::load(&install, &install).unwrap();
-        let rec = register(&state, &install, None, &[state.clone()]).unwrap();
+        let rec = register(&state, &install, None, std::slice::from_ref(&state)).unwrap();
         let id = s(&rec, "workspace_id");
         let rootc = std::fs::canonicalize(&install).unwrap();
         record_run(&state, &id, &install, "s1", &[Value::obj().with("path", Value::str(&rootc.join("local").join("made.txt").display().to_string())).with("created", Value::Bool(true))]).unwrap();
         let who = |p: &Path| {
-            let v = classify(&state, &install, Some(&sys), p, &[state.clone()]).unwrap();
+            let v = classify(&state, &install, Some(&sys), p, std::slice::from_ref(&state)).unwrap();
             (s(&v, "owner"), v.get("may_modify").and_then(|b| b.as_bool()).unwrap())
         };
         assert_eq!(who(Path::new("host.rs")), ("system".to_string(), false));

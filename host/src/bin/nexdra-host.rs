@@ -658,7 +658,7 @@ fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) 
                     .collect()
             })
             .unwrap_or_default(),
-        session_rules: args.all("session-rule").into_iter().map(String::from).collect(),
+        session_rules: args.all("session-rule"),
         allow_system_edit: nexdra_host::system_files::edit_allowed(args.flag("allow-system-edit"), std::env::var("NEXDRA_ALLOW_SYSTEM_EDIT").ok().as_deref()),
         attachments: args.get("attachments").map(|s| s.split(',').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
     };
