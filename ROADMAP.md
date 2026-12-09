@@ -27,7 +27,7 @@ The owner's integration request of 2026-12-06 is tracked item by item, with what
 - Publish a project release-signing key and sign releases for the update system (the verification mechanism exists; no key is shipped yet).
 - OS-level isolation for approved commands and extensions: an optional Bubblewrap sandbox for the `sh` shell tool exists (Linux, off by default); still planned: other platforms, PowerShell, extensions, the Read and Write tools, resource limits, and making it the default.
 - Encryption of stored credentials and of state/snapshots; retention policy.
-- Wire the network guard (`netguard.rs`) into real adapters.
+- Wire the network guard (`netguard.rs`) into real adapters. (Model-provider traffic already has its own guard in the Python module; the updater, MCP servers and extensions do not.)
 
 ## Extensibility
 - Real resource adapters (mail, repositories, APIs) on top of RAL.

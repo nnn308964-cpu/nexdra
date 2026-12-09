@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// Provider settings read from the host's own environment and forwarded to the module (whose environment is
 /// otherwise cleared). The key is passed to the module process only; it is never written anywhere by the host.
-pub const FORWARDED_ENV: [&str; 10] = [
+pub const FORWARDED_ENV: [&str; 11] = [
     "NEXDRA_PROVIDER",
     "NEXDRA_API_KEY",
     "NEXDRA_MODEL",
@@ -21,6 +21,8 @@ pub const FORWARDED_ENV: [&str; 10] = [
     "NEXDRA_FALLBACK_BASE_URL",
     "SSL_CERT_FILE",
     "HTTPS_PROXY",
+    // Hosts whose name may resolve to a private address (network guard, intelligence/nexdra_intel/netguard.py).
+    "NEXDRA_ALLOW_PRIVATE_HOSTS",
 ];
 
 pub struct IntelSetup {

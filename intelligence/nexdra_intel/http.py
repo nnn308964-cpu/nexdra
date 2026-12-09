@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from typing import Iterator, Optional, Tuple
 
+from . import netguard
 from .types import Cancellation, ErrorKind, ProviderError
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -21,11 +22,10 @@ def is_loopback(url: str) -> bool:
     return (urllib.parse.urlparse(url).hostname or "") in _LOOPBACK
 
 
-def _opener(url: str):
-    # Local endpoints must never go through a configured proxy.
-    if is_loopback(url):
-        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener()
+def _opener(url: str, headers: Optional[dict] = None):
+    # The network guard (netguard.py) checks the scheme, credentials in the clear, every resolved address and every redirect.
+    # Local endpoints never go through a configured proxy.
+    return netguard.build_opener(url, headers or {})
 
 
 def _scrub(text: str, secrets) -> str:
@@ -162,7 +162,9 @@ def _open(method, url, headers, body, timeout, provider, secrets, cancel):
     h = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": user_agent(), **headers}
     req = urllib.request.Request(url, data=data, headers=h, method=method)
     try:
-        return _opener(url).open(req, timeout=timeout)
+        return _opener(url, h).open(req, timeout=timeout)
+    except netguard.Refused as e:
+        raise ProviderError(ErrorKind.INVALID_REQUEST, "refused by the network guard: " + _scrub(str(e), secrets), provider) from None
     except urllib.error.HTTPError as e:
         try:
             text = e.read(2000).decode("utf-8", "replace")

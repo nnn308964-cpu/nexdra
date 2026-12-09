@@ -122,6 +122,7 @@ maximum, 64 active delegations. Built-in rules (for example `default-write-works
 |---|---|
 | `NEXDRA_CONFIG_DIR`, `NEXDRA_STATE_DIR` | Directories (see §1) |
 | `NEXDRA_PROVIDER`, `NEXDRA_API_KEY`, `NEXDRA_MODEL`, `NEXDRA_BASE_URL` | Provider selection by environment (wins over saved choices) |
+| `NEXDRA_ALLOW_PRIVATE_HOSTS` | Comma-separated host NAMES (for example `ollama.lan,box.local`) allowed to resolve to a loopback or private address; by default a provider host name that does is refused (network guard, see SECURITY.md). A literal address such as `http://192.168.1.5:11434` needs no entry |
 | `NEXDRA_FALLBACK_PROVIDER`, `_API_KEY`, `_MODEL`, `_BASE_URL` | Fallback provider |
 | `NEXDRA_CONTEXT_TOKENS` | Context budget |
 | `NEXDRA_ALL_TOOLS=1` | Offer every tool up front |
