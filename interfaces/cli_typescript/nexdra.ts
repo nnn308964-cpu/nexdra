@@ -33,6 +33,7 @@ const USAGE = `usage:
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
+  nexdra install-github OWNER/NAME [--commit SHA] [--confirm]   install a feature package from a TRUSTED GitHub repository (see nexdra trust): the first run only inspects it and names the commit; installing needs --commit SHA --confirm and installs it disabled
   nexdra pending [list] | approve ID | reject ID | clear   requests the agent made while nobody could be asked (access to a folder); nothing takes effect until you approve one; no approve-all
   nexdra help-files [show] | on | off   whether the agent can read short pages that explain Nexdra features on demand (the nexdra_help tool); shows the size of each page
   nexdra preset [show] | set acs|traditional|hybrid | clear   the permission mode the project in this folder starts in (used when no --permission-mode is given; kept with your settings, not in the project)
@@ -338,6 +339,15 @@ async function main(): Promise<number> {
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
+  }
+  if (cmd === "install-github") {
+    const o14 = parseArgs(rest);
+    if (o14.positional.length !== 1) throw new Error("usage: nexdra install-github OWNER/NAME [--commit SHA] [--confirm]   (first without --confirm to inspect; then with --commit SHA --confirm)");
+    const extra = ["--repo", o14.positional[0], ...passthrough(o14, ["config"])];
+    const i = rest.indexOf("--commit");
+    if (i >= 0 && rest[i + 1]) extra.push("--commit", rest[i + 1]);
+    if (rest.includes("--confirm")) extra.push("--confirm");
+    return simple("install-github", o14, extra);
   }
   if (cmd === "pending") {
     const sub = rest[0] ?? "list";

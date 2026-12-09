@@ -137,6 +137,7 @@ Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a de
 - **Pending requests (same Windows environment):** `cargo test -p nexdra-builtin-tools --lib pending` (5), `--test request_access` and `-p nexdra-host --test local_commands` (6) passed. Not run on Linux or macOS until CI.
 - **Permission styles (same Windows environment):** `cargo test -p nexdra-host --lib acs_styles` (2) passed, including a verified audit chain after applying every style. Not run on Linux until CI.
 - **Style change from the conversation (same Windows environment, Node 22):** the two new tests of `interfaces/cli_typescript/test/repl.test.ts` passed; that file has 33 passing and 1 failing test (the known `/version` one on Windows).
+- **install-github (same Windows environment, git on PATH):** `cargo test -p nexdra-host --lib github_install` (4) and `--test local_commands` (7, including a full install through the real binary against a local folder standing in for GitHub) passed. Never run against github.com.
 - **Not tested:** `nexdra redact-saved` through the real host binary; the redactor against real transcripts. Recognition is pattern based and has false negatives by design.
 
 ## 5. Not Tested

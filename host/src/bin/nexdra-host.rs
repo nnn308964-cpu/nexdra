@@ -991,6 +991,25 @@ fn real_main() -> Result<(), String> {
             out(&v);
             Ok(())
         }
+        "install-github" => {
+            // The person's own command: install a feature package from a TRUSTED GitHub repository, inspected first and pinned to a commit
+            // (see host/src/github_install.rs). Nothing is downloaded from a repository that is not trusted.
+            let cfg = UserConfig::locate(args.get("config"))?;
+            let root = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
+            let official = root.as_deref().and_then(nexdra_host::trust::official);
+            let v = nexdra_host::github_install::run(
+                &nexdra_host::github_install::github_base(),
+                &state,
+                cfg.dir(),
+                official.as_deref(),
+                args.get("repo").ok_or("--repo OWNER/NAME is required")?,
+                args.get("commit"),
+                args.flag("confirm"),
+                nexdra_builtin_tools::access::now_secs(),
+            )?;
+            out(&v);
+            Ok(())
+        }
         "pending" => {
             // The person's own command: what the agent asked for while nobody could be asked (see capabilities/builtin_tools/src/pending.rs).
             // There is deliberately no "approve all": each request is decided by itself.

@@ -29,6 +29,7 @@ development and are kept as history; statements in them describe the state at th
 - **Permission styles** (`host/src/acs_styles.rs`, `nexdra acs style`): seven named presets of the ACS policy (standard, strict, read-only, edit, review, turbo, unattended), applied through the same audited path as `acs policy`. Presets of existing settings, not new engine modes; nothing above YELLOW risk is ever automatic.
 - **CI: Windows host build and an ARM64 Linux job.** The Windows CLI-test job now builds the host (it used to fail on every host-dependent test with "host not found"); a new informational job runs the full `scripts/check.sh` on `ubuntu-24.04-arm`. Both are `continue-on-error`; their first results are on the Actions page.
 - **Permission style from the conversation** (`interfaces/cli_typescript/repl.ts`): a typed whole line such as "switch to strict mode" is recognised by fixed rules in the interface (no model), confirmed by typing `yes` after the style's meaning and warning are shown, and never sent to the model.
+- **`nexdra install-github`** (`host/src/github_install.rs`): installs a feature package from a trusted GitHub repository: quarantine, strict validation, inspection report with the exact commit, installation only with `--commit SHA --confirm` of that commit, installed disabled; uses the `git` program. Data-only packages; code is not installed this way.
 - Verified: see the section "Unreleased changes after 0.16.0" in TEST_REPORT.md.
 
 ## 0.16.0 Alpha

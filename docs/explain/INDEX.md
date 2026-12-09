@@ -12,6 +12,7 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [doctor](doctor.md) | A read-only health check of the running system, with the command that fixes each problem. | nexdra doctor | 134 |
 | [features](features.md) | Installable feature packages (tools, skills, workflows) with dependency checks and rollback. | nexdra features | 180 |
 | [hooks](hooks.md) | Hooks that extensions add around tool calls and session events, and how to switch one off. | nexdra hooks | 135 |
+| [install-github](install-github.md) | Installing a feature package from a trusted GitHub repository: inspected first, pinned to a commit, installed disabled. | nexdra install-github | 224 |
 | [limits](limits.md) | How many model requests may run per minute and at once, overall and per provider. | nexdra limits | 126 |
 | [network-guard](network-guard.md) | Provider requests refuse unsafe destinations and never leak a key through a redirect. | none (automatic; nexdra doctor shows the sandbox and key state) | 159 |
 | [network-settings](network-settings.md) | Timeouts, retries and continuation of model requests. | nexdra network | 142 |
@@ -27,4 +28,4 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [storage](storage.md) | What uses the state directory, and an optional retention policy that removes old saved data. | nexdra storage | 168 |
 | [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 121 |
 
-All pages together: about 3460 tokens; this index: about 743 tokens.
+All pages together: about 3684 tokens; this index: about 791 tokens.

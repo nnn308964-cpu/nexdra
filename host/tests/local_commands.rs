@@ -171,3 +171,57 @@ fn pending_requests_are_decided_one_by_one_by_the_person_and_there_is_no_approve
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+#[test]
+fn install_github_inspects_first_then_installs_the_inspected_commit_disabled_and_only_from_a_trusted_source() {
+    if !Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: git is not installed");
+        return;
+    }
+    let (state, cfg, root, hub) = (temp("gh-s"), temp("gh-c"), temp("gh-r"), temp("gh-h"));
+    std::fs::write(root.join("release.conf"), "product=X\nrepository=me/nexdra\n").unwrap();
+    // a local stand-in for GitHub: <hub>/friend/pack.git
+    let repo = hub.join("friend").join("pack.git");
+    std::fs::create_dir_all(repo.join("skills").join("hello")).unwrap();
+    std::fs::write(repo.join("feature.json"), r#"{"id":"pack","name":"Pack","version":"1.0.0","summary":"A pack"}"#).unwrap();
+    std::fs::write(repo.join("skills").join("hello").join("skill.json"), r#"{"name":"hello-skill","description":"Says hello","version":"1.0.0"}"#).unwrap();
+    std::fs::write(repo.join("skills").join("hello").join("SKILL.md"), "# hello").unwrap();
+    let git = |args: &[&str]| {
+        let o = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).current_dir(&repo).output().unwrap();
+        assert!(o.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    git(&["init", "--quiet"]);
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "c"]);
+    let sha = git(&["rev-parse", "HEAD"]);
+    let hub_str = hub.display().to_string();
+    let hub_url = format!("file:///{}", hub_str.strip_prefix(r"\\?\").unwrap_or(&hub_str).replace('\\', "/").trim_start_matches('/'));
+    let (st, cf, rt) = (state.to_str().unwrap(), cfg.to_str().unwrap(), root.to_str().unwrap());
+    let go = |extra: &[&str]| {
+        let mut a = vec!["install-github", "--state", st, "--config", cf, "--repo-root", rt];
+        a.extend_from_slice(extra);
+        let o = Command::new(HOST).args(&a).env("NEXDRA_GITHUB_BASE", &hub_url).env_remove("NEXDRA_SANDBOX").output().unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        let line = text.lines().find(|l| l.trim_start().starts_with('{')).unwrap_or("{}").to_string();
+        (o.status.success(), json::parse(&line).unwrap_or_else(|e| panic!("not JSON ({}): {} / {}", e, text, String::from_utf8_lossy(&o.stderr))))
+    };
+    // not trusted: refused, nothing fetched
+    let (ok, v) = go(&["--repo", "friend/pack"]);
+    assert!(!ok && s(&v, "message").contains("not a trusted source"), "{:?}", v);
+    assert!(run(&["trust", "add", "--repo", "friend/pack", "--repo-root", rt, "--config", cf]).0);
+    // inspect only
+    let (ok, v) = go(&["--repo", "friend/pack"]);
+    assert!(ok && v.get("installed").and_then(|b| b.as_bool()) == Some(false) && s(&v, "commit") == sha && s(&v, "feature_id") == "pack", "{:?}", v);
+    let (ok, v) = go(&["--repo", "friend/pack", "--confirm"]);
+    assert!(!ok && s(&v, "message").contains("--commit"), "confirm without the inspected commit is refused: {:?}", v);
+    // install exactly that commit
+    let (ok, v) = go(&["--repo", "friend/pack", "--commit", &sha, "--confirm"]);
+    assert!(ok && v.get("installed").and_then(|b| b.as_bool()) == Some(true), "{:?}", v);
+    let (_, list) = run(&["features", "list", "--config", cf]);
+    assert!(json::to_string(&list).contains("pack"), "{:?}", list);
+    assert!(std::fs::read_to_string(cfg.join("features-sources.json")).unwrap().contains(&sha));
+    for d in [state, cfg, root, hub] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
