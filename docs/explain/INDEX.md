@@ -27,6 +27,6 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [secrets](secrets.md) | Use a stored secret in a shell command without ever seeing its value. | nexdra secrets | 192 |
 | [sessions](sessions.md) | Listing saved sessions and conversations, and showing one as messages. | nexdra sessions | 129 |
 | [storage](storage.md) | What uses the state directory, and an optional retention policy that removes old saved data. | nexdra storage | 168 |
-| [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 121 |
+| [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 141 |
 
-All pages together: about 3884 tokens; this index: about 829 tokens.
+All pages together: about 3904 tokens; this index: about 829 tokens.
