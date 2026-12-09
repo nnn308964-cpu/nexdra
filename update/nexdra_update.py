@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nexdra update system: a small, git-like updater for the harness itself. Standard library only.
+"""Nexdra update system: one command router over Git and snapshot update engines. Python standard library only.
 
 It compares THREE versions of every system file, the way git merges do:
 
@@ -13,11 +13,12 @@ It compares THREE versions of every system file, the way git merges do:
   local != base (any remote)          you edited or deleted a system file: the update is refused until you undo it, move it to local/
                                       or your own fork, detach, or pass --discard-changes (backed up first)
 
+Git checkouts use a clean, verified fast-forward; portable and standalone installs use the existing three-way snapshot engine.
 Only SYSTEM files are managed. User zones (see update/ownership.json: local/, .nexdra-portable/, target/, ...) and everything
-outside the install folder (configuration and data directories, your projects) are never read, changed or deleted.
+outside the install folder (configuration and data directories, your projects) are never overwritten or deleted.
 
-Every change is staged, verified, backed up first and journaled, so `rollback` and crash `recover` always work.
-No third-party code, no git needed, and nothing is downloaded unless you run a command that says so.
+Both engines verify their result and keep a recovery record; `rollback` and `recover` are routed by installation type.
+Git is required only for Git checkouts; snapshot installs use no Git dependency. Nothing is downloaded unless you run a command that says so.
 
 Run `python update/nexdra_update.py help` for the commands.
 """
@@ -29,6 +30,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -46,9 +48,63 @@ MAX_FILES = 30000
 MAX_FILE = 100 * 1024 * 1024
 MAX_UNPACKED = 800 * 1024 * 1024
 KEEP_BACKUPS = 5
+MIN_KEEP_BACKUPS = 1
+MAX_KEEP_BACKUPS = 50
+GIT_STATE_FILE = "git-updates.json"
+GIT_JOURNAL_FILE = "git-journal.json"
+INSTALLATION_TYPES = ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL", "UNKNOWN", "CONFLICTED_INSTALL")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+IS_WINDOWS = os.name == "nt"
+
+
+class InstallationDetector:
+    """Conservative install classification. A Git marker is validated as a real checkout, including `.git` worktree files."""
+
+    @staticmethod
+    def detect(root: str) -> dict:
+        root = os.path.realpath(os.path.abspath(root))
+        identity = os.path.isfile(os.path.join(root, "VERSION")) and os.path.isfile(os.path.join(root, "update", "ownership.json"))
+        ownership = read_json(os.path.join(root, "update", "ownership.json"), {}) or {}
+        state_dir = os.path.join(root, STATE_NAME)
+        if os.path.islink(state_dir):
+            return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "%s is a symbolic link; updater state must be a real directory" % STATE_NAME}
+        if identity and (not isinstance(ownership, dict) or not isinstance(ownership.get("user_zones"), list)):
+            return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "update/ownership.json is not a valid ownership profile"}
+
+        git_marker = os.path.lexists(os.path.join(root, ".git"))
+        git = shutil.which("git")
+        if git_marker:
+            if not identity:
+                return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "Git metadata exists, but this folder does not contain a Nexdra VERSION and ownership profile"}
+            if not git:
+                return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "Git metadata exists but Git is not available to validate it"}
+            try:
+                p = subprocess.run([git, "-C", root, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+            except (OSError, subprocess.SubprocessError) as e:
+                return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "Git metadata could not be validated (%s)" % e}
+            if p.returncode != 0:
+                return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "the .git entry is not a valid working tree"}
+            top = os.path.realpath(os.path.abspath(p.stdout.strip()))
+            if os.path.normcase(top) != os.path.normcase(root):
+                return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "Git resolves to a different root (%s); refusing to update a nested or wrong folder" % top}
+            return {"type": "GIT_CHECKOUT", "root": root, "git": git}
+
+        if identity:
+            portable = os.path.exists(os.path.join(root, ".nexdra-portable"))
+            # A valid parent checkout means this could be an accidental subdirectory target. Fail closed rather than mixing engines.
+            if git:
+                try:
+                    p = subprocess.run([git, "-C", root, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+                    if p.returncode == 0:
+                        top = os.path.realpath(os.path.abspath(p.stdout.strip()))
+                        if os.path.normcase(top) != os.path.normcase(root):
+                            return {"type": "CONFLICTED_INSTALL", "root": root, "reason": "this Nexdra folder is nested inside another Git working tree (%s)" % top}
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            return {"type": "PORTABLE_INSTALL" if portable else "STANDALONE_INSTALL", "root": root}
+        return {"type": "UNKNOWN", "root": root, "reason": "missing Nexdra VERSION or update/ownership.json; no update engine was selected"}
 
 
 class UpdateError(Exception):
@@ -1248,6 +1304,43 @@ class Install:
     def path(self, rel: str) -> str:
         return os.path.join(self.root, *rel.split("/"))
 
+    def safe_install_path(self, rel: str) -> str:
+        """Resolve a managed file only if every existing parent is a real directory and the leaf is a regular file."""
+        rel = safe_rel(rel)
+        parts = rel.split("/")
+        current = self.root
+        for index, part in enumerate(parts):
+            current = os.path.join(current, part)
+            if not os.path.lexists(current):
+                return os.path.join(self.root, *parts)
+            try:
+                st = os.lstat(current)
+            except OSError as e:
+                raise UpdateError("cannot safely inspect managed path %s (%s); update refused" % (rel, e))
+            if index < len(parts) - 1:
+                if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                    raise UpdateError("managed path %s has a symlink or non-directory parent; update refused" % rel)
+            elif not stat.S_ISREG(st.st_mode):
+                raise UpdateError("managed path %s is not a regular file; update refused" % rel)
+        return current
+
+    @staticmethod
+    def file_entry(path: str):
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            raise UpdateError("refusing to read a symlink or special file as an update file: %s" % path)
+        return [sha256_file(path), bool(st.st_mode & 0o111)]
+
+    @staticmethod
+    def file_matches(path: str, entry) -> bool:
+        if not isinstance(entry, list) or len(entry) < 2:
+            return False
+        actual = Install.file_entry(path)
+        return actual is not None and same_entry(actual, entry)
+
     def version(self) -> str:
         try:
             with open(os.path.join(self.root, "VERSION"), encoding="utf-8") as f:
@@ -1298,7 +1391,14 @@ class Install:
 
     # -- lock and journal
     def lock(self):
+        if os.path.lexists(self.dir):
+            state_st = os.lstat(self.dir)
+            if not stat.S_ISDIR(state_st.st_mode):
+                raise UpdateError("updater state path %s is not a real directory; refusing to follow it" % self.dir)
         os.makedirs(self.dir, exist_ok=True)
+        state_st = os.lstat(self.dir)
+        if not stat.S_ISDIR(state_st.st_mode):
+            raise UpdateError("updater state path %s is not a real directory; refusing to follow it" % self.dir)
         lock = os.path.join(self.dir, "lock")
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -1331,7 +1431,13 @@ class Install:
         return bool((read_json(os.path.join(self.cfg, "update.json"), {}) or {}).get("require_signature"))
 
     def is_git_checkout(self) -> bool:
-        return os.path.isdir(os.path.join(self.root, ".git"))
+        return self.installation_type() in ("GIT_CHECKOUT", "CONFLICTED_INSTALL")
+
+    def detect_installation(self) -> dict:
+        return InstallationDetector.detect(self.root)
+
+    def installation_type(self) -> str:
+        return self.detect_installation()["type"]
 
     def status(self) -> dict:
         st = self.state()
@@ -1354,8 +1460,22 @@ class Install:
             return local_zip
         cache = os.path.join(self.dir, "cache", sha + ".zip")
         if os.path.isfile(cache):
+            sidecar = cache + ".sha256"
+            expected = ""
+            try:
+                with open(sidecar, encoding="ascii") as f:
+                    expected = f.read().strip()
+            except OSError:
+                pass  # legacy caches without a digest may be read, but cleanup will preserve them
+            if expected and (not re.fullmatch(r"[0-9a-f]{64}", expected) or sha256_file(cache) != expected):
+                raise UpdateError("the cached snapshot %s was modified or damaged; it was preserved. Remove it yourself if you want to download it again" % os.path.basename(cache))
             return cache
         source.download(sha, cache)
+        try:
+            with open(cache + ".sha256", "w", encoding="ascii", newline="\n") as f:
+                f.write(sha256_file(cache) + "\n")
+        except OSError:
+            pass  # lack of a sidecar only means this cache is preserved by garbage collection
         return cache
 
     def plan_for(self, st: dict, archive: Archive):
@@ -1400,12 +1520,17 @@ class Install:
             todo["add"] += [p for p in plan["missing"] if p in remote]
         if only_prefix:
             todo = {k: [p for p in v if p.startswith(only_prefix)] for k, v in todo.items()}
+        for rel in sorted(set(todo["add"] + todo["update"] + todo["delete"])):
+            self.safe_install_path(rel)
         return {"plan": plan, "remote": remote, "sig": sig, "new_version": new_version, "todo": todo, "notes": notes}
 
     def apply(self, archive: Archive, st: dict, meta: dict, on_conflict: str = "abort", dry_run: bool = False, allow_downgrade: bool = False,
               ui=None, only_prefix: str = None) -> dict:
         """Applies the snapshot. `only_prefix` limits it to files under that folder (used to update the updater first); the installed
         version and commit are then left as they were, because the update as a whole is not finished."""
+        kind = self.installation_type()
+        if kind in ("GIT_CHECKOUT", "CONFLICTED_INSTALL"):
+            raise UpdateError("the snapshot engine cannot write to this Git or conflicted installation; use the detected Git engine or resolve the folder conflict first")
         ui = ui or NullUI()
         ui.phase("Checking what changes")
         prep = self.prepare(archive, st, on_conflict, allow_downgrade, only_prefix)
@@ -1416,24 +1541,66 @@ class Install:
                   "updater_changes": any(p == UPDATER_CODE for k in ("add", "update", "delete") for p in plan[k])}
         if dry_run:
             return result
-        uid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + (meta.get("sha") or "local")[:7] + ("-updater" if stage else "")
-        bdir = os.path.join(self.dir, "backups", uid)
+        affected = sorted(set(todo["add"] + todo["update"] + todo["delete"]))
+        if affected:
+            backup_bytes = 0
+            for rel in todo["update"] + todo["delete"]:
+                path = self.safe_install_path(rel)
+                if self.file_entry(path) is not None:
+                    backup_bytes += os.lstat(path).st_size
+            staged_bytes = sum(archive.entries[rel].file_size for rel in todo["add"] + todo["update"] if rel in archive.entries)
+            required_bytes = backup_bytes + staged_bytes + 16 * 1024 * 1024
+            try:
+                free_bytes = shutil.disk_usage(self.root).free
+            except OSError as e:
+                raise UpdateError("could not check free space before the snapshot update (%s); no files were changed" % e)
+            if free_bytes < required_bytes:
+                raise UpdateError("not enough free space for a safe snapshot update (need about %d MiB including backups and reserve; have %d MiB); no files were changed" %
+                                  ((required_bytes + (1024 * 1024 - 1)) // (1024 * 1024), free_bytes // (1024 * 1024)))
+        tag = (meta.get("sha") or "local")[:7]
+        if tag != "local" and not re.fullmatch(r"[0-9a-f]{1,7}", tag):
+            tag = "local"
+        uid_base = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + tag
+        uid = uid_base + ("-updater" if stage else "")
+        affected = sorted(set(todo["add"] + todo["update"] + todo["delete"]))
+        actual_before = {rel: self.file_entry(self.safe_install_path(rel)) for rel in affected}
+        target_entries = {rel: remote[rel] for rel in todo["add"] + todo["update"] if rel in remote}
+        backups_root = os.path.join(self.dir, "backups")
+        if os.path.lexists(backups_root) and not self._cleanup_dir_safe(backups_root):
+            raise UpdateError("the updater backup directory is a symlink or unsafe path; no snapshot files were changed")
+        os.makedirs(backups_root, exist_ok=True)
+        bdir = os.path.join(backups_root, uid)
+        collision = 0
+        while os.path.lexists(bdir):
+            collision += 1
+            if collision > 0xffff:
+                raise UpdateError("could not allocate a unique snapshot transaction ID; no snapshot files were changed")
+            uid = uid_base + ("-%04x" % collision) + ("-updater" if stage else "")
+            bdir = os.path.join(backups_root, uid)
         files_dir = os.path.join(bdir, "files")
         os.makedirs(files_dir, exist_ok=True)
-        journal = {"id": uid, "status": "applying", "todo": todo, "started": now()}
-        write_json(os.path.join(self.dir, "journal.json"), journal)
+        if not self._cleanup_dir_safe(files_dir):
+            raise UpdateError("the updater backup path is unsafe; no snapshot files were changed")
+        missing_before = [rel for rel in todo["update"] + todo["delete"] if actual_before[rel] is None and rel in st.get("files", {})]
+        journal = {"id": uid, "status": "applying", "todo": todo, "actual_before": actual_before,
+                   "target": target_entries, "missing_before": missing_before, "started": now()}
         write_json(os.path.join(bdir, "state-before.json"), st)
+        write_json(os.path.join(self.dir, "journal.json"), journal)
         added_dirs = set()
+        backed_up = []
         total = len(todo["add"]) + len(todo["update"]) + len(todo["delete"])
         try:
             ui.phase("Backing up the files that will change")
             keep = todo["update"] + todo["delete"]
             for i, rel in enumerate(keep, 1):
-                src = self.path(rel)
-                if os.path.isfile(src):  # backup FIRST, then change
+                src = self.safe_install_path(rel)
+                if actual_before[rel] is not None:  # backup FIRST, then change
                     dst = os.path.join(files_dir, *rel.split("/"))
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(src, dst)
+                    if not self.file_matches(dst, actual_before[rel]):
+                        raise OSError("backup verification failed for %s; the installed copy was left unchanged" % rel)
+                    backed_up.append(rel)
                 ui.progress(i, max(len(keep), 1))
             ui.phase("Installing the new files")
             done = 0
@@ -1442,10 +1609,9 @@ class Install:
                 done += 1
                 ui.progress(done, max(total, 1))
             for rel in todo["delete"]:
-                p = self.path(rel)
-                if os.path.isfile(p):
-                    os.chmod(p, os.stat(p).st_mode | 0o200)
-                    os.remove(p)
+                p = self.safe_install_path(rel)
+                if actual_before[rel] is not None:
+                    self._remove_file(p)
                     added_dirs.add(os.path.dirname(p))
                 done += 1
                 ui.progress(done, max(total, 1))
@@ -1473,7 +1639,11 @@ class Install:
             st_new["installed"] = {"version": new_version, "sha": meta.get("sha", ""), "ref": meta.get("ref", ""), "repo": meta.get("repo", ""), "at": now()}
         st_new["history"] = (st.get("history", []) + [{"id": uid, "from": result["from"], "to": new_version if not stage else result["from"], "sha": meta.get("sha", ""), "at": now(),
                                                        "changed": total, "stage": result["stage"]}])[-50:]
-        write_json(os.path.join(bdir, "meta.json"), {"id": uid, "todo": todo, "from": result["from"], "to": new_version, "added": todo["add"]})
+        backup_meta = {"id": uid, "todo": todo, "backed_up": backed_up, "missing_before": missing_before,
+                       "actual_before": actual_before, "target": target_entries,
+                       "from": result["from"], "to": new_version, "added": todo["add"], "created_ns": time.time_ns()}
+        backup_meta["seal"] = hashlib.sha256(json.dumps(backup_meta, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        write_json(os.path.join(bdir, "meta.json"), backup_meta)
         self.save_state(st_new)
         if not stage:
             ui.phase("Checking that everything is in place")
@@ -1483,7 +1653,6 @@ class Install:
                 raise UpdateError("the update was UNDONE because the check afterwards failed: %s. Your files are as they were." % problem)
         journal["status"] = "done"
         write_json(os.path.join(self.dir, "journal.json"), journal)
-        self._prune_backups()
         changed = todo["add"] + todo["update"] + todo["delete"]
         needs_rebuild = any(matches(p, self.policy.rebuild) for p in changed)
         result.update({"applied": True, "backup": uid, "changed": len(changed), "needs_rebuild": needs_rebuild, "needs_restart": True, "changelog": _changelog_top(archive)})
@@ -1532,22 +1701,439 @@ class Install:
         return p
 
     def _write_file(self, rel: str, data: bytes, executable: bool, protect: bool) -> None:
-        p = self.path(rel)
+        p = self.safe_install_path(rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        if os.path.exists(p):
-            os.chmod(p, os.stat(p).st_mode | 0o200)
         tmp = p + ".nx-new"
         with open(tmp, "wb") as f:
             f.write(data)
         mode = 0o755 if executable else 0o644
         os.chmod(tmp, mode & (~0o222 if protect else 0o777))
-        os.replace(tmp, p)
+        try:
+            self._replace_file_atomically(tmp, p)
+        finally:
+            if os.path.lexists(tmp):
+                try:
+                    self._remove_file(tmp)
+                except OSError:
+                    pass
 
-    def _prune_backups(self) -> None:
-        root = os.path.join(self.dir, "backups")
-        if os.path.isdir(root):
-            for old in sorted(os.listdir(root))[:-KEEP_BACKUPS]:
-                shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+    @staticmethod
+    def _replace_file_atomically(source: str, destination: str) -> None:
+        """On Windows, clear a read-only target just for replace; restore its mode if replace fails."""
+        prior_mode = None
+        if IS_WINDOWS and os.path.lexists(destination):
+            prior_mode = os.stat(destination).st_mode
+            if not prior_mode & stat.S_IWRITE:
+                os.chmod(destination, prior_mode | stat.S_IWRITE)
+        try:
+            os.replace(source, destination)
+        except OSError:
+            if prior_mode is not None and not prior_mode & stat.S_IWRITE:
+                try:
+                    os.chmod(destination, prior_mode)
+                except OSError as e:
+                    raise UpdateError("file replacement failed and the destination's read-only mode could not be restored (%s)" % e)
+            raise
+
+    @staticmethod
+    def _remove_file(path: str) -> None:
+        if IS_WINDOWS and os.path.lexists(path):
+            try:
+                os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+            except OSError:
+                pass
+        os.remove(path)
+
+    def cleanup_policy(self) -> dict:
+        cfg = read_json(os.path.join(self.cfg, "update.json"), {}) or {}
+        cleanup = cfg.get("cleanup", {}) if isinstance(cfg, dict) else {}
+        keep = cleanup.get("keep_backups", KEEP_BACKUPS) if isinstance(cleanup, dict) else KEEP_BACKUPS
+        try:
+            keep = int(keep)
+        except (ValueError, TypeError):
+            raise UpdateError("cleanup.keep_backups in update.json must be an integer from %d to %d" % (MIN_KEEP_BACKUPS, MAX_KEEP_BACKUPS))
+        if not MIN_KEEP_BACKUPS <= keep <= MAX_KEEP_BACKUPS:
+            raise UpdateError("cleanup.keep_backups in update.json must be from %d to %d" % (MIN_KEEP_BACKUPS, MAX_KEEP_BACKUPS))
+        return {"keep_backups": keep, "default_keep_backups": KEEP_BACKUPS, "minimum_keep_backups": MIN_KEEP_BACKUPS,
+                "maximum_keep_backups": MAX_KEEP_BACKUPS, "auto_cleanup_after_success": True,
+                "managed_paths": [".nexdra-install/backups/", ".nexdra-install/cache/", ".nexdra-install/cleanup-trash/"],
+                "never_delete": ["user zones", "unknown files", "modified or unowned system files", ".git objects/refs", "updater-stage rollback backups", "the last retained rollback backup"]}
+
+    @staticmethod
+    def _cleanup_tree_size(path: str) -> tuple:
+        """Return (bytes, safe, file_count) without following links or special files."""
+        size, count = 0, 0
+        try:
+            root_st = os.lstat(path)
+            if not stat.S_ISDIR(root_st.st_mode):
+                return 0, False, 0
+            for base, dirs, files in os.walk(path, followlinks=False):
+                for name in list(dirs):
+                    p = os.path.join(base, name)
+                    st = os.lstat(p)
+                    if not stat.S_ISDIR(st.st_mode):
+                        return size, False, count
+                for name in files:
+                    p = os.path.join(base, name)
+                    st = os.lstat(p)
+                    if not stat.S_ISREG(st.st_mode):
+                        return size, False, count
+                    size += st.st_size
+                    count += 1
+            return size, True, count
+        except OSError:
+            return size, False, count
+
+    def _cleanup_dir_safe(self, path: str) -> bool:
+        """Require every existing component below the updater-state root to be a real directory, never a symlink."""
+        state_root, path = os.path.abspath(self.dir), os.path.abspath(path)
+        try:
+            if os.path.commonpath((state_root, path)) != state_root:
+                return False
+        except ValueError:
+            return False
+        current = state_root
+        parts = os.path.relpath(path, state_root).split(os.sep)
+        for component in [""] + ([] if parts == ["."] else parts):
+            if component:
+                current = os.path.join(current, component)
+            try:
+                st = os.lstat(current)
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            if not stat.S_ISDIR(st.st_mode):
+                return False
+            try:
+                if os.path.commonpath((os.path.realpath(state_root), os.path.realpath(current))) != os.path.realpath(state_root):
+                    return False
+            except ValueError:
+                return False
+        return True
+
+    def _cleanup_remove_tree(self, path: str, expected_parent: str) -> int:
+        """Remove an updater-owned tree without following a symlink or crossing its expected parent."""
+        if not self._cleanup_dir_safe(expected_parent) or os.path.dirname(os.path.abspath(path)) != os.path.abspath(expected_parent):
+            raise OSError("cleanup directory escaped its managed parent")
+        size, safe, _ = self._cleanup_tree_size(path)
+        if not safe or os.path.islink(path):
+            raise OSError("cleanup tree contains a symlink or special file; preserved")
+        shutil.rmtree(path)
+        return size
+
+    @staticmethod
+    def _backup_id_valid(uid: str) -> bool:
+        return bool(re.match(r"^\d{8}-\d{6}-(?:[0-9a-f]{1,7}|local)(?:-[0-9a-f]{4})?(?:-updater)?$", uid or ""))
+
+    def _backup_is_prunable(self, path: str, uid: str) -> tuple:
+        """Only prune new-format, complete backups whose copied files still match their sealed before-state."""
+        before = read_json(os.path.join(path, "state-before.json"))
+        meta = read_json(os.path.join(path, "meta.json"))
+        if not isinstance(before, dict) or not isinstance(meta, dict) or meta.get("id") != uid:
+            return False, "backup metadata is invalid; preserved"
+        if not isinstance(before.get("files"), dict) or not isinstance(meta.get("todo"), dict):
+            return False, "backup metadata is incomplete; preserved"
+        if "backed_up" not in meta or not isinstance(meta.get("backed_up"), list) or not isinstance(meta.get("missing_before"), list):
+            return False, "legacy backup has no completeness record; preserved"
+        if not before.get("seal") or before.get("seal") != self.seal_of(before):
+            return False, "backup before-state checksum is invalid; preserved"
+        meta_body = {k: v for k, v in meta.items() if k != "seal"}
+        meta_seal = hashlib.sha256(json.dumps(meta_body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        if not re.fullmatch(r"[0-9a-f]{64}", str(meta.get("seal", ""))) or meta["seal"] != meta_seal:
+            return False, "backup metadata checksum is invalid; preserved"
+        try:
+            expected = set(meta["todo"].get("update", []) + meta["todo"].get("delete", []))
+            backed_up = [safe_rel(x) for x in meta["backed_up"]]
+            missing_before = [safe_rel(x) for x in meta["missing_before"]]
+        except (TypeError, UpdateError):
+            return False, "backup path metadata is invalid; preserved"
+        if (len(backed_up) != len(set(backed_up)) or len(missing_before) != len(set(missing_before)) or
+                set(backed_up) & set(missing_before) or not set(backed_up + missing_before).issubset(expected) or
+                set(backed_up + missing_before) != expected.intersection(before["files"])):
+            return False, "backup contents do not match the recorded update plan; preserved"
+        files_root = os.path.join(path, "files")
+        actual = set()
+        if os.path.lexists(files_root):
+            size, safe, _ = self._cleanup_tree_size(files_root)
+            if not safe:
+                return False, "backup contains a symlink or special file; preserved"
+            for base, _, files in os.walk(files_root, followlinks=False):
+                for name in files:
+                    actual.add(os.path.relpath(os.path.join(base, name), files_root).replace(os.sep, "/"))
+        if actual != set(backed_up):
+            return False, "backup is incomplete or has unrecorded files; preserved"
+        for rel in backed_up:
+            entry = before["files"].get(rel)
+            file_path = os.path.join(files_root, *rel.split("/"))
+            try:
+                st = os.lstat(file_path)
+                if not stat.S_ISREG(st.st_mode) or not isinstance(entry, list) or len(entry) < 2:
+                    return False, "backup file metadata is invalid; preserved"
+                if sha256_file(file_path) != entry[0] or bool(st.st_mode & 0o111) != bool(entry[1]):
+                    return False, "a rollback file was modified; preserved"
+            except OSError:
+                return False, "a rollback file is missing; preserved"
+        return True, ""
+
+    def cleanup(self, dry_run: bool = False, verbose: bool = False, keep_backups: int = None, transaction_id: str = "",
+                previous_version: str = "", new_version: str = "") -> dict:
+        """Prune only updater-owned cache entries and backups beyond retention, after a committed update; never sweep install files."""
+        policy = self.cleanup_policy()
+        keep = policy["keep_backups"] if keep_backups is None else int(keep_backups)
+        if not MIN_KEEP_BACKUPS <= keep <= MAX_KEEP_BACKUPS:
+            raise UpdateError("--keep-backups must be from %d to %d" % (MIN_KEEP_BACKUPS, MAX_KEEP_BACKUPS))
+        if self.pending_journal():
+            raise UpdateError("cleanup is blocked while an update transaction is incomplete; run `update recover` first")
+
+        backups_root = os.path.join(self.dir, "backups")
+        cache_root = os.path.join(self.dir, "cache")
+        trash_root = os.path.join(self.dir, "cleanup-trash")
+        if not self._cleanup_dir_safe(self.dir):
+            raise UpdateError("the updater state directory or one of its parents is not a real directory; cleanup refused")
+        unsafe_roots = {name: path for name, path in (("backups", backups_root), ("cache", cache_root), ("cleanup-trash", trash_root))
+                        if os.path.lexists(path) and not self._cleanup_dir_safe(path)}
+        journal_path = os.path.join(self.dir, "cleanup-journal.json")
+        report_path = os.path.join(self.dir, "cleanup.json")
+        scanned, eligible, excluded, candidates = 0, [], [], []
+        total_known_backups = 0
+
+        for name, path in unsafe_roots.items():
+            excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "managed cleanup root is a symlink or escapes updater state; preserved"})
+
+        if "backups" not in unsafe_roots and os.path.isdir(backups_root):
+            for uid in sorted(os.listdir(backups_root)):
+                path = os.path.join(backups_root, uid)
+                scanned += 1
+                if not self._backup_id_valid(uid):
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "unknown backup name; preserved"})
+                    continue
+                if os.path.islink(path) or not os.path.isdir(path):
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "not a regular updater backup directory; preserved"})
+                    continue
+                if not os.path.isfile(os.path.join(path, "state-before.json")) or not os.path.isfile(os.path.join(path, "meta.json")):
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "backup metadata is incomplete; preserved"})
+                    continue
+                valid_backup, reason = self._backup_is_prunable(path, uid)
+                if not valid_backup:
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": reason})
+                    continue
+                size, safe, nfiles = self._cleanup_tree_size(path)
+                scanned += nfiles
+                if not safe:
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "contains a symlink or special file; preserved"})
+                    continue
+                if uid.endswith("-updater"):
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "updater-stage restore point is rollback-critical; preserved"})
+                    continue
+                try:
+                    meta = read_json(os.path.join(path, "meta.json"), {}) or {}
+                    created_ns = meta.get("created_ns")
+                    if not isinstance(created_ns, int) or created_ns < 0:
+                        created_ns = os.stat(path).st_mtime_ns
+                except OSError:
+                    created_ns = 0
+                eligible.append((uid, path, size, created_ns))
+            total_known_backups = len(eligible)
+
+        # Use recorded creation time, not lexical ID order. The just-completed transaction is always retained.
+        eligible.sort(key=lambda item: (item[3], item[0]))
+        retained = eligible[-keep:]
+        retained_ids = {item[0] for item in retained}
+        current = next((item for item in eligible if transaction_id and item[0] == transaction_id), None)
+        if current and current[0] not in retained_ids:
+            if retained:
+                retained_ids.remove(retained[0][0])
+            retained_ids.add(current[0])
+        for uid, path, size, _ in eligible:
+            if uid in retained_ids:
+                continue
+            candidates.append({"kind": "backup", "path": path, "relative": os.path.relpath(path, self.dir).replace(os.sep, "/"), "id": uid, "bytes": size})
+
+        cache_meta_candidates = set()
+        if "cache" not in unsafe_roots and os.path.isdir(cache_root):
+            for name in sorted(os.listdir(cache_root)):
+                path = os.path.join(cache_root, name)
+                scanned += 1
+                valid_zip = bool(SHA_RE.match(name[:-4])) and name.endswith(".zip")
+                valid_part = bool(re.match(r"^[0-9a-f]{40}\.zip\.part$", name))
+                if name.endswith(".zip.sha256") and SHA_RE.match(name[:-11]):
+                    continue  # handled together with its verified archive
+                if not (valid_zip or valid_part):
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "not a recognized updater cache name; preserved"})
+                    continue
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "cache entry is not a regular file; preserved"})
+                    continue
+                if valid_part and now() - int(st.st_mtime) < 3600:
+                    excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "partial download is less than one hour old; preserved"})
+                    continue
+                if valid_zip:
+                    sidecar = path + ".sha256"
+                    try:
+                        meta_st = os.lstat(sidecar)
+                        if not stat.S_ISREG(meta_st.st_mode):
+                            raise OSError("integrity record is not a regular file")
+                        with open(sidecar, encoding="ascii") as f:
+                            digest = f.read().strip()
+                    except OSError:
+                        excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "cache has no integrity record; preserved"})
+                        continue
+                    if not stat.S_ISREG(meta_st.st_mode) or not re.fullmatch(r"[0-9a-f]{64}", digest) or sha256_file(path) != digest:
+                        excluded.append({"path": os.path.relpath(path, self.root).replace(os.sep, "/"), "reason": "cache was modified or its integrity record is invalid; preserved"})
+                        continue
+                    candidates.append({"kind": "cache", "path": path, "relative": os.path.relpath(path, self.dir).replace(os.sep, "/"), "id": name, "bytes": st.st_size})
+                    cache_meta_candidates.add(name + ".sha256")
+                    candidates.append({"kind": "cache_meta", "path": sidecar, "relative": os.path.relpath(sidecar, self.dir).replace(os.sep, "/"), "id": name + ".sha256", "bytes": meta_st.st_size})
+                else:
+                    candidates.append({"kind": "cache", "path": path, "relative": os.path.relpath(path, self.dir).replace(os.sep, "/"), "id": name, "bytes": st.st_size})
+            for name in sorted(set(os.listdir(cache_root))):
+                if name.endswith(".zip.sha256") and SHA_RE.match(name[:-11]) and name not in cache_meta_candidates:
+                    excluded.append({"path": os.path.relpath(os.path.join(cache_root, name), self.root).replace(os.sep, "/"), "reason": "orphan or unverified cache integrity record; preserved"})
+
+        # A cleanup interrupted after atomically moving a backup into cleanup-trash must finish deleting only that already-approved item.
+        prior = read_json(journal_path, {}) or {}
+        active = prior.get("active") if prior.get("status") == "applying" else None
+        resumed_deleted = []
+        if dry_run and active:
+            excluded.append({"path": active.get("relative", "cleanup-journal"), "reason": "an interrupted cleanup item needs recovery; preview did not modify it"})
+            active = None
+        if active:
+            rel = active.get("relative", "")
+            if rel.startswith("backups/") and self._backup_id_valid(active.get("id", "")):
+                moved = os.path.join(trash_root, active["id"])
+                original = os.path.join(backups_root, active["id"])
+                if os.path.lexists(moved):
+                    try:
+                        removed_bytes = self._cleanup_remove_tree(moved, trash_root)
+                        resumed_deleted.append({"path": rel, "kind": "backup", "bytes": int(active.get("bytes", removed_bytes)), "resumed": True})
+                    except OSError as e:
+                        raise UpdateError("could not resume cleanup of old backup %s (%s); it remains isolated in cleanup-trash" % (active["id"], e))
+                elif os.path.lexists(original):
+                    # The rename did not happen; it remains a valid retained backup, so leave it alone and re-plan below.
+                    pass
+                else:
+                    resumed_deleted.append({"path": rel, "kind": "backup", "bytes": int(active.get("bytes", 0)), "resumed": True})
+            elif rel.startswith("cache/") and re.match(r"^([0-9a-f]{40}\.zip|[0-9a-f]{40}\.zip\.part|[0-9a-f]{40}\.zip\.sha256)$", active.get("id", "")):
+                if not self._cleanup_dir_safe(cache_root):
+                    raise UpdateError("the interrupted cache cleanup root is a symlink or external path; preserved")
+                path = os.path.join(cache_root, active["id"])
+                item_id = active["id"]
+                if item_id.endswith(".zip"):
+                    sidecar = path + ".sha256"
+                    try:
+                        with open(sidecar, encoding="ascii") as f:
+                            digest = f.read().strip()
+                        safe = os.path.isfile(path) and not os.path.islink(path) and re.fullmatch(r"[0-9a-f]{64}", digest) and sha256_file(path) == digest
+                    except OSError:
+                        safe = False
+                elif item_id.endswith(".zip.sha256"):
+                    archive = path[:-7]
+                    safe = not os.path.lexists(archive) and os.path.isfile(path) and not os.path.islink(path)
+                else:
+                    safe = os.path.isfile(path) and not os.path.islink(path) and now() - int(os.path.getmtime(path)) >= 3600
+                if os.path.lexists(path) and safe:
+                    try:
+                        os.remove(path)
+                    except OSError as e:
+                        raise UpdateError("could not resume cache cleanup (%s): %s" % (active["id"], e))
+                elif os.path.lexists(path):
+                    raise UpdateError("the interrupted cache cleanup item changed; it was preserved")
+                else:
+                    archive_absent = not item_id.endswith(".zip.sha256") or not os.path.lexists(path[:-7])
+                    if archive_absent:
+                        resumed_deleted.append({"path": rel, "kind": "cache", "bytes": int(active.get("bytes", 0)), "resumed": True})
+
+        report = {"at": now(), "transaction_id": transaction_id, "previous_version": previous_version, "new_version": new_version,
+                  "scanned": scanned, "deleted": [], "excluded_count": len(excluded), "excluded": excluded if verbose else excluded[:25],
+                  "excluded_details_truncated": (not verbose and len(excluded) > 25), "bytes_freed": 0, "failed": [], "status": "SUCCESS",
+                  "keep_backups": keep, "valid_backups_before": total_known_backups,
+                  "candidates": [{"path": c["relative"], "kind": c["kind"], "bytes": c["bytes"]} for c in candidates], "dry_run": bool(dry_run)}
+        report["deleted"].extend(resumed_deleted)
+        report["bytes_freed"] += sum(x["bytes"] for x in resumed_deleted)
+        report["candidate_count"] = len(candidates)
+        report["candidate_bytes"] = sum(c["bytes"] for c in candidates)
+        if dry_run:
+            report["status"] = "PREVIEW"
+            return report
+
+        os.makedirs(self.dir, exist_ok=True)
+        if "cleanup-trash" in unsafe_roots:
+            raise UpdateError("cleanup-trash is not a safe updater-owned directory; no cleanup was started")
+        os.makedirs(trash_root, exist_ok=True)
+        if not self._cleanup_dir_safe(trash_root):
+            raise UpdateError("cleanup-trash changed into a symlink or external path; no cleanup was started")
+        journal = {"status": "applying", "at": now(), "transaction_id": transaction_id, "pending": [c["relative"] for c in candidates], "active": None}
+        write_json(journal_path, journal)
+        for idx, candidate in enumerate(candidates):
+            journal["active"] = {"kind": candidate["kind"], "relative": candidate["relative"], "id": candidate["id"], "bytes": candidate["bytes"]}
+            journal["pending"] = [c["relative"] for c in candidates[idx:]]
+            write_json(journal_path, journal)
+            try:
+                if candidate["kind"] == "backup":
+                    src, moved = candidate["path"], os.path.join(trash_root, candidate["id"])
+                    # Validate again immediately before mutation to defend against path swaps and symlinks.
+                    if os.path.islink(src) or not os.path.isdir(src) or not self._backup_id_valid(candidate["id"]):
+                        raise OSError("backup path changed or is not safe")
+                    valid, reason = self._backup_is_prunable(src, candidate["id"])
+                    if not valid:
+                        raise OSError(reason)
+                    if os.path.lexists(moved):
+                        if not self._cleanup_dir_safe(trash_root) or os.path.islink(moved) or not os.path.isdir(moved):
+                            raise OSError("cleanup-trash entry is not a safe regular directory")
+                        self._cleanup_remove_tree(moved, trash_root)
+                    if os.path.lexists(src):
+                        if not self._cleanup_dir_safe(backups_root) or not self._cleanup_dir_safe(trash_root):
+                            raise OSError("a managed cleanup root changed or became a symlink")
+                        os.replace(src, moved)
+                        valid, reason = self._backup_is_prunable(moved, candidate["id"])
+                        if not valid:
+                            os.replace(moved, src)
+                            raise OSError(reason)
+                        self._cleanup_remove_tree(moved, trash_root)
+                else:
+                    p = candidate["path"]
+                    if os.path.lexists(p):
+                        if not self._cleanup_dir_safe(cache_root):
+                            raise OSError("the cache root changed or became a symlink")
+                        st = os.lstat(p)
+                        if not stat.S_ISREG(st.st_mode) or not re.match(r"^([0-9a-f]{40}\.zip|[0-9a-f]{40}\.zip\.part|[0-9a-f]{40}\.zip\.sha256)$", candidate["id"]):
+                            raise OSError("cache path changed or is not safe")
+                        if candidate["kind"] == "cache" and candidate["id"].endswith(".zip"):
+                            with open(p + ".sha256", encoding="ascii") as f:
+                                digest = f.read().strip()
+                            if not re.fullmatch(r"[0-9a-f]{64}", digest) or sha256_file(p) != digest:
+                                raise OSError("cache was modified after cleanup planning")
+                        if candidate["kind"] == "cache_meta" and os.path.lexists(p[:-7]):
+                            raise OSError("cache archive remains, so its integrity record must be preserved")
+                        if candidate["kind"] == "cache" and candidate["id"].endswith(".zip.part") and now() - int(st.st_mtime) < 3600:
+                            raise OSError("partial download became active during cleanup planning; preserved")
+                        os.remove(p)
+                report["deleted"].append({"path": candidate["relative"], "kind": candidate["kind"], "bytes": candidate["bytes"]})
+                report["bytes_freed"] += candidate["bytes"]
+            except OSError as e:
+                report["failed"].append({"path": candidate["relative"], "reason": str(e)})
+                report["status"] = "PARTIAL"
+                break
+        journal["status"] = "done" if not report["failed"] else "partial"
+        journal["active"] = None
+        journal["finished_at"] = now()
+        write_json(journal_path, journal)
+        for d in (cache_root, trash_root):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+        try:
+            write_json(report_path, report)
+        except OSError as e:
+            report["status"] = "PARTIAL"
+            report["failed"].append({"path": "cleanup.json", "reason": str(e)})
+        return report
 
     def backups(self) -> list:
         root = os.path.join(self.dir, "backups")
@@ -1555,29 +2141,103 @@ class Install:
 
     def _rollback_dir(self, bdir: str, st_before: dict) -> dict:
         journal = read_json(os.path.join(self.dir, "journal.json"), {}) or {}
-        meta = read_json(os.path.join(bdir, "meta.json"))
-        todo = (meta or journal).get("todo") or {}
+        meta_path = os.path.join(bdir, "meta.json")
+        meta = read_json(meta_path)
+        if os.path.lexists(meta_path) and not isinstance(meta, dict):
+            raise UpdateError("the snapshot backup metadata is invalid; no files were changed")
+        backup_id = os.path.basename(os.path.abspath(bdir))
+        if isinstance(meta, dict):
+            transaction = meta
+        elif journal.get("status") == "applying" and journal.get("id") == backup_id:
+            transaction = journal  # before meta.json is written, the matching active journal is the recovery record
+        else:
+            raise UpdateError("the snapshot backup metadata is missing; no files were changed")
+        if transaction is meta and any(key in meta for key in ("actual_before", "target", "backed_up", "created_ns")):
+            meta_body = {k: v for k, v in meta.items() if k != "seal"}
+            expected_seal = hashlib.sha256(json.dumps(meta_body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+            if not re.fullmatch(r"[0-9a-f]{64}", str(meta.get("seal", ""))) or meta["seal"] != expected_seal:
+                raise UpdateError("the snapshot backup metadata checksum is invalid; no files were changed")
+        todo = transaction.get("todo") or journal.get("todo") or {}
+        if not isinstance(st_before, dict) or not isinstance(st_before.get("files"), dict):
+            raise UpdateError("the snapshot restore point is invalid; no files were changed")
+        if st_before.get("seal") and st_before["seal"] != self.seal_of(st_before):
+            raise UpdateError("the snapshot restore point checksum is invalid; no files were changed")
+        if not isinstance(todo, dict) or any(not isinstance(todo.get(k, []), list) for k in ("add", "update", "delete")):
+            raise UpdateError("the snapshot recovery journal has an invalid file plan; no files were changed")
+        actual_before = transaction.get("actual_before", journal.get("actual_before", {}))
+        targets = transaction.get("target", journal.get("target", {}))
+        if not isinstance(actual_before, dict) or not isinstance(targets, dict):
+            raise UpdateError("the snapshot recovery journal has invalid file hashes; no files were changed")
         files_dir = os.path.join(bdir, "files")
-        restored, removed = 0, 0
-        for rel in todo.get("update", []) + todo.get("delete", []):
-            b = os.path.join(files_dir, *rel.split("/"))
-            dst = self.path(rel)
-            if os.path.isfile(b):
+        if not self._cleanup_dir_safe(bdir):
+            raise UpdateError("the snapshot backup directory is unsafe; no files were changed")
+        actions, seen = [], set()
+        if os.path.lexists(files_dir) and not self._cleanup_dir_safe(files_dir):
+            raise UpdateError("the snapshot backup files directory is unsafe; no files were changed")
+        update_paths = set(todo.get("update", []))
+        restore_paths = todo.get("update", []) + todo.get("delete", []) + todo.get("add", [])
+        for raw in restore_paths:
+            try:
+                rel = safe_rel(raw)
+            except (TypeError, UpdateError):
+                raise UpdateError("the snapshot recovery journal contains an unsafe path; no files were changed")
+            if rel in seen:
+                continue
+            seen.add(rel)
+            dst = self.safe_install_path(rel)
+            current = self.file_entry(dst)
+            expected = actual_before.get(rel, st_before["files"].get(rel))
+            target = targets.get(rel)
+            backup = os.path.join(files_dir, *rel.split("/"))
+            parent = files_dir
+            backup_present = True
+            for part in rel.split("/")[:-1]:
+                parent = os.path.join(parent, part)
+                if not os.path.lexists(parent):
+                    backup_present = False
+                    break
+                parent_st = os.lstat(parent)
+                if not stat.S_ISDIR(parent_st.st_mode) or stat.S_ISLNK(parent_st.st_mode):
+                    raise UpdateError("snapshot backup for %s has a symlink or unsafe parent; no files were changed" % rel)
+            if backup_present and os.path.lexists(backup):
+                backup_st = os.lstat(backup)
+                if not stat.S_ISREG(backup_st.st_mode) or expected is None or not self.file_matches(backup, expected):
+                    if expected is not None and current is not None and same_entry(current, expected):
+                        continue  # the interrupted copy is invalid, but the installed original is still intact
+                    raise UpdateError("snapshot backup for %s is incomplete or does not match its recorded pre-update hash; no files were changed" % rel)
+                actions.append(("restore", rel, backup, dst, expected))
+                continue
+            if expected is not None:
+                if current is not None and same_entry(current, expected):
+                    continue  # interrupted while preparing the backup: the original file was never changed
+                raise UpdateError("snapshot backup for %s is missing and the installed file no longer matches its pre-update hash; no files were changed" % rel)
+            if current is None:
+                continue
+            if rel in update_paths or rel in todo.get("add", []):
+                if isinstance(target, list) and same_entry(current, target):
+                    actions.append(("remove", rel, "", dst, None))
+                    continue
+                raise UpdateError("the installed file %s differs from both the pre-update and target hashes; it was preserved" % rel)
+            # A path that was absent before a delete must not be removed if another file appeared there.
+        restored = removed = 0
+        for action, rel, backup, dst, expected in actions:
+            if action == "restore":
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                if os.path.exists(dst):
-                    os.chmod(dst, os.stat(dst).st_mode | 0o200)
-                shutil.copy2(b, dst)
+                fd, temporary = tempfile.mkstemp(prefix=".nx-restore-", dir=os.path.dirname(dst))
+                os.close(fd)
+                try:
+                    shutil.copy2(backup, temporary)
+                    if not self.file_matches(temporary, expected):
+                        raise UpdateError("snapshot backup for %s changed during restore; no further files were changed" % rel)
+                    self._replace_file_atomically(temporary, dst)
+                finally:
+                    try:
+                        self._remove_file(temporary)
+                    except OSError:
+                        pass
                 restored += 1
-            elif rel in todo.get("update", []) and os.path.isfile(dst):
-                # written by this update although it did not exist before (a file you had deleted): undo means it is gone again
-                os.chmod(dst, os.stat(dst).st_mode | 0o200)
-                os.remove(dst)
-                removed += 1
-        for rel in todo.get("add", []):
-            p = self.path(rel)
-            if os.path.isfile(p):
-                os.chmod(p, os.stat(p).st_mode | 0o200)
-                os.remove(p)
+            else:
+                self._remove_file(dst)
                 removed += 1
         self.save_state(st_before)
         journal["status"] = "rolled_back"
@@ -1592,12 +2252,479 @@ class Install:
         if uid not in ids:
             raise UpdateError("no backup named %s (have: %s)" % (uid, ", ".join(ids)))
         bdir = os.path.join(self.dir, "backups", uid)
+        if not self._cleanup_dir_safe(bdir):
+            raise UpdateError("the backup %s is not a safe updater-owned directory; no files were changed" % uid)
         before = read_json(os.path.join(bdir, "state-before.json"))
         if before is None:
             raise UpdateError("the backup %s is incomplete" % uid)
         out = self._rollback_dir(bdir, before)
         out["backup"] = uid
         return out
+
+
+class GitEngine:
+    """Git backend for valid Nexdra working trees. It never uses reset --hard or git clean."""
+
+    def __init__(self, inst: Install):
+        self.inst = inst
+        self.root = inst.root
+        self.git = shutil.which("git")
+        self.state_path = os.path.join(inst.dir, GIT_STATE_FILE)
+        self.journal_path = os.path.join(inst.dir, GIT_JOURNAL_FILE)
+
+    def run(self, args: list, input_bytes: bytes = None, allow_fail: bool = False, timeout: int = 120, extra_env: dict = None):
+        if not self.git:
+            raise UpdateError("Git is not installed or not on PATH; this checkout cannot be updated safely")
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        if extra_env:
+            env.update(extra_env)
+        try:
+            r = subprocess.run([self.git, "-C", self.root] + list(args), input=input_bytes, capture_output=True, timeout=timeout, env=env)
+        except (OSError, subprocess.SubprocessError) as e:
+            if allow_fail:
+                return None
+            raise UpdateError("Git could not run %s (%s)" % (args[0] if args else "command", e))
+        if r.returncode and not allow_fail:
+            msg = r.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise UpdateError("Git %s failed: %s" % (args[0] if args else "command", (msg[0] if msg else "exit %d" % r.returncode)[:240]))
+        return r
+
+    @staticmethod
+    def _text(result) -> str:
+        return result.stdout.decode("utf-8", "replace").strip()
+
+    def _assert_checkout(self) -> dict:
+        detected = self.inst.detect_installation()
+        if detected["type"] == "CONFLICTED_INSTALL":
+            raise UpdateError("installation is conflicted: %s. No update engine was selected; inspect the folder and use `--root` for the actual Nexdra install." % detected.get("reason", "unknown conflict"))
+        if detected["type"] != "GIT_CHECKOUT":
+            raise UpdateError("the Git updater requires a valid Nexdra Git checkout (detected %s); no files were changed" % detected["type"])
+        return detected
+
+    def _branch(self) -> dict:
+        self._assert_checkout()
+        head = self._text(self.run(["rev-parse", "--verify", "HEAD"]))
+        if not SHA_RE.match(head):
+            raise UpdateError("Git did not report a valid HEAD commit")
+        branch_r = self.run(["symbolic-ref", "--quiet", "--short", "HEAD"], allow_fail=True)
+        branch = self._text(branch_r) if branch_r and branch_r.returncode == 0 else ""
+        status = self._text(self.run(["status", "--porcelain=v1", "--untracked-files=all"]))
+        changes = [line[3:] if len(line) > 3 else line for line in status.splitlines() if line.strip()]
+        upstream_r = self.run(["rev-parse", "--symbolic-full-name", "@{upstream}"], allow_fail=True) if branch else None
+        upstream = self._text(upstream_r) if upstream_r and upstream_r.returncode == 0 else ""
+        return {"head": head, "branch": branch, "detached": not bool(branch), "dirty": bool(changes), "changes": changes, "upstream": upstream}
+
+    def _remote_config(self, branch: str, upstream: str) -> dict:
+        if not branch:
+            raise UpdateError("HEAD is detached. Switch to a branch with an upstream before updating")
+        if not upstream.startswith("refs/remotes/") or upstream.count("/") < 3:
+            raise UpdateError("this branch has no remote-tracking upstream. Set one with `git branch --set-upstream-to` before updating")
+        remote_r = self.run(["config", "--get", "branch.%s.remote" % branch], allow_fail=True)
+        merge_r = self.run(["config", "--get", "branch.%s.merge" % branch], allow_fail=True)
+        remote = self._text(remote_r) if remote_r and remote_r.returncode == 0 else ""
+        merge_ref = self._text(merge_r) if merge_r and merge_r.returncode == 0 else ""
+        if not remote or remote == "." or not merge_ref.startswith("refs/heads/") or ".." in merge_ref:
+            raise UpdateError("the Git branch's upstream configuration is missing or unsafe; check `git branch -vv` and `git remote -v`")
+        ref_check = self.run(["check-ref-format", merge_ref], allow_fail=True)
+        if not ref_check or ref_check.returncode != 0:
+            raise UpdateError("the configured upstream branch name is invalid")
+        url_r = self.run(["config", "--get-all", "remote.%s.url" % remote], allow_fail=True)
+        urls = [u.strip() for u in self._text(url_r).splitlines()] if url_r and url_r.returncode == 0 else []
+        if len(urls) != 1:
+            raise UpdateError("the configured Git remote must have exactly one HTTPS URL; no files were changed")
+        parsed = urllib.parse.urlparse(urls[0])
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise UpdateError("the configured Git remote must be a credential-free HTTPS URL; no files were changed")
+        tracking = upstream
+        if tracking.startswith("refs/remotes/%s/" % remote):
+            pass
+        else:
+            raise UpdateError("the branch's upstream does not match its configured remote; inspect the Git branch configuration")
+        return {"remote": remote, "merge_ref": merge_ref, "upstream_ref": tracking, "host": parsed.hostname, "repo_path": parsed.path.strip("/").removesuffix(".git")}
+
+    def inspect(self) -> dict:
+        b = self._branch()
+        out = {"installation_type": "GIT_CHECKOUT", "engine": "git", "branch": b["branch"], "detached": b["detached"], "head": b["head"],
+               "version": self.inst.version(), "dirty": b["dirty"], "local_changes": len(b["changes"]), "changed_paths": b["changes"],
+               "upstream": b["upstream"], "pending_recovery": bool((read_json(self.journal_path, {}) or {}).get("status") == "applying"),
+               "last_transaction": (read_json(self.state_path, {}) or {}).get("transactions", [])[-1:]}
+        if b["branch"] and b["upstream"]:
+            try:
+                r = self._remote_config(b["branch"], b["upstream"])
+                out["remote"] = r["remote"]
+                out["source_host"] = r["host"]
+                out["repo_path"] = r["repo_path"]
+            except UpdateError as e:
+                out["source_problem"] = str(e)
+        else:
+            out["source_problem"] = "detached HEAD" if b["detached"] else "no remote-tracking upstream"
+        return out
+
+    def _target_policy(self, target: str) -> Policy:
+        """Use the union of installed and target ownership zones; a newer policy may add protection, never remove it."""
+        r = self.run(["show", target + ":update/ownership.json"], allow_fail=True)
+        if not r or r.returncode != 0:
+            raise UpdateError("the target commit has no readable update/ownership.json; refusing Git update")
+        try:
+            data = json.loads(r.stdout.decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("user_zones"), list):
+                raise ValueError("missing user_zones")
+        except (ValueError, UnicodeError) as e:
+            raise UpdateError("the target ownership policy is invalid (%s); refusing Git update" % e)
+        with tempfile.NamedTemporaryFile("wb", suffix=".json", delete=False) as t:
+            t.write(r.stdout)
+            temp = t.name
+        try:
+            return Policy.load(os.path.join(self.root, "update", "ownership.json"), temp)
+        finally:
+            os.remove(temp)
+
+    def _preflight_target(self, b: dict, source: dict) -> dict:
+        if self.inst.pending_journal():
+            raise UpdateError("a snapshot update transaction is incomplete; run `update recover` first")
+        if (read_json(self.journal_path, {}) or {}).get("status") == "applying":
+            raise UpdateError("a Git update was interrupted; run `update recover` first")
+        if self.inst.require_signature() or trusted_keys(self.root, self.inst.cfg):
+            raise UpdateError("this install requires snapshot signatures, which the Git engine does not verify. Nothing was changed; use a signed snapshot install or remove the signature requirement deliberately")
+        fetch_refspec = "+%s:%s" % (source["merge_ref"], source["upstream_ref"])
+        try:
+            self.run(["fetch", "--no-tags", "--quiet", source["remote"], fetch_refspec], timeout=600)
+        except UpdateError as e:
+            raise UpdateError("could not fetch the configured Git upstream (%s). The working tree was not changed" % str(e)[:180])
+        target = self._text(self.run(["rev-parse", "--verify", source["upstream_ref"]]))
+        if not SHA_RE.match(target):
+            raise UpdateError("the Git upstream did not resolve to a commit")
+        counts = self._text(self.run(["rev-list", "--left-right", "--count", b["head"] + "..." + target])).split()
+        ahead, behind = (int(counts[0]), int(counts[1])) if len(counts) == 2 else (0, 0)
+        if ahead and behind:
+            raise UpdateError("the local branch and its upstream have diverged (%d local and %d upstream commit(s)); refusing to rewrite or merge local history" % (ahead, behind))
+        if ahead:
+            raise UpdateError("the local branch is %d commit(s) ahead of its upstream; publish or preserve those commits before updating" % ahead)
+        if behind:
+            ancestor = self.run(["merge-base", "--is-ancestor", b["head"], target], allow_fail=True)
+            if not ancestor or ancestor.returncode != 0:
+                raise UpdateError("the upstream is not a fast-forward from the installed commit; update refused")
+        target_version_r = self.run(["show", target + ":VERSION"], allow_fail=True)
+        if not target_version_r or target_version_r.returncode != 0:
+            raise UpdateError("the Git target has no readable VERSION file")
+        target_version = self._text(target_version_r)
+        if not parse_version(target_version):
+            raise UpdateError("the Git target has an invalid VERSION value")
+        notes_r = self.run(["show", "%s:updates/%s/OVERVIEW.md" % (target, target_version)], allow_fail=True)
+        if not notes_r or notes_r.returncode != 0:
+            raise UpdateError("the Git target has no updates/%s/OVERVIEW.md; refusing an unexplained update" % target_version)
+        notes_text = notes_r.stdout.decode("utf-8", "replace")
+        if len("".join(notes_text.split())) < MIN_NOTES_CHARS:
+            raise UpdateError("updates/%s/OVERVIEW.md is too short to explain the update; refusing to apply" % target_version)
+        target_policy = self._target_policy(target)
+        paths_r = self.run(["diff", "--name-only", "-z", "--no-renames", b["head"], target, "--"])
+        changed_raw = [p for p in paths_r.stdout.split(b"\0") if p]
+        changed = [os.fsdecode(p) for p in changed_raw]
+        protected = [p for p in changed if target_policy.is_user(p)]
+        if protected:
+            raise UpdateError("the Git update changes %d path(s) in protected user-owned zones (%s); refusing to overwrite local/user data" % (len(protected), ", ".join(protected[:6])))
+        if changed_raw:
+            changed_set = set(changed_raw)
+            unsafe = []
+            tree = self.run(["ls-tree", "-r", "-z", target]).stdout
+            for entry in tree.split(b"\0"):
+                if not entry or b"\t" not in entry:
+                    continue
+                header, path = entry.split(b"\t", 1)
+                mode = header.split(b" ", 1)[0]
+                if path in changed_set and mode in (b"120000", b"160000"):
+                    unsafe.append(os.fsdecode(path))
+            if unsafe:
+                raise UpdateError("the Git target changes %d path(s) to symbolic links or submodules (%s); refusing unsafe filesystem entries" %
+                                  (len(unsafe), ", ".join(unsafe[:6])))
+        return {"target": target, "target_version": target_version, "notes": [("OVERVIEW.md", notes_text)], "ahead": ahead, "behind": behind, "changed_paths": changed,
+                "policy": target_policy, "remote": source["remote"], "upstream": source["upstream_ref"], "merge_ref": source["merge_ref"]}
+
+    def check(self) -> dict:
+        b = self._branch()
+        source = self._remote_config(b["branch"], b["upstream"])
+        target = self._preflight_target(b, source)
+        rv, iv = parse_version(target["target_version"]), parse_version(self.inst.version())
+        available = bool(target["behind"])
+        return {"available": available, "newer_version": bool(rv and iv and rv > iv), "installed_version": self.inst.version(), "remote_version": target["target_version"],
+                "installed_sha": b["head"], "remote_sha": target["target"], "ahead": target["ahead"], "behind": target["behind"],
+                "local_changes": len(b["changes"]), "blocked": bool(b["changes"]), "dirty": bool(b["changes"]), "branch": b["branch"],
+                "remote": source["remote"], "upstream": source["upstream_ref"], "source_host": source["host"], "changed_paths": target["changed_paths"],
+                "repo_path": source["repo_path"],
+                "notes": target["notes"], "installation_type": "GIT_CHECKOUT", "engine": "git", "checked_at": now()}
+
+    def diff(self) -> dict:
+        d = self.check()
+        plan = {"add": [], "update": [], "delete": [], "conflict": [], "modified": [], "missing": [], "same": []}
+        if d["available"]:
+            r = self.run(["diff", "--name-status", "--no-renames", d["installed_sha"], d["remote_sha"], "--"])
+            for line in self._text(r).splitlines():
+                cols = line.split("\t", 1)
+                if len(cols) != 2:
+                    continue
+                status, path = cols
+                (plan["add"] if status.startswith("A") else plan["delete"] if status.startswith("D") else plan["update"]).append(path)
+        plan["local_changes"] = self._branch()["changes"]
+        return {"from": d["installed_version"], "to": d["remote_version"], "from_sha": d["installed_sha"], "to_sha": d["remote_sha"],
+                "plan": plan, "summary": "%d commit(s), %d path(s)" % (d["behind"], len(d["changed_paths"])), "installation_type": "GIT_CHECKOUT",
+                "engine": "git", "signature": {"status": "not_checked", "note": "Git commits are fetched over HTTPS; Git commit signatures are not currently verified"},
+                "notes": d["notes"], "notes_error": ""}
+
+    def _state(self) -> dict:
+        state = read_json(self.state_path)
+        if state is None and not os.path.exists(self.state_path):
+            state = {"format": 1, "transactions": []}
+        if not isinstance(state, dict) or state.get("format") != 1 or not isinstance(state.get("transactions", []), list):
+            raise UpdateError("the Git update record is invalid; inspect %s and preserve a copy before recovery" % self.state_path)
+        state.setdefault("transactions", [])
+        return state
+
+    def _write_transaction(self, tx: dict) -> None:
+        state = self._state()
+        txs = [x for x in state["transactions"] if x.get("id") != tx.get("id")]
+        txs.append(tx)
+        state.update({"format": 1, "transactions": txs[-50:]})
+        write_json(self.state_path, state)
+
+    def _hooks_disabled_env(self):
+        path = tempfile.mkdtemp(prefix="nx-git-hooks-")
+        return path, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": path}
+
+    def _verify_target(self, target: str, expected_version: str) -> str:
+        b = self._branch()
+        if b["head"] != target:
+            return "HEAD is %s, expected %s" % (b["head"], target)
+        if b["dirty"]:
+            return "the working tree is not clean after the fast-forward (%s)" % ", ".join(b["changes"][:5])
+        if self.inst.version() != expected_version:
+            return "VERSION says %s, expected %s" % (self.inst.version(), expected_version)
+        if not read_json(os.path.join(self.root, "update", "ownership.json")):
+            return "update/ownership.json is missing or invalid"
+        manifest_path = os.path.join(self.root, FILES_LIST)
+        if os.path.isfile(manifest_path):
+            try:
+                with open(manifest_path, "rb") as f:
+                    bad = list_problems(f.read().decode("utf-8", "replace"), lambda rel: open(self.inst.path(rel), "rb").read() if os.path.isfile(self.inst.path(rel)) else None)
+            except OSError as e:
+                return "could not verify %s (%s)" % (FILES_LIST, e)
+            if bad:
+                return "the target distribution manifest check failed (%s)" % "; ".join(bad[:3])
+        if os.path.isfile(self.inst.path(UPDATER_CODE)):
+            ok, why = run_selftest(self.root)
+            if not ok:
+                return "the updated updater failed its self-test (%s)" % why
+        return ""
+
+    def apply(self, args, ui=None) -> dict:
+        lock = self.inst.lock()
+        try:
+            return self._apply_locked(args, ui)
+        finally:
+            self.inst.unlock(lock)
+
+    def _apply_locked(self, args, ui=None) -> dict:
+        ui = ui or NullUI()
+        ui.phase("Checking Git source and local files")
+        if getattr(args, "from_zip", None):
+            raise UpdateError("--from-zip uses the snapshot engine and is not allowed inside a Git checkout; use `update apply` to keep one engine per install")
+        if getattr(args, "discard_changes", False) or getattr(args, "on_conflict", "abort") != "abort":
+            raise UpdateError("Git updates never discard or merge local changes automatically; commit/stash your work yourself and retry")
+        b = self._branch()
+        if b["dirty"]:
+            raise UpdateError("Git update blocked: the working tree or index contains local changes (%s). Commit or preserve them yourself; Nexdra will not stash, overwrite, or clean them" % ", ".join(b["changes"][:8]))
+        source = self._remote_config(b["branch"], b["upstream"])
+        plan = self._preflight_target(b, source)
+        result = {"engine": "git", "installation_type": "GIT_CHECKOUT", "from": self.inst.version(), "to": plan["target_version"],
+                  "from_sha": b["head"], "to_sha": plan["target"], "changed": len(plan["changed_paths"]), "changed_paths": plan["changed_paths"],
+                  "dry_run": bool(getattr(args, "dry_run", False)), "applied": False, "backup": "", "health": "not_run"}
+        if args.dry_run:
+            result["available"] = bool(plan["behind"])
+            return result
+        if not plan["behind"]:
+            result.update({"available": False, "health": "verified", "note": "already up to date"})
+            return result
+        disk = shutil.disk_usage(self.root)
+        if disk.free < 16 * 1024 * 1024:
+            raise UpdateError("less than 16 MiB of free space is available; refusing to start a Git update")
+        uid = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + plan["target"][:7]
+        backup_ref = "refs/nexdra/update-backups/" + uid
+        started = now()
+        tx = {"id": uid, "status": "applying", "engine": "git", "branch": b["branch"], "branch_ref": "refs/heads/" + b["branch"], "before": b["head"],
+              "target": plan["target"], "before_version": self.inst.version(), "target_version": plan["target_version"], "backup_ref": backup_ref,
+              "started": started, "at": started, "from": self.inst.version(), "to": plan["target_version"],
+              "changed_paths": plan["changed_paths"], "changed": len(plan["changed_paths"])}
+        hooks_dir = None
+        try:
+            # Recheck under lock; never apply a plan against a changed branch or dirty worktree.
+            current = self._branch()
+            if current["head"] != b["head"] or current["dirty"]:
+                raise UpdateError("the Git checkout changed after preflight; no update was applied")
+            ui.phase("Creating a Git restore point")
+            self.run(["update-ref", backup_ref, b["head"]])
+            write_json(self.journal_path, tx)
+            hooks_dir, hooks_env = self._hooks_disabled_env()
+            ui.phase("Applying a fast-forward update")
+            self.run(["merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", plan["target"]], timeout=1200, extra_env=hooks_env)
+            ui.phase("Verifying the updated files and updater")
+            problem = self._verify_target(plan["target"], plan["target_version"])
+            if problem:
+                restore = self.run(["reset", "--merge", b["head"]], allow_fail=True, timeout=300)
+                tx.update({"status": "rolled_back" if restore and restore.returncode == 0 else "recovery_required", "error": problem, "finished": now()})
+                write_json(self.journal_path, tx)
+                self._write_transaction(tx)
+                raise UpdateError("the Git update failed post-update verification (%s). %s" % (problem, "The previous commit was restored." if restore and restore.returncode == 0 else "Run `update recover`; local work has been preserved."))
+            tx.update({"status": "done", "finished": now(), "changed_paths": plan["changed_paths"]})
+            write_json(self.journal_path, tx)
+            self._write_transaction(tx)
+            result.update({"applied": True, "available": True, "health": "verified", "backup": uid, "needs_restart": True,
+                           "needs_rebuild": any(plan["policy"].is_managed(p) and matches(p, plan["policy"].rebuild) for p in plan["changed_paths"]),
+                           "signature": {"status": "not_checked"}, "notes": plan["notes"]})
+            write_json(os.path.join(self.inst.dir, "pending.json"), {"id": uid, "version": plan["target_version"], "rebuild": result["needs_rebuild"], "restart": True, "at": now()})
+            changelog = os.path.join(self.root, "CHANGELOG.md")
+            if os.path.isfile(changelog):
+                with open(changelog, encoding="utf-8", errors="replace") as f:
+                    result["changelog"] = _changelog_text_top(f.read())
+            return result
+        except UpdateError as e:
+            if tx.get("status") == "applying":
+                tx.update({"status": "recovery_required", "error": str(e)[:240], "finished": now()})
+                try:
+                    write_json(self.journal_path, tx)
+                except OSError:
+                    pass
+                raise UpdateError("%s. The Git transaction journal is preserved; run `update recover` before retrying" % e)
+            raise
+        except Exception as e:
+            # A merge may have been interrupted before its ref update; `reset --merge` is safe and refuses conflicting local edits.
+            tx.update({"status": "recovery_required", "error": str(e)[:240], "finished": now()})
+            try:
+                write_json(self.journal_path, tx)
+            except OSError:
+                pass
+            raise UpdateError("Git update stopped (%s). No hard reset or clean was used; inspect `git status`, then run `update recover`" % e)
+        finally:
+            if hooks_dir:
+                shutil.rmtree(hooks_dir, ignore_errors=True)
+
+    def rollback(self, backup_id: str = "") -> dict:
+        lock = self.inst.lock()
+        try:
+            journal_state = read_json(self.journal_path, {}) or {}
+            if journal_state.get("status") in ("applying", "recovery_required"):
+                raise UpdateError("a Git transaction is incomplete; run `update recover` before rollback")
+            if self.inst.pending_journal():
+                raise UpdateError("a snapshot transaction is incomplete; run `update recover` before rollback")
+            txs = self._state()["transactions"]
+            candidates = [t for t in txs if t.get("status") == "done" and not t.get("rolled_back")]
+            if backup_id:
+                candidates = [t for t in candidates if t.get("id") == backup_id]
+            if not candidates:
+                raise UpdateError("there is no completed Git update available to roll back")
+            tx = candidates[-1]
+            b = self._branch()
+            if b["dirty"]:
+                raise UpdateError("Git rollback blocked because the checkout has local changes (%s); preserve them before retrying" % ", ".join(b["changes"][:8]))
+            if b["head"] != tx.get("target"):
+                raise UpdateError("Git rollback is available only while HEAD is still the exact update commit (%s); current HEAD is %s" % (tx.get("target", "?"), b["head"]))
+            branch_ref = tx.get("branch_ref", "")
+            if not branch_ref.startswith("refs/heads/") or self._text(self.run(["symbolic-ref", "--quiet", "HEAD"])) != branch_ref:
+                raise UpdateError("the current branch differs from the branch that was updated; refusing rollback")
+            expected_tree = self._text(self.run(["rev-parse", tx["before"] + "^{tree}"]))
+            journal = {"operation": "rollback", "status": "applying", "id": tx["id"], "branch_ref": branch_ref,
+                       "before": tx["target"], "target": tx["before"], "target_version": tx.get("before_version", ""),
+                       "expected_tree": expected_tree, "started": now()}
+            write_json(self.journal_path, journal)
+            try:
+                # No local edits exist, and the intent is durable before Git changes the index or worktree.
+                self.run(["reset", "--merge", tx["before"]], timeout=600)
+                final = self._branch()
+                if final["head"] != tx["before"] or final["dirty"] or not self._verify_tree_only(expected_tree):
+                    raise UpdateError("Git did not restore the exact previous tree")
+            except Exception as e:
+                journal.update({"status": "recovery_required", "error": str(e)[:240], "finished": now()})
+                write_json(self.journal_path, journal)
+                raise UpdateError("Git rollback stopped (%s); its intent is journaled. Run `update recover` before retrying" % e)
+            new_tx = dict(tx)
+            new_tx.update({"rolled_back": True, "rollback_to": tx["before"], "rollback_at": now()})
+            self._write_transaction(new_tx)
+            journal.update({"status": "rolled_back", "finished": now()})
+            write_json(self.journal_path, journal)
+            return {"engine": "git", "backup": tx["id"], "previous_commit": tx["target"], "restored_tree": tx["before"],
+                    "rollback_commit": "", "restored_commit": tx["before"], "restored": len(tx.get("changed_paths", [])), "removed": 0, "health": "verified"}
+        finally:
+            self.inst.unlock(lock)
+
+    def recover(self) -> dict:
+        lock = self.inst.lock()
+        try:
+            return self._recover_locked()
+        finally:
+            self.inst.unlock(lock)
+
+    def _recover_locked(self) -> dict:
+        tx = read_json(self.journal_path, {}) or {}
+        if tx.get("operation") == "rollback" and tx.get("status") in ("applying", "recovery_required"):
+            if not all(SHA_RE.match(str(tx.get(k, ""))) for k in ("before", "target", "expected_tree")):
+                raise UpdateError("the Git rollback recovery journal is incomplete; preserve it and inspect `git status` manually")
+            branch_ref = tx.get("branch_ref", "")
+            if not branch_ref.startswith("refs/heads/") or self._text(self.run(["symbolic-ref", "--quiet", "HEAD"])) != branch_ref:
+                raise UpdateError("the Git branch changed since rollback began; preserve files and inspect the journal manually")
+            current = self._branch()
+            if current["head"] == tx["target"] and not current["dirty"] and self._verify_tree_only(tx["expected_tree"]):
+                state = self._state()
+                orig = next((x for x in state["transactions"] if x.get("id") == tx["id"]), None)
+                if not orig:
+                    raise UpdateError("the Git rollback journal references a missing update transaction")
+                orig.update({"rolled_back": True, "rollback_to": tx["target"], "rollback_at": now()})
+                self._write_transaction(orig)
+                tx.update({"status": "rolled_back", "finished": now(), "recovered_as": "completed"})
+                write_json(self.journal_path, tx)
+                return {"engine": "git", "recovered": True, "completed": True, "note": "the interrupted Git rollback had restored and verified the previous tree; its transaction record is now complete"}
+            if current["head"] == tx["before"]:
+                if current["dirty"]:
+                    # Restore the pre-rollback commit; --merge refuses to overwrite conflicting edits made after interruption.
+                    reset = self.run(["reset", "--merge", tx["before"]], allow_fail=True, timeout=600)
+                    if not reset or reset.returncode != 0:
+                        raise UpdateError("Git could not safely undo the interrupted rollback (%s); local work is preserved" % ", ".join(current["changes"][:8]))
+                tx.update({"status": "rolled_back", "finished": now(), "recovered_as": "aborted"})
+                write_json(self.journal_path, tx)
+                return {"engine": "git", "recovered": True, "completed": False, "note": "the interrupted rollback was safely aborted; the update remains installed and available to roll back again"}
+            raise UpdateError("Git is neither at the pre-rollback commit nor at the restored commit; no files were changed, inspect `git status` manually")
+        if tx.get("status") != "applying" and tx.get("status") != "recovery_required":
+            return {"engine": "git", "recovered": False, "note": "nothing to restore: no interrupted Git update"}
+        if not SHA_RE.match(str(tx.get("before", ""))) or not SHA_RE.match(str(tx.get("target", ""))):
+            raise UpdateError("the Git recovery journal is incomplete; preserve .nexdra-install/git-journal.json and inspect `git status` manually")
+        b = self._branch()
+        if b["dirty"]:
+            # Git's --merge reset restores transaction files but aborts rather than overwriting conflicting local edits.
+            r = self.run(["reset", "--merge", tx["before"]], allow_fail=True, timeout=300)
+            if not r or r.returncode != 0:
+                raise UpdateError("Git recovery found local changes it could not safely restore (%s). No hard reset or clean was used; preserve the files and resolve `git status` manually" % ", ".join(b["changes"][:8]))
+        now_b = self._branch()
+        if now_b["head"] != tx["before"]:
+            if now_b["head"] == tx["target"] and not now_b["dirty"]:
+                problem = self._verify_target(tx["target"], tx.get("target_version", ""))
+                if not problem:
+                    tx.update({"status": "done", "finished": now(), "recovered_as": "completed"})
+                    write_json(self.journal_path, tx)
+                    self._write_transaction(tx)
+                    return {"engine": "git", "recovered": True, "completed": True, "note": "the Git fast-forward had completed and passed health checks; its journal is now complete"}
+            r = self.run(["reset", "--merge", tx["before"]], allow_fail=True, timeout=300)
+            if not r or r.returncode != 0:
+                raise UpdateError("Git could not safely return to the previous commit; local work is preserved. Inspect `git status` and the recovery journal")
+        final = self._branch()
+        if final["head"] != tx["before"] or final["dirty"]:
+            raise UpdateError("Git recovery did not restore the exact pre-update commit; inspect `git status` manually")
+        tx.update({"status": "rolled_back", "finished": now(), "recovered_as": "rolled_back"})
+        write_json(self.journal_path, tx)
+        self._write_transaction(tx)
+        return {"engine": "git", "recovered": True, "restored": len(tx.get("changed_paths", [])), "removed": 0,
+                "note": "the interrupted Git update was safely returned to its previous commit"}
+
+    def _verify_tree_only(self, expected_tree: str) -> bool:
+        b = self._branch()
+        actual = self._text(self.run(["rev-parse", "HEAD^{tree}"]))
+        return not b["dirty"] and actual == expected_tree
 
 
 def _pid_alive(pid: int) -> bool:
@@ -1616,7 +2743,10 @@ def _changelog_top(archive: Archive) -> str:
     """The newest section of the new CHANGELOG, so the person sees what changed without leaving the terminal."""
     if "CHANGELOG.md" not in archive.entries:
         return ""
-    text = archive.read("CHANGELOG.md").decode("utf-8", "replace")
+    return _changelog_text_top(archive.read("CHANGELOG.md").decode("utf-8", "replace"))
+
+
+def _changelog_text_top(text: str) -> str:
     parts = re.split(r"^## ", text, flags=re.M)
     return ("## " + parts[1]).strip()[:2500] if len(parts) > 1 else ""
 
@@ -1633,18 +2763,50 @@ def _source(inst: Install, args) -> Source:
     return src
 
 
+def _require_install_kind(inst: Install, allowed: tuple) -> str:
+    detected = inst.detect_installation()
+    kind = detected["type"]
+    if kind not in allowed:
+        reason = detected.get("reason", "")
+        if kind == "UNKNOWN":
+            raise UpdateError("this folder is not clearly a Nexdra installation (%s); no update engine was selected" % reason)
+        if kind == "CONFLICTED_INSTALL":
+            raise UpdateError("installation is conflicted (%s); no update engine was selected. Inspect the folder and pass the correct `--root`" % reason)
+        raise UpdateError("this command is not supported by the %s update engine" % kind)
+    return kind
+
+
 def _refuse_if_blocked(inst: Install, st: dict, allow_git: bool = False) -> None:
     if inst.pending_journal():
         raise UpdateError("an earlier update stopped half-way. Run `update recover` first (it restores the files it had changed).")
     if st.get("detached"):
         raise UpdateError("updates are switched off for this install because you chose to keep your own changes (`update detach`).\n"
                           "To update again: `update source set <your fork>` if your changes live in a fork, then `update attach`.")
-    if inst.is_git_checkout() and not allow_git:
-        raise UpdateError("this folder is a git checkout. Update it with git (git pull); the Nexdra updater is for installs that are not git checkouts.\n"
-                          "Use --allow-git only if you know the two will not fight over the same files.")
+    kind = inst.installation_type()
+    if kind in ("GIT_CHECKOUT", "CONFLICTED_INSTALL"):
+        raise UpdateError("the snapshot engine cannot update this Git or conflicted installation; the update router must select the safe Git engine or stop on the conflict")
+    if kind == "UNKNOWN":
+        raise UpdateError("this folder is not clearly a Nexdra installation; no update engine was selected (%s)" % inst.detect_installation().get("reason", "missing project markers"))
 
 
 def cmd_status(inst: Install, args) -> dict:
+    detected = inst.detect_installation()
+    if detected["type"] == "UNKNOWN" or detected["type"] == "CONFLICTED_INSTALL":
+        return {"installation_type": detected["type"], "reason": detected.get("reason", ""), "version": inst.version(), "root": inst.root,
+                "git_checkout": False, "pending_recovery": False, "update_mode": update_mode_active(inst.root), "updater_version": UPDATER_VERSION}
+    if detected["type"] == "GIT_CHECKOUT":
+        out = GitEngine(inst).inspect()
+        remote_repo = out.get("repo_path", "").lower()
+        official = official_repository(inst.root)
+        out.update({"source": {"repo": out.get("remote", "?"), "ref": out.get("upstream", ""), "channel": "branch"},
+                    "installed": {"version": out.get("version", ""), "sha": out.get("head", ""), "repo": out.get("remote", ""), "ref": out.get("branch", "")},
+                    "version": out.get("version", ""), "tracked": 0, "modified": out.get("changed_paths", []), "missing": [], "extra": [],
+                    "detached": out.get("detached", False), "protected": False, "git_checkout": True, "history": (read_json(os.path.join(inst.dir, GIT_STATE_FILE), {}) or {}).get("transactions", [])[-5:],
+                    "pending": inst.pending(), "update_mode": update_mode_active(inst.root), "updater_version": UPDATER_VERSION,
+                    "official_repo": official, "official_source": bool(official) and remote_repo == official.lower(),
+                    "last_check": read_json(os.path.join(inst.dir, "last_check.json"))})
+        out["pending_recovery"] = out.get("pending_recovery") or (read_json(os.path.join(inst.dir, GIT_JOURNAL_FILE), {}) or {}).get("status") in ("applying", "recovery_required")
+        return out
     out = inst.status()
     out["source"] = _source(inst, args).describe()
     out["pending"] = inst.pending()
@@ -1671,6 +2833,8 @@ def official_repository(root: str) -> str:
 
 def cmd_retry(inst: Install, args) -> dict:
     """Checks again, but only when the stored wait is over; before that nothing is sent to GitHub and the time left is shown."""
+    if inst.installation_type() == "GIT_CHECKOUT":
+        return cmd_check(inst, argparse.Namespace(**{**vars(args), "max_age": None}))
     waiting = _source(inst, args).rate_state()
     if waiting:
         return {"waiting": True, "rate_limit": waiting}
@@ -1680,6 +2844,15 @@ def cmd_retry(inst: Install, args) -> dict:
 
 
 def cmd_check(inst: Install, args) -> dict:
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        lock = inst.lock()
+        try:
+            out = GitEngine(inst).check()
+            write_json(os.path.join(inst.dir, "last_check.json"), out)
+            return out
+        finally:
+            inst.unlock(lock)
     st = inst.state()
     max_age = getattr(args, "max_age", None)
     last = read_json(os.path.join(inst.dir, "last_check.json"))
@@ -1722,24 +2895,35 @@ def _with_archive(inst: Install, args, st: dict, fn):
 
 
 def cmd_diff(inst: Install, args) -> dict:
-    st = inst.state()
-    if inst.pending_journal():
-        raise UpdateError("an earlier update stopped half-way. Run `update recover` first.")
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        lock = inst.lock()
+        try:
+            return GitEngine(inst).diff()
+        finally:
+            inst.unlock(lock)
+    lock = inst.lock()
+    try:
+        st = inst.state()
+        if inst.pending_journal():
+            raise UpdateError("an earlier update stopped half-way. Run `update recover` first.")
 
-    def run(archive, meta):
-        plan, remote, local = inst.plan_for(st, archive)
-        v = archive.read("VERSION").decode("utf-8", "replace").strip() if "VERSION" in archive.entries else ""
-        try:
-            sig = verify_signature(archive, remote, trusted_keys(inst.root, inst.cfg), inst.require_signature())
-        except UpdateError as e:
-            sig = {"status": "invalid", "error": str(e)}
-        try:
-            explained = [n for n, _ in read_notes(archive, v)]
-            notes_error = ""
-        except UpdateError as e:
-            explained, notes_error = [], str(e).splitlines()[0]
-        return {"notes": explained, "notes_error": notes_error, "plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"], "signature": sig}
-    return _with_archive(inst, args, st, run)
+        def run(archive, meta):
+            plan, remote, local = inst.plan_for(st, archive)
+            v = archive.read("VERSION").decode("utf-8", "replace").strip() if "VERSION" in archive.entries else ""
+            try:
+                sig = verify_signature(archive, remote, trusted_keys(inst.root, inst.cfg), inst.require_signature())
+            except UpdateError as e:
+                sig = {"status": "invalid", "error": str(e)}
+            try:
+                explained = [n for n, _ in read_notes(archive, v)]
+                notes_error = ""
+            except UpdateError as e:
+                explained, notes_error = [], str(e).splitlines()[0]
+            return {"notes": explained, "notes_error": notes_error, "plan": plan, "summary": summarize(plan), "to": v, "from": inst.version(), "sha": meta["sha"], "signature": sig}
+        return _with_archive(inst, args, st, run)
+    finally:
+        inst.unlock(lock)
 
 
 # ---- after the update: rebuild what changed, then open Nexdra ----------------------------------------------------
@@ -1844,8 +3028,6 @@ def _child_flags(args, on_conflict: str) -> list:
     f = ["--on-conflict", on_conflict]
     if args.allow_downgrade:
         f.append("--allow-downgrade")
-    if getattr(args, "allow_git", False):
-        f.append("--allow-git")
     return f
 
 
@@ -1877,13 +3059,45 @@ def _two_stage(inst: Install, archive: Archive, st: dict, meta: dict, args, on_c
 
 
 def cmd_apply(inst: Install, args) -> dict:
-    st = inst.state()
-    _refuse_if_blocked(inst, st, getattr(args, "allow_git", False))
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        if getattr(args, "handoff", False):
+            raise UpdateError("snapshot self-update hand-off cannot run in a Git checkout")
+        mode = None
+        try:
+            if not getattr(args, "dry_run", False):
+                mode = UpdateMode(inst, bool(getattr(args, "ui", False))).__enter__()
+            engine = GitEngine(inst)
+            res = engine.apply(args, mode or NullUI())
+            if res.get("applied"):
+                finish_after_update(inst, res, args, mode or NullUI())
+                cleanup_lock = None
+                try:
+                    cleanup_lock = inst.lock()
+                    res["cleanup"] = inst.cleanup(transaction_id=res.get("backup", ""), previous_version=res.get("from", ""), new_version=res.get("to", ""))
+                except Exception as e:
+                    res["cleanup"] = {"status": "PARTIAL", "failed": [{"path": "cleanup", "reason": str(e)}], "bytes_freed": 0}
+                finally:
+                    if cleanup_lock:
+                        inst.unlock(cleanup_lock)
+            if mode:
+                mode.finish([])
+            return res
+        except BaseException:
+            if mode:
+                mode.failed = True
+            raise
+        finally:
+            if mode:
+                mode.__exit__(None, None, None)
+
     handoff = getattr(args, "handoff", False)
     on_conflict = "overwrite" if getattr(args, "discard_changes", False) else args.on_conflict
     lock = None if handoff else inst.lock()  # in a hand-over the parent process holds the lock and the update mode
     mode = None
     try:
+        st = inst.state()
+        _refuse_if_blocked(inst, st, getattr(args, "allow_git", False))
         if not args.dry_run and not handoff:
             mode = UpdateMode(inst, bool(getattr(args, "ui", False))).__enter__()
         ui = mode or NullUI()
@@ -1912,9 +3126,10 @@ def cmd_apply(inst: Install, args) -> dict:
             return work()
         res = _with_archive(inst, args, st, run)
         if res.get("applied") and not handoff:
-            cache = os.path.join(inst.dir, "cache")
-            if os.path.isdir(cache):
-                shutil.rmtree(cache, ignore_errors=True)  # the snapshot is not needed any more
+            try:
+                res["cleanup"] = inst.cleanup(transaction_id=res.get("backup", ""), previous_version=res.get("from", ""), new_version=res.get("to", ""))
+            except Exception as e:
+                res["cleanup"] = {"status": "PARTIAL", "failed": [{"path": "cleanup", "reason": str(e)}], "bytes_freed": 0}
         if mode:
             mode.finish([])
         return res
@@ -1954,9 +3169,12 @@ def cmd_done(inst: Install, args) -> dict:
 
 
 def cmd_rollback(inst: Install, args) -> dict:
-    inst.state()
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        return GitEngine(inst).rollback(getattr(args, "id", None) or "")
     lock = inst.lock()
     try:
+        inst.state()
         return inst.rollback(args.id or "")
     finally:
         inst.unlock(lock)
@@ -1972,12 +3190,19 @@ def cmd_recover(inst: Install, args) -> dict:
             raise UpdateError("an update is running right now (process %d). Wait for it to end; do not interrupt it." % pid)
         os.remove(marker)  # update mode left over from a crash
         cleared = True
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        out = GitEngine(inst).recover()
+        out["mode_cleared"] = cleared
+        return out
     j = inst.pending_journal()
     if not j:
         return {"recovered": False, "mode_cleared": cleared, "note": "nothing to restore: no update was interrupted" + ("; the leftover update-mode marker was removed, so Nexdra accepts requests again" if cleared else "")}
     lock = inst.lock()
     try:
         bdir = os.path.join(inst.dir, "backups", j["id"])
+        if not inst._cleanup_dir_safe(bdir):
+            raise UpdateError("the interrupted update's backup directory is unsafe; no files were changed")
         before = read_json(os.path.join(bdir, "state-before.json"))
         if before is None:
             raise UpdateError("the interrupted update left no backup record (%s). Files may be mixed; reinstall or run `update apply --on-conflict overwrite`." % j["id"])
@@ -1989,15 +3214,21 @@ def cmd_recover(inst: Install, args) -> dict:
 
 
 def cmd_verify(inst: Install, args) -> dict:
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        b = GitEngine(inst)._branch()
+        return {"installation_type": "GIT_CHECKOUT", "engine": "git", "clean": not b["dirty"], "tracked": len(GitEngine(inst).run(["ls-files", "-z"]).stdout.split(b"\0")) - 1,
+                "modified": b["changes"], "missing": [], "root": inst.root}
     s = inst.status()
     s["clean"] = not s["modified"] and not s["missing"]
     return s
 
 
 def cmd_restore(inst: Install, args) -> dict:
-    st = inst.state()
+    _require_install_kind(inst, ("PORTABLE_INSTALL", "STANDALONE_INSTALL"))
     lock = inst.lock()
     try:
+        st = inst.state()
         local = inst.local_tree()
         base = st["files"]
         wanted = sorted(p for p in base if not same_entry(local.get(p), base[p])) if args.all else [p.replace("\\", "/") for p in args.paths]
@@ -2050,6 +3281,12 @@ def cmd_restore(inst: Install, args) -> dict:
 
 
 def cmd_source(inst: Install, args) -> dict:
+    if inst.installation_type() == "GIT_CHECKOUT":
+        git_status = GitEngine(inst).inspect()
+        if args.action == "show":
+            return {"effective": {"repo": git_status.get("repo_path") or git_status.get("remote", ""), "ref": git_status.get("upstream", ""), "channel": "branch"},
+                    "your_override": {}, "default": {}, "file": "", "note": "Git checkouts follow the current branch's configured upstream; use Git to change it."}
+        raise UpdateError("`update source` configures snapshot installs; Git checkouts follow their Git remote and branch upstream")
     user_file = os.path.join(inst.cfg, "update.json")
     if args.action == "show":
         eff = load_source(inst.root, inst.cfg).describe()
@@ -2093,6 +3330,7 @@ def cmd_notes(inst: Install, args) -> dict:
 
 
 def cmd_detach(inst: Install, args) -> dict:
+    _require_install_kind(inst, ("PORTABLE_INSTALL", "STANDALONE_INSTALL"))
     st = inst.state()
     st["detached"] = True
     inst.save_state(st)
@@ -2100,6 +3338,7 @@ def cmd_detach(inst: Install, args) -> dict:
 
 
 def cmd_attach(inst: Install, args) -> dict:
+    _require_install_kind(inst, ("PORTABLE_INSTALL", "STANDALONE_INSTALL"))
     st = inst.state()
     s = inst.status()
     if (s["modified"] or s["missing"]) and not args.adopt_local:
@@ -2115,6 +3354,7 @@ def cmd_attach(inst: Install, args) -> dict:
 
 
 def cmd_protect(inst: Install, args) -> dict:
+    _require_install_kind(inst, ("PORTABLE_INSTALL", "STANDALONE_INSTALL"))
     st = inst.state()
     on = args.cmd == "protect"
     n = 0
@@ -2130,16 +3370,84 @@ def cmd_protect(inst: Install, args) -> dict:
 
 
 def cmd_history(inst: Install, args) -> dict:
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if kind == "GIT_CHECKOUT":
+        s = GitEngine(inst)._state()
+        return {"history": s["transactions"], "backups": inst.backups(), "engine": "git"}
     return {"history": inst.state()["history"], "backups": inst.backups()}
 
 
+def cmd_cleanup(inst: Install, args) -> dict:
+    """Safely prune only updater-owned caches and old, complete backups; never sweep distribution or user files."""
+    kind = _require_install_kind(inst, ("GIT_CHECKOUT", "PORTABLE_INSTALL", "STANDALONE_INSTALL"))
+    if getattr(args, "policy", False):
+        return {"policy": inst.cleanup_policy(), "installation_type": kind}
+    if getattr(args, "status", False):
+        report = read_json(os.path.join(inst.dir, "cleanup.json"))
+        return {"report": report, "note": "no cleanup report has been recorded" if report is None else "most recent cleanup report", "installation_type": kind}
+    if kind == "GIT_CHECKOUT" and (read_json(os.path.join(inst.dir, GIT_JOURNAL_FILE), {}) or {}).get("status") in ("applying", "recovery_required"):
+        raise UpdateError("cleanup is blocked while a Git update is incomplete; run `update recover` first")
+    if inst.pending_journal():
+        raise UpdateError("cleanup is blocked while an update transaction is incomplete; run `update recover` first")
+    dry_run = bool(getattr(args, "dry_run", False))
+    requested_keep = getattr(args, "keep_backups", None)
+    if requested_keep is not None:
+        try:
+            requested_keep = int(requested_keep)
+        except (TypeError, ValueError):
+            raise UpdateError("--keep-backups must be an integer from %d to %d" % (MIN_KEEP_BACKUPS, MAX_KEEP_BACKUPS))
+        if not MIN_KEEP_BACKUPS <= requested_keep <= MAX_KEEP_BACKUPS:
+            raise UpdateError("--keep-backups must be from %d to %d" % (MIN_KEEP_BACKUPS, MAX_KEEP_BACKUPS))
+    lock = inst.lock()
+    try:
+        if kind == "GIT_CHECKOUT" and (read_json(os.path.join(inst.dir, GIT_JOURNAL_FILE), {}) or {}).get("status") in ("applying", "recovery_required"):
+            raise UpdateError("cleanup is blocked while a Git update is incomplete; run `update recover` first")
+        if inst.pending_journal():
+            raise UpdateError("cleanup is blocked while an update transaction is incomplete; run `update recover` first")
+        if requested_keep is not None and not dry_run:
+            cfg_path = os.path.join(inst.cfg, "update.json")
+            cfg = read_json(cfg_path, {}) or {}
+            if not isinstance(cfg, dict):
+                raise UpdateError("the update settings file is not a JSON object; cleanup policy was not changed")
+            cleanup_cfg = cfg.setdefault("cleanup", {})
+            if not isinstance(cleanup_cfg, dict):
+                raise UpdateError("the cleanup setting in update.json is invalid; policy was not changed")
+            cleanup_cfg["keep_backups"] = requested_keep
+            write_json(cfg_path, cfg)
+        report = inst.cleanup(dry_run=dry_run, verbose=bool(getattr(args, "verbose", False)), keep_backups=requested_keep,
+                              transaction_id=getattr(args, "transaction_id", ""), previous_version=inst.version(), new_version=inst.version())
+        report["installation_type"] = kind
+        report["git_history_preserved"] = kind == "GIT_CHECKOUT"
+        return report
+    finally:
+        inst.unlock(lock)
+
+
 COMMANDS = {"status": cmd_status, "check": cmd_check, "diff": cmd_diff, "apply": cmd_apply, "rollback": cmd_rollback, "recover": cmd_recover, "verify": cmd_verify,
-            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "keygen": cmd_keygen, "sign": cmd_sign, "retry": cmd_retry, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done, "notes": cmd_notes}
+            "restore": cmd_restore, "source": cmd_source, "detach": cmd_detach, "attach": cmd_attach, "protect": cmd_protect, "unprotect": cmd_protect, "history": cmd_history, "cleanup": cmd_cleanup, "keygen": cmd_keygen, "sign": cmd_sign, "retry": cmd_retry, "notify": cmd_notify, "selftest": cmd_selftest, "pending": cmd_pending, "done": cmd_done, "notes": cmd_notes}
 
 
 def render(cmd: str, d: dict) -> str:
     L = []
     if cmd == "status":
+        if d.get("installation_type") == "GIT_CHECKOUT":
+            L.append("Nexdra %s   Git checkout on %s" % (d.get("version") or "?", d.get("branch") or "detached HEAD"))
+            L.append("commit %s   upstream %s   remote %s" % ((d.get("head") or "?")[:10], d.get("upstream") or "not configured", d.get("remote") or "not configured"))
+            L.append("working tree: %s (%d changed path(s))" % ("DIRTY; apply is blocked" if d.get("dirty") else "clean", d.get("local_changes", 0)))
+            if d.get("source_problem"):
+                L.append("update source problem: %s" % d["source_problem"])
+            if d.get("pending_recovery"):
+                L.append("An update stopped half-way: run `update recover`.")
+            if d.get("pending"):
+                L.append("AFTER THE LAST UPDATE: restart Nexdra%s." % (" and rebuild the runtime" if d["pending"].get("rebuild") else ""))
+            if d.get("last_check"):
+                L.append("last check: %s" % ("update available" if d["last_check"].get("available") else "up to date"))
+            return "\n".join(L)
+        if d.get("installation_type") in ("UNKNOWN", "CONFLICTED_INSTALL"):
+            L.append("No update engine selected: %s" % d.get("installation_type"))
+            L.append("Root: %s" % d.get("root", "?"))
+            L.append(d.get("reason") or "The folder does not have the required Nexdra install markers.")
+            return "\n".join(L)
         i = d["installed"]
         L.append("Nexdra %s   source %s (%s)" % (d["version"], d["source"]["repo"], d["source"]["ref"] if d["source"]["channel"] == "branch" else "latest release"))
         if d.get("official_repo") and not d.get("official_source"):
@@ -2151,8 +3459,6 @@ def render(cmd: str, d: dict) -> str:
         pend = d.get("pending")
         if pend:
             L.append("AFTER THE LAST UPDATE (%s): %s%s" % (pend.get("version"), "rebuild the runtime (Bootloader: rebuild), then " if pend.get("rebuild") else "", "restart Nexdra. `update done` clears this reminder."))
-        if d["git_checkout"]:
-            L.append("NOTE: this is a git checkout; update it with git.")
         if d["pending_recovery"]:
             L.append("An update stopped half-way: run `update recover`.")
         if d["modified"] or d["missing"]:
@@ -2176,7 +3482,7 @@ def render(cmd: str, d: dict) -> str:
     elif cmd == "check":
         L.append("installed: %s   upstream: %s (commit %s)" % (d["installed_version"], d["remote_version"] or "?", d["remote_sha"][:10]))
         if d.get("blocked"):
-            L.append("WARNING: %d system file(s) were changed here, so `update apply` will refuse until they are restored (`update status` lists them)." % d["local_changes"])
+            L.append("WARNING: %d local change(s) were found; `update apply` will refuse until the Git checkout is clean." % d["local_changes"] if d.get("engine") == "git" else "WARNING: %d system file(s) were changed here, so `update apply` will refuse until they are restored (`update status` lists them)." % d["local_changes"])
         L.append("UPDATE AVAILABLE. `update diff` shows what changes; `update apply` installs it." if d["available"] else
                  "Up to date." if d["available"] is False else "The commit this install came from is unknown, so `update diff` is the way to see what differs.")
     elif cmd == "diff":
@@ -2190,10 +3496,22 @@ def render(cmd: str, d: dict) -> str:
                 L.append("  ... %d more %s" % (len(p[k]) - 25, k))
         if not any(p[k] for k in ("add", "update", "delete", "conflict")):
             L.append("Nothing to update.")
+        if p.get("local_changes"):
+            L.append("Local Git changes (apply is blocked): %s" % ", ".join(p["local_changes"][:10]))
         L.append("signature: %s" % (("valid (%s)" % sg.get("key")) if sg.get("status") == "valid" else sg.get("error") or sg.get("note") or sg.get("status", "?")))
         L.append("explanation: %s" % (", ".join(d["notes"]) if d.get("notes") else "MISSING: `update apply` will refuse (%s)" % d.get("notes_error", "")))
     elif cmd == "apply":
-        if d.get("dry_run"):
+        if d.get("engine") == "git":
+            if d.get("dry_run"):
+                L.append("Git dry run: %s -> %s, %s. No checkout files were changed." % (d["from"], d["to"], d["changed"]))
+            elif d.get("applied"):
+                L.append("Updated Git checkout %s -> %s (%d path(s)); health check: %s." % (d["from"], d["to"], d["changed"], d.get("health", "?")))
+                L.append("Restore point: %s. Undo with `nexdra update rollback --id %s`." % (d.get("backup"), d.get("backup")))
+                if d.get("cleanup"):
+                    L.append("Garbage collection: %s (%d bytes freed)." % (d["cleanup"].get("status", "?"), d["cleanup"].get("bytes_freed", 0)))
+            else:
+                L.append(d.get("note") or "The Git checkout is already up to date.")
+        elif d.get("dry_run"):
             L.append("Dry run: %s -> %s, %s. Nothing was changed." % (d["from"], d["to"], d["summary"]))
             if d.get("updater_changes"):
                 L.append("This update includes a new update system: it would be installed and tested first, then used for the rest.")
@@ -2258,14 +3576,34 @@ def render(cmd: str, d: dict) -> str:
         L.append(d.get("note", ""))
         L += ["  %s: %s" % (k, v) for k, v in d.items() if k in ("private", "public", "signed", "tree_sha256", "files")]
     elif cmd == "history":
-        L += ["%s  %s -> %s  (%d file(s))" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(h["at"])), h["from"], h["to"], h["changed"]) for h in d["history"]] or ["No updates installed yet."]
+        if d.get("engine") == "git":
+            L += ["%s  %s -> %s  (%d path(s), %s)" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(h.get("finished", h.get("started", 0)))), h.get("before_version", "?"), h.get("target_version", "?"), len(h.get("changed_paths", [])), h.get("status", "?")) for h in d["history"]]
+        else:
+            L += ["%s  %s -> %s  (%d file(s))" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(h["at"])), h["from"], h["to"], h["changed"]) for h in d["history"]]
+        if not d.get("history"):
+            L.append("No updates installed yet.")
+    elif cmd == "cleanup":
+        if "policy" in d:
+            L.append("Cleanup policy: keep %d backups (range %d-%d)." % (d["policy"]["keep_backups"], d["policy"]["minimum_keep_backups"], d["policy"]["maximum_keep_backups"]))
+            L.append("Managed: %s" % ", ".join(d["policy"]["managed_paths"]))
+            L.append("Never delete: %s" % ", ".join(d["policy"]["never_delete"]))
+        elif "report" in d:
+            L.append(d.get("note", ""))
+            if d.get("report"):
+                L.append("Last cleanup: %s; %d item(s) removed, %d bytes freed." % (d["report"].get("status", "?"), len(d["report"].get("deleted", [])), d["report"].get("bytes_freed", 0)))
+        else:
+            L.append("Cleanup %s: %d candidate(s), %d bytes; retained %d complete backup(s)." % (d.get("status", "?"), d.get("candidate_count", 0), d.get("candidate_bytes", 0), d.get("keep_backups", 0)))
+            L += ["  would remove %s (%d bytes)" % (x["path"], x["bytes"]) for x in d.get("candidates", [])[:20]]
+            L += ["  removed %s (%d bytes)" % (x["path"], x["bytes"]) for x in d.get("deleted", [])[:20]]
+            L += ["  preserved %s: %s" % (x["path"], x["reason"]) for x in d.get("excluded", [])[:12]]
+            L += ["  failed %s: %s" % (x["path"], x["reason"]) for x in d.get("failed", [])]
     else:
         L.append(d.get("note") or json.dumps(d))
     return "\n".join(L)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="nexdra update", description="Update the Nexdra harness from GitHub without git. System files only; your files are never touched.")
+    ap = argparse.ArgumentParser(prog="nexdra update", description="Update Nexdra through its Git or snapshot engine, selected from the installation type.")
     ap.add_argument("--root", default=os.path.abspath(os.path.join(HERE, "..")), help="the Nexdra install folder")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
     sub = ap.add_subparsers(dest="cmd")
@@ -2292,7 +3630,7 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--discard-changes", action="store_true", help="throw away your changes to system files (backed up first) and update")
             sp.add_argument("--dry-run", action="store_true")
             sp.add_argument("--allow-downgrade", action="store_true")
-            sp.add_argument("--allow-git", action="store_true")
+            sp.add_argument("--allow-git", action="store_true", help=argparse.SUPPRESS)  # legacy flag; it never bypasses installation routing
             sp.add_argument("--no-rebuild", action="store_true", help="do not rebuild the runtime after the update")
             sp.add_argument("--no-start", action="store_true", help="do not open Nexdra after the update")
             sp.add_argument("--handoff", action="store_true", help=argparse.SUPPRESS)
@@ -2318,6 +3656,12 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--key", required=True, help="the private key (PEM) to sign with")
         if name == "attach":
             sp.add_argument("--adopt-local", action="store_true")
+        if name == "cleanup":
+            sp.add_argument("--dry-run", action="store_true", help="preview safe cache/backup cleanup without deleting anything")
+            sp.add_argument("--verbose", action="store_true", help="include exclusion details in the cleanup report")
+            sp.add_argument("--status", action="store_true", help="show the most recent cleanup report")
+            sp.add_argument("--policy", action="store_true", help="show cleanup policy and protected paths")
+            sp.add_argument("--keep-backups", type=int, help="retain this many rollback backups (1-50); saved unless --dry-run")
     return ap
 
 

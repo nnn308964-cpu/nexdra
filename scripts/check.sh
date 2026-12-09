@@ -30,6 +30,7 @@ fi
 step "rust release build"    cargo build --release -p nexdra-host
 step "python unit tests"     bash -c 'cd intelligence && PYTHONPATH=. python3 -m unittest discover -s tests -t .'
 step "update system tests"  python3 update/tests/test_update.py
+step "unified Git update and cleanup tests" python3 -m unittest update.tests.test_unified_cleanup
 step "update strict-integrity tests" python3 update/tests/test_strict.py
 step "update mode and self-update tests" python3 update/tests/test_mode.py
 step "update after-update tests" python3 update/tests/test_after.py

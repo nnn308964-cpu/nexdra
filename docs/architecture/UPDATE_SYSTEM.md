@@ -7,7 +7,8 @@ and `update/source.json`. User guide: [../UPDATES.md](../UPDATES.md).
 
 | Goal | Decision |
 |---|---|
-| Update the harness without git (git is not installed on Termux by default) | Download GitHub's snapshot (`zipball`) of an exact commit and compare file contents |
+| Give every install one update interface | `InstallationDetector` selects a validated Git engine for working trees and the existing snapshot engine for portable/standalone installs; unknown/conflicted roots fail closed |
+| Update without requiring Git on snapshot platforms | Download GitHub's snapshot (`zipball`) of an exact commit and compare file contents |
 | See what changed and apply exactly that | A three-way comparison of SHA-256 hashes: base, local, remote (the same idea as a git merge, without history) |
 | Never lose a user's files | Strict separation of ownership: system files vs user zones (below); everything the updater replaces is backed up first |
 | Stop users editing system files by accident | A written rule, `status`/`verify` that name modified files, conflicts that block, optional read-only protection |
@@ -15,8 +16,8 @@ and `update/source.json`. User guide: [../UPDATES.md](../UPDATES.md).
 | Be safe on a flaky phone | Staging, backup-then-change, a journal, rollback, automatic restore on failure, `recover` after a crash |
 | Not depend on the software being updated | The updater is one Python file with no imports from Nexdra; it can update itself (it is replaced last in the same pass; the running copy is already loaded) |
 
-Not chosen, on purpose: automatic background updates (the user decides when code on their machine changes); in-place `git pull`
-(needs git, overwrites silently); a binary diff format (a snapshot per commit is simple and verifiable, and the project is small);
+Not chosen, on purpose: automatic background updates (the user decides when code on their machine changes); unconstrained `git pull`
+(the Git engine fetches a configured upstream and permits only a clean fast-forward); a binary diff format (a snapshot per commit is simple and verifiable, and the project is small);
 trusting every snapshot by default (signatures are supported and, once a trusted key exists, mandatory; see below; the project has not published a signing key yet).
 
 ## Ownership: who may change what
@@ -45,6 +46,11 @@ makes that a rule, and `local/` gives users a place inside it.
 | `journal.json` | The plan being applied and its status (`applying`, `done`, `rolled_back`) |
 | `backups/<id>/` | `files/` (originals of every replaced or deleted file), `state-before.json`, `meta.json` (what was added) |
 | `cache/<sha>.zip` | The snapshot of the commit being applied; removed after success |
+| `cache/<sha>.zip.sha256` | SHA-256 integrity record required before cleanup may remove a cached archive |
+| `git-updates.json` | Git-engine transaction history, including compatible `at`, `from`, `to`, `changed`, and `changed_paths` fields |
+| `git-journal.json` | Git fast-forward or rollback intent and recovery state |
+| `cleanup-journal.json`, `cleanup.json` | Resumable cleanup operation and latest result report |
+| `cleanup-trash/` | Isolated old backup directory while an authorized recursive deletion is in progress |
 | `last_check.json` | The newest answer of `check` |
 | `lock` | A lock file (process id and time); stale locks from dead processes are cleared |
 
@@ -62,19 +68,41 @@ r != b and l != b and l != r conflict
 ```
 
 A file's identity is its hash **and, where the system has one, its executable bit** (`CHECK_MODE`). `modified`, `missing` and `conflict` are
-all *blockers*: `apply` refuses the whole update, before any write, when the plan contains any of them, and `blocked_message` names each kind
-and the four ways out (restore, move to `local/`/fork, `detach`, `--discard-changes`). With `--discard-changes` each blocker takes the
-new snapshot's content (modified and conflicting files are replaced, deleted files are written again), after being backed up. Files that
-exist only locally (`extra`) are listed but do not block unless they collide with a new upstream file.
+all *blockers*: snapshot `apply` refuses before any write when the plan contains any of them. For snapshot installs, `blocked_message` names
+the ways out (restore, move to `local/` or a fork, `detach`, or explicitly choose `--discard-changes`). That option replaces blockers with
+the new snapshot's content after backing them up. Git checkouts use separate clean-working-tree preflight rules and never accept
+`--discard-changes`; users must commit, move, or revert local changes themselves. Files that exist only locally (`extra`) are listed but do
+not block a snapshot unless they collide with a new upstream file.
 
 `make_plan` is a pure function over three dictionaries, so these rules are unit-tested without a disk.
 
-`apply` then runs: refuse if detached, a git checkout, or an unfinished journal -> take the lock -> resolve the source to an exact
+Snapshot `apply` then runs: refuse if detached, a Git checkout, or an unfinished journal -> take the lock -> resolve the source to an exact
 commit -> download (or use `--from-zip`) -> open the archive safely -> compute the plan against the **current** disk -> refuse downgrades
 -> handle conflicts per `--on-conflict` -> write the journal -> copy the originals of every file to be replaced or deleted into
 the backup -> write each new file to a temporary name and `os.replace` it into place (executable bit from the archive, read-only
 when protection is on) -> delete removed files and the folders they leave empty -> write the new state -> mark the journal `done` ->
-prune to the last 5 backups -> report what changed, whether a rebuild is needed, and the new CHANGELOG section.
+report what changed, whether a rebuild is needed, and the new CHANGELOG section. Only after post-update health checks succeed does cleanup
+prune verified cache entries and complete snapshot backups beyond retention.
+
+For Git installs, the router requires a real Nexdra working tree, clean index/worktree, named branch, HTTPS remote, and matching
+remote-tracking upstream. Under a shared install lock it fetches that upstream, refuses ahead/diverged histories and changes in the union of
+old/target user zones, then creates a restore ref under `refs/nexdra/update-backups/` and performs
+`git merge --ff-only --no-overwrite-ignore`. It verifies the target `VERSION`, release notes, ownership policy, distribution manifest when
+present, and the new updater self-test before completing the journal. Git commit signatures are not currently verified; this is disclosed in
+check/diff output. The Git backend never stashes, uses `reset --hard`, or invokes `git clean`.
+
+Git rollback writes an intent journal before changing the index/worktree, rechecks the branch and clean state under the lock, then uses
+`git reset --merge` to return to the previous update commit. Recovery either verifies/completes the rewind or restores the pre-rollback commit
+without overwriting conflicting local edits. The original update commit remains reachable from its restore ref. This avoids creating an
+updater rollback commit that would block later fast-forward updates.
+
+Post-update cleanup is deliberately narrower than distribution garbage collection. It considers only updater-owned cache entries and snapshot
+backup directories. Cache archives require a matching sidecar SHA-256; partial downloads younger than one hour are retained. Backup pruning
+requires valid sealed state and metadata, complete recorded contents, and hash/mode agreement for every rollback file. It keeps the configured
+1-50 valid backups (default 5), never removes updater-stage restore points, and never sweeps installed files, `.git`, user zones, unknown paths,
+modified/unsealed backups, or the final valid rollback copy. Deletions are journaled one item at a time; a backup moves atomically to
+`cleanup-trash/` before recursive removal. On interruption, the next cleanup resumes deletion of that already-approved, isolated item and
+reports it. `--dry-run` uses the same install lock and reports candidates/estimated bytes/exclusions without deleting or saving policy.
 
 Any exception after the journal is written calls the same code as `rollback`: restore from the backup, remove added files, restore
 `state-before.json`. A hard crash leaves the journal `applying`; every later `apply` refuses until `recover` runs the same rollback.
@@ -93,18 +121,19 @@ command-line flags. All fields are validated (`owner/name` shape, no `..` in ref
 shape) before use or before being saved. The token comes from an environment variable only; the redirect handler drops the
 `Authorization` header when GitHub redirects to another host.
 
-## Safety properties (each has a test in `update/tests/test_update.py`)
+## Safety properties (snapshot coverage in `update/tests/test_update.py`; Git routing and cleanup coverage in `update/tests/test_unified_cleanup.py`)
 
 * Files in user zones are never in any plan and are never deleted, even if absent from the new snapshot.
-* A locally edited, deleted or re-moded system file refuses the whole update unless `--discard-changes`, and then a backup exists.
-* The state record carries a checksum (`seal`) over the recorded files and the installed commit; an edited record is refused.
+* A locally edited, deleted or re-moded system file blocks a snapshot update unless the user explicitly chooses `--discard-changes`, after which a backup exists. Git updates refuse every dirty index or working tree; no stash, overwrite, or clean is attempted.
+* The state record and completed snapshot backup metadata carry checksums (`seal`); rollback verifies metadata and file hashes before restoring.
 * Unsafe archive paths, case collisions, links, oversize archives and snapshots without `VERSION` are refused before any write.
-* A write failure half-way restores every file; a killed process is repaired by `recover`.
-* One update at a time; no downgrade without the flag; git checkouts refused by default.
+* A write failure half-way restores every verified file; a killed process is repaired by `recover`. Snapshot apply estimates backup and staging space before writing, with a 16 MiB reserve.
+* One update/cache-cleanup operation at a time; no downgrade without the flag; Git updates are clean, verified fast-forwards only and refuse changed symlink or submodule targets.
 * New requests cannot start while an update replaces files (update mode), and a failed post-update check undoes the update.
 * An updater that fails its self-test, or whose hand-over fails, is rolled back; the old updater stays in charge.
 * The token is never stored; a wrong repository, a missing repository, a private repository without a token, rate limiting and an
   unreachable network each produce a specific message and change nothing.
+* Cleanup only removes recognized updater cache entries with valid integrity records and complete, sealed snapshot backups beyond retention; it retains the just-completed transaction and reports deletions resumed after interruption. It never infers stale distribution files from age or manifest absence.
 
 ## The explanation folder
 
@@ -130,6 +159,13 @@ After the files are written, and before the journal is closed, `health_check` ru
 new updater's self-test when the updater changed). A failure calls the same restore as `rollback`. On success the updater writes
 `pending.json` (`rebuild` when a file matched `rebuild_triggers`, `restart`), which `pending --ack` (called at every start of the CLI) uses to
 remind the person; a rebuild reminder clears when `target/release/nexdra-host` is newer than the update, a restart reminder at the next start.
+
+After verified successful updates, `Install.cleanup` runs under the install lock (Git reacquires it after its fast-forward). It writes an
+operation journal and report containing transaction/version/time, scanned/deleted/excluded counts, candidate and freed bytes, exclusion
+reasons, and failures. A cleanup failure is reported as `PARTIAL`; it does not roll back a previously verified update. Commands are
+`update cleanup --dry-run [--verbose]`, `update cleanup [--verbose]`, `update cleanup --status`, and `update cleanup --policy`. A requested
+`--keep-backups N` is persisted to `<config>/update.json` only for a real cleanup. `update cleanup` resumes an interrupted cleanup;
+`update recover` handles interrupted update/rollback journals.
 
 ## After the update
 

@@ -86,11 +86,17 @@ export function autoStartEnabled(cfgDir: string | null): boolean {
 }
 
 /** True when an update was installed at or after `sinceSec` (seconds since the epoch), judged from the updater's own history. */
+export function updateAppliedFromHistory(history: unknown, sinceSec: number): boolean {
+  if (!Array.isArray(history)) return false;
+  const last = history.at(-1) as { at?: unknown; stage?: unknown } | undefined;
+  const at = Number(last?.at);
+  return !!last && Number.isFinite(at) && at >= sinceSec && last.stage !== "updater";
+}
+
 export function updateAppliedSince(sinceSec: number, env: NodeJS.ProcessEnv = process.env): boolean {
   try {
     const r = runUpdate(["--json", "history"], env);
-    const last = (JSON.parse(r.text.split("\n").filter(Boolean).pop() ?? "{}").history ?? []).at(-1);
-    return !!last && Number(last.at) >= sinceSec && last.stage !== "updater";
+    return updateAppliedFromHistory(JSON.parse(r.text.split("\n").filter(Boolean).pop() ?? "{}").history, sinceSec);
   } catch {
     return false;
   }
