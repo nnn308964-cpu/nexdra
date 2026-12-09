@@ -55,6 +55,10 @@ fn home() -> Option<PathBuf> {
 }
 
 impl Tool for RequestAccessTool {
+    fn skill(&self) -> Option<nexdra_tool_runtime::catalog::ToolSkill> {
+        Some(nexdra_tool_runtime::catalog::ToolSkill { version: "1.0.0".into(), tool_version: "1.0.0".into(), body: include_str!("../skills/request_access.md").to_string() })
+    }
+
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }
@@ -137,7 +141,14 @@ fn describe(secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::*;
+
+    #[test]
+    fn the_tool_has_a_valid_skill() {
+        let engine = Arc::new(PermissionEngine::new(Arc::new(nexdra_kernel::event_bus::EventBus::new())));
+        let t = RequestAccessTool::new(engine, vec![]);
+        nexdra_tool_runtime::catalog::check_skill(t.spec(), &t.skill().expect("a skill")).unwrap();
+    }
 
     #[test]
     fn durations_are_shown_in_the_largest_whole_unit() {

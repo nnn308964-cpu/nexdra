@@ -84,6 +84,10 @@ pub fn topics(dir: &std::path::Path) -> Vec<String> {
 }
 
 impl Tool for HelpTool {
+    fn skill(&self) -> Option<nexdra_tool_runtime::catalog::ToolSkill> {
+        Some(nexdra_tool_runtime::catalog::ToolSkill { version: "1.0.0".into(), tool_version: "1.0.0".into(), body: include_str!("../skills/nexdra_help.md").to_string() })
+    }
+
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }
@@ -124,6 +128,13 @@ mod tests {
         for bad in ["", "../x", "a/b", "A", "-x", "a.b", "a b", "INDEX"] {
             assert!(!valid_topic(bad), "{}", bad);
         }
+    }
+
+    #[test]
+    fn the_tool_has_a_valid_skill() {
+        // Every registered tool must have one (the host test `every_builtin_tool_has_a_valid_skill` found this missing in CI).
+        let t = HelpTool::new();
+        nexdra_tool_runtime::catalog::check_skill(t.spec(), &t.skill().expect("a skill")).unwrap();
     }
 
     #[test]
