@@ -64,7 +64,7 @@ try:
     r = subprocess.run(base + ["--command", "drain", "--target", iid, "--yes"], capture_output=True, text=True, env=env)
     time.sleep(0.5)
     check("drain through the protocol: the real runtime reports state=draining", r.returncode == 0 and "state=draining" in open(rec).read(), r.stdout + r.stderr)
-    buf = b""; os.write(master, b"hello\r"); pump(1.5)
+    buf = b""; os.write(master, b"hello"); pump(0.3); os.write(master, b"\r"); pump(1.5)  # Enter is its own key press: text and a newline in one read are a paste, which never submits
     check("a draining runtime refuses new requests at its prompt", b"draining or in maintenance" in buf, buf.decode(errors="replace")[-300:])
     r = subprocess.run(base + ["--command", "resume", "--target", iid], capture_output=True, text=True, env=env)
     time.sleep(0.5)

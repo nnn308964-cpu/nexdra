@@ -1,7 +1,7 @@
 """Drives a command on a real pseudo-terminal: pty_drive.py STEPS_JSON -- cmd args...
 STEPS: [["send", text], ["expect", text, seconds], ["sleep", seconds]]. Prints the raw transcript to stdout,
 then the exit status on the last line as `EXIT <n>`. Exits 3 with a message on stderr when an expectation fails."""
-import json, os, pty, select, struct, sys, termios, fcntl, time
+import json, os, pty, re, select, struct, sys, termios, fcntl, time
 
 steps = json.loads(sys.argv[1])
 cmd = sys.argv[sys.argv.index("--") + 1:]
@@ -31,7 +31,15 @@ def pump(t):
 fail = None
 for st in steps:
     if st[0] == "send":
-        os.write(fd, st[1].encode())
+        # A person's Enter is its own key press; text and a newline arriving in one read are a paste, which never submits. So text
+        # followed by Enter is sent as the text, then the Enter, as a keyboard does. Anything else is written as it is.
+        m = re.match(r"^([^\r\n\x1b]{2,})([\r\n]+)$", st[1])
+        if m:
+            os.write(fd, m.group(1).encode())
+            pump(0.12)
+            os.write(fd, m.group(2).encode())
+        else:
+            os.write(fd, st[1].encode())
         pump(0.15)
     elif st[0] == "sleep":
         pump(st[1])
