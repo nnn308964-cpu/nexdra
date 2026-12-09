@@ -136,7 +136,7 @@ pub fn availability() -> Availability {
     static CACHE: OnceLock<Availability> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            if !cfg!(target_os = "linux") {
+            if !crate::platform_adapter::is_linux() {
                 return Availability::Unavailable(format!("the Bubblewrap sandbox is Linux only (this is {})", std::env::consts::OS));
             }
             let Some(exe) = crate::shell::find_on_path("bwrap") else {
@@ -272,11 +272,10 @@ mod tests {
     }
 
     /// Runs real commands in a real sandbox. Skipped (with a note) where Bubblewrap cannot run.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_real_sandbox_hides_home_blocks_writes_outside_the_workspace_and_cuts_the_network() {
         let Availability::Ready(exe) = availability() else {
-            eprintln!("skipped: bubblewrap is not usable here");
+            eprintln!("skipped: bubblewrap is not usable here (or this is not Linux)");
             return;
         };
         let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-sbx-{}", std::process::id()));

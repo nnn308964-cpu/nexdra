@@ -14,6 +14,11 @@ pub fn configure(cmd: &mut Command) {
 #[cfg(not(unix))]
 pub fn configure(_cmd: &mut Command) {}
 
+/// Whether this is Linux (the only platform with a Bubblewrap sandbox).
+pub fn is_linux() -> bool {
+    cfg!(target_os = "linux")
+}
+
 /// Kills the child's process group (children and grandchildren), then the child itself.
 pub fn kill_tree(child: &mut Child) {
     let pid = child.id();
