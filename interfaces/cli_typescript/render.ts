@@ -190,7 +190,9 @@ export function renderDiff(line: HostLine): string {
 export function renderResult(line: HostLine): string {
   const head = `session ${str(line.session_id)}: ${str(line.outcome)} after ${str(line.steps)} step(s), ${str(line.tokens)} tokens`;
   const detail = line.detail ? `\n  detail: ${str(line.detail)}` : "";
-  return `${head}${detail}\n\n${str(line.final_text)}`;
+  // The honest end state (COMPLETED_VERIFIED, COMPLETED_UNVERIFIED, PARTIALLY_COMPLETED, FAILED, CANCELLED): "done" is never shown without it.
+  const state = line.completion_state ? `\n  state: ${str(line.completion_state)}` : "";
+  return `${head}${state}${detail}\n\n${str(line.final_text)}`;
 }
 
 export function parseLine(raw: string): HostLine | null {

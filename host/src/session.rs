@@ -414,6 +414,8 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     let artifacts = nexdra_kernel::artifacts::ArtifactManager::open(&state_dir.join("artifacts"), bus.clone(), Default::default()).map_err(|e| e.to_string())?;
     nexdra_builtin_tools::register_all_with_artifacts(&exec, nexdra_builtin_tools::output::ArtifactTarget { manager: artifacts.clone(), session: session.clone() })?;
     nexdra_builtin_tools::register_acs(&exec, engine.clone())?;
+    // The agent can confirm a service it started (loopback only, read-only): a launched process is never proof that it works.
+    nexdra_builtin_tools::register_verify_service(&exec)?;
     // The explain pages (`docs/explain`): the agent reads how a feature works on demand through `nexdra_help`, instead of every feature
     // being described in its prompt. On by default when the pages are installed; `nexdra help-files off` or NEXDRA_HELP_FILES=0 removes it.
     {
@@ -1074,6 +1076,10 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         )
         .with("unverified_steps", Value::Arr(run.unverified_steps.iter().map(|s| Value::str(s)).collect()))
         .with(
+            "completion_state",
+            Value::str(completion_state(outcome, run.unverified_steps.is_empty() && run.plan_state.is_some(), run.steps.iter().any(|s| s.tool_calls.iter().any(|c| c.2 == "ok")))),
+        )
+        .with(
             "completion",
             Value::str(if !run.unverified_steps.is_empty() {
                 "unverified_steps"
@@ -1100,6 +1106,19 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         result = result.with("checkpoint_error", Value::str(&e));
     }
     Ok(result)
+}
+
+/// The honest end state of a task: COMPLETED_VERIFIED only when the run finished and its plan was verified; COMPLETED_UNVERIFIED when it
+/// finished without verification; PARTIALLY_COMPLETED when it stopped (budget, steps, deadline, model failure) after doing real work;
+/// FAILED when it stopped having done nothing; CANCELLED when the person stopped it. "Process started" never counts as verified.
+pub fn completion_state(outcome: &str, verified: bool, any_tool_ok: bool) -> &'static str {
+    match outcome {
+        "completed" if verified => "COMPLETED_VERIFIED",
+        "completed" => "COMPLETED_UNVERIFIED",
+        "cancelled" => "CANCELLED",
+        _ if any_tool_ok => "PARTIALLY_COMPLETED",
+        _ => "FAILED",
+    }
 }
 
 /// What the model is told about how permissions work for this run.
@@ -1236,5 +1255,21 @@ impl nexdra_builtin_tools::secrets_bridge::SecretSource for VaultSource {
     }
     fn values(&self) -> Vec<String> {
         self.0.aliases().iter().filter_map(|a| self.0.get(a)).map(|s| s.expose().to_string()).collect()
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::completion_state;
+
+    #[test]
+    fn the_end_state_is_honest_about_what_was_verified() {
+        assert_eq!(completion_state("completed", true, true), "COMPLETED_VERIFIED");
+        assert_eq!(completion_state("completed", false, true), "COMPLETED_UNVERIFIED", "finished but not verified");
+        assert_eq!(completion_state("cancelled", true, true), "CANCELLED");
+        assert_eq!(completion_state("max_steps", false, true), "PARTIALLY_COMPLETED");
+        assert_eq!(completion_state("deadline", false, true), "PARTIALLY_COMPLETED");
+        assert_eq!(completion_state("model_failed", false, false), "FAILED");
+        assert_eq!(completion_state("max_steps", true, false), "FAILED", "nothing ran, so nothing was done");
     }
 }

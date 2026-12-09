@@ -17,6 +17,7 @@ pub mod request_access;
 pub mod sandbox;
 pub mod secrets_bridge;
 pub mod shell;
+pub mod verify_service;
 pub mod write;
 
 use nexdra_kernel::json::{self, Value};
@@ -47,6 +48,11 @@ pub fn register_help(exec: &Executor) -> Result<(), String> {
 /// Registers `read_attachment` (long pasted texts, read in pieces). Set the folder and names with `attachment::set_store`.
 pub fn register_attachments(exec: &Executor) -> Result<(), String> {
     exec.register(Arc::new(attachment::ReadAttachmentTool::new()))
+}
+
+/// Registers `verify_service` (loopback-only check that a started service is running and answering).
+pub fn register_verify_service(exec: &Executor) -> Result<(), String> {
+    exec.register(Arc::new(verify_service::VerifyServiceTool::new()))
 }
 
 /// Registers `request_access`: how the agent asks the person to let isolated shell commands see a folder outside the workspace.
