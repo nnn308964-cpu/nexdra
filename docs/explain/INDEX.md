@@ -7,18 +7,24 @@ Sizes are estimates (about four characters per token), not measurements of any m
 |---|---|---|---|
 | [access](access.md) | How an isolated shell command is allowed to see the person's own folders, files and pictures, only with their yes. | nexdra access | 246 |
 | [acs-styles](acs-styles.md) | Named presets of the permission policy: standard, strict, read-only, edit, review, turbo, unattended. | nexdra acs | 268 |
+| [acs](acs.md) | The Autonomous Capability System: how you obtain capabilities, and how the person controls them. | nexdra acs | 194 |
 | [credentials](credentials.md) | Stored provider keys can be kept encrypted instead of in a plaintext file. | nexdra config | 138 |
 | [doctor](doctor.md) | A read-only health check of the running system, with the command that fixes each problem. | nexdra doctor | 134 |
+| [features](features.md) | Installable feature packages (tools, skills, workflows) with dependency checks and rollback. | nexdra features | 180 |
+| [hooks](hooks.md) | Hooks that extensions add around tool calls and session events, and how to switch one off. | nexdra hooks | 135 |
 | [limits](limits.md) | How many model requests may run per minute and at once, overall and per provider. | nexdra limits | 126 |
 | [network-guard](network-guard.md) | Provider requests refuse unsafe destinations and never leak a key through a redirect. | none (automatic; nexdra doctor shows the sandbox and key state) | 159 |
+| [network-settings](network-settings.md) | Timeouts, retries and continuation of model requests. | nexdra network | 142 |
 | [pending](pending.md) | When nobody can be asked, a request for folder access waits for the person instead of being lost. | nexdra pending | 165 |
 | [preset](preset.md) | The permission mode a project folder starts in. | nexdra preset | 108 |
 | [redaction](redaction.md) | Credentials are removed from saved conversations, and an old save can be cleaned. | nexdra redact-saved | 148 |
 | [resume](resume.md) | After a crash, a plan step that was in progress is checked before it is repeated. | none (automatic) | 125 |
 | [rollback](rollback.md) | Undo the files a request changed, including what shell commands changed. | nexdra rollback | 152 |
+| [rules](rules.md) | Allow, prompt and deny rules the person writes; a deny always wins. | nexdra rules | 170 |
 | [sandbox](sandbox.md) | Optional isolation for shell commands: read-only filesystem, hidden home, writable workspace only, no network. | nexdra sandbox | 260 |
 | [secrets](secrets.md) | Use a stored secret in a shell command without ever seeing its value. | nexdra secrets | 192 |
+| [sessions](sessions.md) | Listing saved sessions and conversations, and showing one as messages. | nexdra sessions | 129 |
 | [storage](storage.md) | What uses the state directory, and an optional retention policy that removes old saved data. | nexdra storage | 168 |
 | [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 121 |
 
-All pages together: about 2510 tokens; this index: about 548 tokens.
+All pages together: about 3460 tokens; this index: about 743 tokens.

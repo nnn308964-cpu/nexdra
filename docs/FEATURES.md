@@ -49,7 +49,7 @@ terminal. Platform verification is described in [TEST_REPORT.md](../TEST_REPORT.
 | `{{secret:NAME}}` in shell commands, hidden `nexdra secrets set`, secret values removed from shell output | Tested (unit tests, including values cut across output chunks); the end-to-end shell test is Unix only and ran only in CI; the vault does not open on Windows | SECURITY.md |
 | Permission styles (`nexdra acs style`) | Tested (unit tests on Windows, including the audit chain); presets of the policy, not new engine modes | COMMANDS.md |
 | Pending requests (`nexdra pending`, `/pending`) | Tested (unit tests, a real-executor test and the commands through the real binary, on Windows); only folder-access requests are queued | COMMANDS.md |
-| Explain files and the `nexdra_help` tool | Tested (unit tests, a real-executor test, the check script, on Windows); not run in a real session with a model; pages cover only the newest features | docs/explain/INDEX.md |
+| Explain files and the `nexdra_help` tool | Tested (unit tests, a real-executor test, the check script, on Windows); not run in a real session with a model; pages cover about two dozen features, not all | docs/explain/INDEX.md |
 | Resume check for a step that was in flight when a run stopped | Tested (controller unit tests and an agent-loop test with a scripted model, run on Windows); one refusal, not proof | ARCHITECTURE.md |
 | `nexdra config encrypt-credentials` (provider keys encrypted at rest) | Opt-in; unit test Unix only, ran in CI; not available on Windows | SECURITY.md |
 | `nexdra preset` / `/preset` (permission mode per project) | Tested (unit tests and the command through the real binary on Windows); its effect on a real session was not run | COMMANDS.md |
