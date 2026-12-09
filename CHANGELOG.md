@@ -28,6 +28,7 @@ development and are kept as history; statements in them describe the state at th
 - **Pending requests** (`capabilities/builtin_tools/src/pending.rs`, `nexdra pending`, `/pending`): `request_access` with nobody to ask is queued instead of lost. Nothing takes effect until the person approves it; one by one (no approve-all), 24-hour expiry, at most 20, audited; `nexdra doctor` and the session start say when some wait.
 - **Permission styles** (`host/src/acs_styles.rs`, `nexdra acs style`): seven named presets of the ACS policy (standard, strict, read-only, edit, review, turbo, unattended), applied through the same audited path as `acs policy`. Presets of existing settings, not new engine modes; nothing above YELLOW risk is ever automatic.
 - **CI: Windows host build and an ARM64 Linux job.** The Windows CLI-test job now builds the host (it used to fail on every host-dependent test with "host not found"); a new informational job runs the full `scripts/check.sh` on `ubuntu-24.04-arm`. Both are `continue-on-error`; their first results are on the Actions page.
+- **Permission style from the conversation** (`interfaces/cli_typescript/repl.ts`): a typed whole line such as "switch to strict mode" is recognised by fixed rules in the interface (no model), confirmed by typing `yes` after the style's meaning and warning are shown, and never sent to the model.
 - Verified: see the section "Unreleased changes after 0.16.0" in TEST_REPORT.md.
 
 ## 0.16.0 Alpha

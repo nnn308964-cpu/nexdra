@@ -586,3 +586,51 @@ test("every management command of the command line is also a slash command, and 
   await handleLine(s, deps, "/limits show");
   assert.match(f.screen.lines().join("\n"), /max_wait_s/);
 });
+
+test("recognizeStyleRequest: only a whole line that asks for a style is a request; a longer sentence is an ordinary message", async () => {
+  const { recognizeStyleRequest } = await import("../repl.ts");
+  for (const [line, want] of [["switch to strict mode", "strict"], ["Switch to Read Only mode.", "read-only"], ["use turbo", "turbo"], ["please set permissions to review", "review"], ["change to the edit style", "edit"], ["go unattended", "unattended"], ["set the permissions to standard!", "standard"]] as const) {
+    assert.equal(recognizeStyleRequest(line), want, line);
+  }
+  for (const line of ["", "strict", "explain what switch to strict mode does", "switch to strict mode and then delete everything", "switch to strict mode\nrm -rf /", "use the turbo encabulator", "switch to yolo mode", "x".repeat(200)]) {
+    assert.equal(recognizeStyleRequest(line), null, JSON.stringify(line));
+  }
+});
+
+test("a style change typed in the conversation is confirmed by the person, never sent to the model, and changes nothing unless they type yes", async () => {
+  const t = setup((args) => {
+    if (args[0] === "acs" && args.length <= 3) return ok({ type: "acs_style", styles: [{ style: "turbo", summary: "fast and automatic", warning: "commands are not isolated without the sandbox" }, { style: "strict", summary: "everything asks" }] });
+    if (args[0] === "acs" && args[3] === "--reason") return ok({ type: "acs_style_changed" });
+    if (args[0] === "model") return ok({ type: "model", provider: "g", model: "m" }); // a model is selected, so an ordinary message reaches it
+    return ok({ type: "x" });
+  });
+  // 1. the card is shown, a wrong answer cancels, and the model was never contacted
+  await t.type("switch to turbo mode");
+  await t.type("\r");
+  // The terminal emulator wraps at 80 columns, so compare without whitespace.
+  const flat = () => t.screen.lines().join("").replace(/\s+/g, "");
+  assert.ok(flat().includes('Changethepermissionstyleto"turbo"?'));
+  assert.ok(flat().includes("commandsarenotisolatedwithoutthesandbox"), "the warning of the style is shown before the person decides");
+  assert.ok(flat().includes("nothingwassenttoit"));
+  await t.type("y");
+  await t.type("\r");
+  assert.equal(t.sessions.length, 0, "no request reached the model");
+  assert.equal(t.calls.filter((c) => c.args.includes("--reason")).length, 0, "'y' is not 'yes': nothing was changed");
+  assert.ok(flat().includes("Cancelled:thepermissionstylewasnotchanged"));
+  // 2. the whole word yes applies it, with a reason that says where it came from
+  await t.type("use strict style");
+  await t.type("\r");
+  await t.type("yes");
+  await t.type("\r");
+  const change = t.calls.filter((c) => c.args[0] === "acs" && c.args.includes("--reason"));
+  assert.equal(change.length, 1);
+  assert.deepEqual(change[0].args.slice(0, 6), ["acs", "style", "--to", "strict", "--reason", "requested by you in the conversation"]);
+  assert.equal(t.sessions.length, 0);
+  // 3. a sentence that only mentions it is an ordinary message for the model
+  await t.type("explain what switch to strict mode does");
+  await t.type("\r");
+  assert.equal(t.sessions.length, 1, "an ordinary sentence goes to the model");
+  await t.type("/exit");
+  await t.type("\r");
+  assert.equal(await t.done, 0);
+});

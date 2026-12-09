@@ -1244,12 +1244,48 @@ export async function conversationsCommand(s: ReplState, d: Deps): Promise<void>
 }
 
 /** Runs one input line. Returns false when the REPL should end. */
+const STYLE_NAMES = ["standard", "strict", "read-only", "edit", "review", "turbo", "unattended"];
+
+/**
+ * Recognises, in the PERSON's own typed line and by fixed rules (no model is involved), a request to change the permission style:
+ * "switch to strict mode", "use read only style", "set permissions to turbo". The whole line must be such a request; a longer sentence
+ * that merely contains the words is an ordinary message. Only text the person typed reaches this function, so nothing a model, a tool
+ * or a file says can trigger it. Returns the style name or null.
+ */
+export function recognizeStyleRequest(line: string): string | null {
+  if (line.includes("\n") || line.length > 80) return null;
+  const m = /^(?:please\s+)?(?:switch|change|set|go|use)\s+(?:to\s+)?(?:the\s+)?(?:permissions?\s+(?:to\s+)?(?:the\s+)?)?(standard|strict|read[- ]only|edit|review|turbo|unattended)(?:\s+(?:mode|style|permissions?))?\s*[.!]?$/i.exec(line.trim());
+  if (!m) return null;
+  const name = m[1].toLowerCase().replace(/\s+/g, "-");
+  return STYLE_NAMES.includes(name) ? name : null;
+}
+
+/** The host-drawn confirmation for a style change: shows what the style means and needs the whole word "yes" typed. Nothing is sent to the model. */
+async function styleRequest(s: ReplState, d: Deps, style: string): Promise<void> {
+  const listed = d.hostCall(["acs", "style", ...cfg(s)]);
+  const row = arr(listed.line?.styles).find((x) => x.style === style);
+  say(s, `Change the permission style to "${style}"?`);
+  if (row) say(s, `  ${String(row.summary)}`);
+  if (row?.warning) say(s, `  Warning: ${String(row.warning)}`);
+  say(s, "  This is your decision, not the model's: nothing was sent to it. Type yes to confirm; anything else cancels.");
+  const answer = await ask(s, "confirm> ");
+  if (answer === null || answer.toLowerCase() !== "yes") return say(s, "Cancelled: the permission style was not changed.");
+  const r = d.hostCall(["acs", "style", "--to", style, "--reason", "requested by you in the conversation", ...cfg(s)]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  say(s, `Permission style is now "${style}". A running session picks it up before its next decision.`);
+}
+
 export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<boolean> {
   const line = raw.trim();
   if (!line) return true;
   s.history.push(line);
   if (s.historyFile) appendHistory(s.historyFile, line, s.history);
   if (!line.startsWith("/")) {
+    const style = recognizeStyleRequest(line);
+    if (style) {
+      await styleRequest(s, d, style);
+      return true;
+    }
     await chat(s, d, line);
     return true;
   }
