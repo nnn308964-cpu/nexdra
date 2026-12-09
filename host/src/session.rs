@@ -127,6 +127,8 @@ pub struct RunOptions {
     pub summarize: bool,
     /// Names of attachments (long pasted texts the interface saved in `<state>/attachments`) sent with this request.
     pub attachments: Vec<String>,
+    /// The person allowed this run to change Nexdra's own system files (`--allow-system-edit` or NEXDRA_ALLOW_SYSTEM_EDIT=1). Never set by a tool.
+    pub allow_system_edit: bool,
 }
 
 fn ev(bus: &EventBus, t: &str, p: Value) {
@@ -239,6 +241,15 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // only by exact command match, everything else goes to the user.
     let engine = Arc::new(PermissionEngine::new(bus.clone()));
     engine.protect_path(&state_dir)?;
+    // Nexdra's own system files (the installation, as the update ownership profile defines it) can be read but not changed, unless the
+    // person authorized it for this run. The agent cannot tell a project file from a system file by name; the profile can.
+    if let Some(sys) = crate::system_files::SystemFiles::load(&o.repo_root, &o.workspace) {
+        if o.allow_system_edit {
+            eprintln!("note: this run may change Nexdra's own system files (the person allowed it with --allow-system-edit)");
+        } else {
+            engine.set_write_guard(Some(crate::system_files::guard(sys)));
+        }
+    }
     // Policy rules: every rule carries its reason. A broken rules file never leaves the engine without rules
     // (the last valid copy, then the built-in defaults, are used) and the problem is reported, not hidden.
     let rules_dir = UserConfig::locate(o.config_dir.as_deref()).map(|c| c.dir).unwrap_or_else(|_| state_dir.join("config"));

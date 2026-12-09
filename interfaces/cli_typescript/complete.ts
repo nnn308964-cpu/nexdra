@@ -164,7 +164,7 @@ registerCompletion("/preset", { subcommands: sub([["show", "this project's mode"
 registerCompletion("/pending", { subcommands: sub([["list", "requests waiting for you"], ["approve", "approve one: approve ID"], ["reject", "reject one: reject ID"], ["clear", "reject all"]]) });
 registerCompletion("/help-files", { subcommands: sub([["show", "the pages and their sizes"], ["on", "let the agent read them"], ["off", "stop that"]]) });
 
-registerCompletion("/workspace", { subcommands: sub([["status", "this workspace: identity, files, what the agent created"], ["list", "every workspace Nexdra has worked in"], ["files", "files the agent created or changed, with their owner"], ["switch", "work in another folder: switch PATH"]]) });
+registerCompletion("/workspace", { subcommands: sub([["status", "this workspace: identity, files, what the agent created"], ["list", "every workspace Nexdra has worked in"], ["files", "files the agent created or changed, with their owner"], ["explain", "who owns a file and whether the agent may change it: explain PATH"], ["switch", "work in another folder: switch PATH"]]) });
 
 /** Commands that take no arguments, or only free text, declared on purpose so a new command cannot be forgotten. */
 const NO_COMPLETION = new Map<string, string>([

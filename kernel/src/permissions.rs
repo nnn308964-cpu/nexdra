@@ -802,10 +802,15 @@ struct Decided {
     missing: Vec<Category>,
 }
 
+/// Decides whether a path may be CHANGED at all: `Some(reason)` refuses writes and deletes there (reading is unaffected).
+pub type WriteGuard = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
 pub struct PermissionEngine {
     bus: Arc<EventBus>,
     approver: Mutex<Option<Approver>>,
     protected: Mutex<Vec<PathBuf>>,
+    /// Files that may be read but never changed (Nexdra's own system files), unless the person started the run with explicit authorization.
+    write_guard: Mutex<Option<WriteGuard>>,
     rules: Mutex<RulesState>,
     /// Principals whose requests the rules do not see (the host's own launcher, trusted by exact command match).
     rules_exempt: Mutex<Vec<String>>,
@@ -853,6 +858,7 @@ impl PermissionEngine {
             bus,
             approver: Mutex::new(None),
             protected: Mutex::new(Vec::new()),
+            write_guard: Mutex::new(None),
             rules: Mutex::new(RulesState { set: Arc::new(RuleSet::default()), allow_relax: false }),
             rules_exempt: Mutex::new(Vec::new()),
             auto_acquire: std::sync::atomic::AtomicBool::new(false),
@@ -875,6 +881,17 @@ impl PermissionEngine {
         let c = std::fs::canonicalize(path).map_err(|e| format!("cannot protect '{}': {}", path.display(), e))?;
         lock(&self.protected).push(c);
         Ok(())
+    }
+
+    /// Installs (or removes) the guard that keeps system files from being written or deleted. Set by the host; no tool can change it.
+    pub fn set_write_guard(&self, g: Option<WriteGuard>) {
+        *lock(&self.write_guard) = g;
+    }
+
+    /// Why a write or delete at `resolved` is refused, if it is.
+    pub fn write_refusal(&self, resolved: &Path) -> Option<String> {
+        let g = lock(&self.write_guard).clone();
+        g.and_then(|f| f(resolved))
     }
 
     fn is_protected(&self, resolved: &Path) -> bool {
@@ -1537,6 +1554,9 @@ impl PermissionEngine {
                 Err(e) => return deny(DenialKind::Invariant, e, false),
                 Ok(r) if !within(&r, roots) => return deny(DenialKind::Invariant, format!("the path is outside the authorized roots for {}", category.name()), false),
                 Ok(r) if self.is_protected(&r) => return deny(DenialKind::Invariant, "that path is protected runtime storage".into(), false),
+                Ok(r) if matches!(category, Category::Write | Category::Delete) && self.write_refusal(&r).is_some() => {
+                    return deny(DenialKind::Invariant, self.write_refusal(&r).unwrap_or_default(), false)
+                }
                 Ok(r) if is_sensitive_path(&r) => return deny(DenialKind::Invariant, "a sensitive file cannot be delegated".into(), true),
                 Ok(r) => ScopeSpec::Path(r),
             },
@@ -1720,6 +1740,11 @@ impl PermissionEngine {
         if self.is_protected(&resolved) {
             return (Decision::Deny("path is protected runtime storage; use an artifact reference".into()), t, None, category);
         }
+        if writing {
+            if let Some(why) = self.write_refusal(&resolved) {
+                return (Decision::Deny(why), t, None, category);
+            }
+        }
         if is_sensitive_path(&resolved) {
             if !p.has(Category::AccessSecret) {
                 return (Decision::Deny("sensitive path requires ACCESS_SECRET".into()), t, None, Category::AccessSecret);
@@ -1778,6 +1803,9 @@ impl PermissionEngine {
             match resolve_path(Path::new(arg), &resolved_cwd) {
                 Ok(r) if self.is_protected(&r) => {
                     decision = decision.combine(Decision::Deny("command touches protected runtime storage; use an artifact reference".into()));
+                }
+                Ok(r) if (a.implied.contains(&Category::Write) || a.implied.contains(&Category::Delete)) && self.write_refusal(&r).is_some() => {
+                    decision = decision.combine(Decision::Deny(self.write_refusal(&r).unwrap_or_default()));
                 }
                 Ok(r) if within(&r, p.roots()) && !is_sensitive_path(&r) => {}
                 _ => {
@@ -2527,5 +2555,17 @@ mod tests {
         assert_eq!(evs.len(), 3);
         let decisions: Vec<&str> = evs.iter().map(|e| e.payload.get("decision").and_then(|v| v.as_str()).unwrap()).collect();
         assert_eq!(decisions, vec!["allow", "deny", "deny"]);
+    }
+
+    #[test]
+    fn the_write_guard_refuses_changes_and_can_be_removed_only_by_the_host() {
+        let bus = Arc::new(EventBus::new());
+        let e = PermissionEngine::new(bus);
+        assert!(e.write_refusal(Path::new("/x/VERSION")).is_none(), "no guard: nothing refused");
+        e.set_write_guard(Some(Arc::new(|p: &Path| if p.ends_with("VERSION") { Some("system file".to_string()) } else { None })));
+        assert_eq!(e.write_refusal(Path::new("/x/VERSION")).as_deref(), Some("system file"));
+        assert!(e.write_refusal(Path::new("/x/notes.txt")).is_none());
+        e.set_write_guard(None);
+        assert!(e.write_refusal(Path::new("/x/VERSION")).is_none());
     }
 }

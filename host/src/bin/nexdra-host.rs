@@ -537,6 +537,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             "no-model-ranking",
             "no-model-assist",
             "allow-unsigned",
+            "allow-system-edit",
             "approve",
             "color",
             "unicode",
@@ -648,6 +649,7 @@ fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) 
         python: nexdra_host::pyfind::find_python(args.get("python")),
         allow_test_providers: args.flag("allow-test-providers"),
         summarize: false,
+        allow_system_edit: nexdra_host::system_files::edit_allowed(args.flag("allow-system-edit"), std::env::var("NEXDRA_ALLOW_SYSTEM_EDIT").ok().as_deref()),
         attachments: args.get("attachments").map(|s| s.split(',').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
     };
     Ok(opts)
@@ -1127,20 +1129,40 @@ fn real_main() -> Result<(), String> {
             if let Ok(c) = UserConfig::locate(args.get("config")) {
                 protected.push(c.dir().to_path_buf());
             }
-            if let Some(r) = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root) {
-                protected.push(r);
-            }
+            // The installation is not refused as a workspace (Nexdra can be developed with Nexdra): its system files are guarded instead.
             let root = PathBuf::from(args.get("workspace").unwrap_or("."));
             let v = match sub {
-                "status" | "" => wm::status(&state, &root, &protected)?,
+                "status" | "" => {
+                    let repo = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
+                    let sys = repo.as_deref().and_then(|r| nexdra_host::system_files::SystemFiles::load(r, &root));
+                    wm::status(&state, &root, &protected)?.with(
+                        "system_files",
+                        match sys {
+                            Some(s) if root.canonicalize().map(|w| s.root.starts_with(&w)).unwrap_or(false) => {
+                                Value::str(if nexdra_host::system_files::edit_allowed(false, std::env::var("NEXDRA_ALLOW_SYSTEM_EDIT").ok().as_deref()) {
+                                    "present, edits allowed by the person"
+                                } else {
+                                    "present, protected (read only)"
+                                })
+                            }
+                            _ => Value::str("none in this workspace"),
+                        },
+                    )
+                }
                 "files" => wm::files(&state, &root, &protected)?,
                 "register" => wm::register(&state, &root, args.get("conversation"), &protected)?.with("type", Value::str("workspace_registered")),
+                "explain" => {
+                    let target = args.get("path").ok_or("--path is required")?;
+                    let repo = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
+                    let sys = repo.as_deref().and_then(|r| nexdra_host::system_files::SystemFiles::load(r, &root));
+                    wm::classify(&state, &root, sys.as_ref(), Path::new(target), &protected)?
+                }
                 "list" => Value::obj().with("type", Value::str("workspaces")).with("workspaces", Value::Arr(wm::list(&state))),
                 "for" => {
                     let c = args.get("conversation").ok_or("--conversation is required")?;
                     wm::for_conversation(&state, c).unwrap_or_else(|| Value::obj().with("workspace_id", Value::Null)).with("type", Value::str("workspace_for"))
                 }
-                other => return Err(format!("unknown workspace command '{}': use status, list, files, register or for", other)),
+                other => return Err(format!("unknown workspace command '{}': use status, list, files, explain, register or for", other)),
             };
             out(&v);
             Ok(())

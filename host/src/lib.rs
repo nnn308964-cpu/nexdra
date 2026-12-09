@@ -35,6 +35,7 @@ pub mod rules_admin;
 pub mod session;
 pub mod smalltalk;
 pub mod storage;
+pub mod system_files;
 pub mod trust;
 pub mod userconfig;
 pub mod usermem_cmd;

@@ -11,7 +11,8 @@
 //! What it does NOT do (so nothing here is claimed that is not enforced): it does not enforce boundaries. The permission engine does
 //! (roots, protected storage, the sandbox); this module only records identity and provenance. Shell commands that create files are
 //! journaled by the same snapshot mechanism, so they are included; files changed outside what the journal can see are not.
-//! The system workspace (the installation, the state and the configuration folders) can never be registered as a project.
+//! The state and configuration folders can never be registered as a project. The installation can (Nexdra can be developed with Nexdra),
+//! but its system files are guarded by the permission engine (see system_files.rs): readable, not changeable without the person's say-so.
 
 use crate::persist;
 use nexdra_kernel::checksum::sha256_hex;
@@ -224,6 +225,49 @@ pub fn status(state: &Path, root: &Path, protected: &[PathBuf]) -> Result<Value,
         .with("note", Value::str("Ownership is recorded from what the agent wrote (the rollback journal). Files not listed under `workspace files` are yours: Nexdra has not changed them.")))
 }
 
+/// Who owns `path` and whether the agent may change it: `system` (Nexdra's own file, from the update ownership profile), `agent`
+/// (recorded as created by the agent), `user` (inside the workspace, not created by the agent), or `external` (outside the workspace).
+pub fn classify(state: &Path, root: &Path, sys: Option<&crate::system_files::SystemFiles>, path: &Path, protected: &[PathBuf]) -> Result<Value, String> {
+    let rec = register(state, root, None, protected)?;
+    let id = s(&rec, "workspace_id");
+    let root_c = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let abs = if path.is_absolute() { path.to_path_buf() } else { root_c.join(path) };
+    // resolve what exists (symbolic links included) so a link cannot hide a system file
+    let mut existing = abs.clone();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        match (existing.file_name().map(|n| n.to_os_string()), existing.parent().map(|p| p.to_path_buf())) {
+            (Some(n), Some(p)) => {
+                tail.push(n);
+                existing = p;
+            }
+            _ => break,
+        }
+    }
+    let mut resolved = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for n in tail.iter().rev() {
+        resolved.push(n);
+    }
+    let rel = resolved.strip_prefix(&root_c).ok().map(|r| r.to_string_lossy().replace('\\', "/"));
+    let (owner, may_modify, why) = if sys.map(|x| x.is_system(&resolved)).unwrap_or(false) {
+        ("system", false, "a Nexdra system file: it can be read, not changed, unless the person starts the run with --allow-system-edit")
+    } else if let Some(rel) = &rel {
+        if load_files(state, &id).get(rel).map(|v| s(v, "origin") == "agent").unwrap_or(false) {
+            ("agent", true, "created by the agent")
+        } else {
+            ("user", true, "in the workspace and not created by the agent: the person's file; change it only for the task and keep the rest")
+        }
+    } else {
+        ("external", false, "outside the workspace: only reachable through a granted capability")
+    };
+    Ok(Value::obj()
+        .with("type", Value::str("workspace_explain"))
+        .with("path", Value::str(&plain(&resolved)))
+        .with("owner", Value::str(owner))
+        .with("may_modify", Value::Bool(may_modify))
+        .with("reason", Value::str(why)))
+}
+
 /// What `workspace files` shows: every file the agent created or changed, with its owner.
 pub fn files(state: &Path, root: &Path, protected: &[PathBuf]) -> Result<Value, String> {
     let rec = register(state, root, None, protected)?;
@@ -329,5 +373,43 @@ mod tests {
         assert_eq!(row("README.md").get("agent_edits").and_then(|x| x.as_i64()), Some(2));
         let st = status(&state, &root, &[]).unwrap();
         assert_eq!((st.get("created_by_agent").and_then(|x| x.as_i64()), st.get("yours_edited_by_agent").and_then(|x| x.as_i64())), (Some(1), Some(1)));
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+    use crate::system_files::SystemFiles;
+
+    #[test]
+    fn explain_tells_system_agent_user_and_external_apart_and_a_link_cannot_hide_a_system_file() {
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-wsx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (install, state, outside) = (base.join("install"), base.join("state"), base.join("outside"));
+        for d in [install.join("update"), install.join("local"), state.clone(), outside.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(install.join("VERSION"), "1\n").unwrap();
+        std::fs::write(install.join("update").join("ownership.json"), r#"{"user_zones":["local/**"]}"#).unwrap();
+        std::fs::write(install.join("host.rs"), "x").unwrap();
+        std::fs::write(install.join("local").join("mine.txt"), "x").unwrap();
+        std::fs::write(outside.join("o.txt"), "x").unwrap();
+        // the workspace is the installation itself (developing Nexdra with Nexdra)
+        let sys = SystemFiles::load(&install, &install).unwrap();
+        let rec = register(&state, &install, None, &[state.clone()]).unwrap();
+        let id = s(&rec, "workspace_id");
+        let rootc = std::fs::canonicalize(&install).unwrap();
+        record_run(&state, &id, &install, "s1", &[Value::obj().with("path", Value::str(&rootc.join("local").join("made.txt").display().to_string())).with("created", Value::Bool(true))]).unwrap();
+        let who = |p: &Path| {
+            let v = classify(&state, &install, Some(&sys), p, &[state.clone()]).unwrap();
+            (s(&v, "owner"), v.get("may_modify").and_then(|b| b.as_bool()).unwrap())
+        };
+        assert_eq!(who(Path::new("host.rs")), ("system".to_string(), false));
+        assert_eq!(who(Path::new("VERSION")), ("system".to_string(), false));
+        assert_eq!(who(Path::new("brand-new-file.rs")), ("system".to_string(), false), "a new file in the system area is system territory too");
+        assert_eq!(who(Path::new("local/mine.txt")), ("user".to_string(), true));
+        assert_eq!(who(Path::new("local/made.txt")), ("agent".to_string(), true));
+        assert_eq!(who(&outside.join("o.txt")), ("external".to_string(), false));
+        assert_eq!(who(Path::new("local/../host.rs")), ("system".to_string(), false), "a .. cannot step around it");
     }
 }

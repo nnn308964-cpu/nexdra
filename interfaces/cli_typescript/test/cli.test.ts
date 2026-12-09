@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -360,4 +360,45 @@ test("workspace manager: a run gives its folder a stable identity, records what 
   const bad = spawnSync("node", [cli, "workspace", "status", "--workspace", f.state, "--state", f.state], { encoding: "utf8" });
   assert.notEqual(bad.status, 0);
   assert.match(bad.stdout + bad.stderr, /part of Nexdra itself/);
+});
+
+test("system files: Nexdra's own files can be read but not changed by the agent unless the person says so; the person's files are not affected", () => {
+  const repo = resolve(here, "..", "..", "..");
+  const probe = join(repo, "nexdra-guard-probe.tmp");
+  const version = readFileSync(join(repo, "VERSION"), "utf8");
+  const script = (path: string) =>
+    JSON.stringify([
+      { tool_calls: [{ id: "t1", name: "write", arguments: { path, operation: "create", content: "x" } }], finish_reason: "tool_calls" },
+      { tool_calls: [{ id: "t2", name: "write", arguments: { path: "VERSION", operation: "overwrite", content: "9.9.9\n" } }], finish_reason: "tool_calls" },
+      { text: "done", finish_reason: "stop" },
+    ]);
+  const go = (extra: string[]) => {
+    const f = setup(script("nexdra-guard-probe.tmp"));
+    return spawnSync("node", [cli, "run", "edit", "--workspace", repo, "--state", f.state, "--providers", f.providers, "--register", "scripted/m", "--allow-test-providers", "--permission-mode", "traditional", "--allow", "READ,WRITE", "--no-plan", "--all-tools", ...extra], {
+      env: { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg"), NEXDRA_HOME: repo },
+      encoding: "utf8",
+      input: "",
+      timeout: 90_000,
+    });
+  };
+  try {
+    const refused = go([]);
+    assert.ok(!existsSync(probe), "a new file in the system area is refused too");
+    assert.equal(readFileSync(join(repo, "VERSION"), "utf8"), version, "VERSION is untouched");
+    assert.match(refused.stdout + refused.stderr, /Nexdra system file/);
+    assert.match(refused.stdout + refused.stderr, /--allow-system-edit/, "the refusal tells how the person can allow it");
+    // with the person's authorization the first write goes through (the second, to VERSION, is not repeated here to keep the repository intact)
+    const f = setup(JSON.stringify([{ tool_calls: [{ id: "t1", name: "write", arguments: { path: "nexdra-guard-probe.tmp", operation: "create", content: "x" } }], finish_reason: "tool_calls" }, { text: "done", finish_reason: "stop" }]));
+    const allowed = spawnSync("node", [cli, "run", "edit", "--workspace", repo, "--state", f.state, "--providers", f.providers, "--register", "scripted/m", "--allow-test-providers", "--permission-mode", "traditional", "--allow", "READ,WRITE", "--no-plan", "--all-tools", "--allow-system-edit"], {
+      env: { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg"), NEXDRA_HOME: repo },
+      encoding: "utf8",
+      input: "",
+      timeout: 90_000,
+    });
+    assert.equal(allowed.status, 0, allowed.stderr + allowed.stdout);
+    assert.ok(existsSync(probe), "with --allow-system-edit the write is allowed");
+  } finally {
+    rmSync(probe, { force: true });
+    writeFileSync(join(repo, "VERSION"), version);
+  }
 });

@@ -365,6 +365,7 @@ export function workspaceSlash(s: ReplState, d: Deps, arg: string): void {
   if (!sub || sub === "status") return cliCommand(s, "workspace", ["status", ...here].map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(" "));
   if (sub === "list") return cliCommand(s, "workspace", "list");
   if (sub === "files") return cliCommand(s, "workspace", `files --workspace "${s.workspace}"`);
+  if (sub === "explain") return rest.length ? cliCommand(s, "workspace", `explain "${rest.join(" ")}" --workspace "${s.workspace}"`) : say(s, "Usage: /workspace explain PATH   (who owns the file and whether the agent may change it)");
   if (sub === "switch" || sub === "open") {
     const target = rest.join(" ");
     if (!target) return say(s, "Usage: /workspace switch PATH   (the folder must exist and must not be part of Nexdra itself)");

@@ -86,7 +86,7 @@ function printLine(l: unknown): void {
 }
 
 type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
-const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned"]);
+const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit"]);
 
 function parseArgs(argv: string[]): Opts {
   const o: Opts = { positional: [], values: new Map(), flags: new Set() };
@@ -134,6 +134,8 @@ async function run(o: Opts): Promise<number> {
   if (!prompt) throw new Error("run needs a prompt");
   const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "max-tokens", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
   if (o.flags.has("allow-test-providers")) hostArgs.push("--allow-test-providers");
+  // Only the person can authorize changes to Nexdra's own system files; the model and the tools cannot pass this.
+  if (o.flags.has("allow-system-edit")) hostArgs.push("--allow-system-edit");
   if (o.flags.has("no-stream")) hostArgs.push("--no-stream");
   for (const f of ["model-ranking", "no-model-ranking", "no-model-assist"]) if (o.flags.has(f)) hostArgs.push(`--${f}`);
   const json = o.flags.has("json");
@@ -400,8 +402,9 @@ async function main(): Promise<number> {
     // The Workspace Manager: identity and file provenance of the folder the agent works in (the current folder unless --workspace).
     const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "status";
     const o12 = parseArgs(rest[0] && !rest[0].startsWith("--") ? rest.slice(1) : rest);
-    if (!["status", "list", "files"].includes(sub)) throw new Error("usage: nexdra workspace [status] | list | files   [--workspace DIR]");
-    return simple("workspace", o12, [sub, "--workspace", val(o12, "workspace") ?? process.cwd(), ...passthrough(o12, ["config"])]);
+    if (!["status", "list", "files", "explain"].includes(sub)) throw new Error("usage: nexdra workspace [status] | list | files | explain PATH   [--workspace DIR]");
+    if (sub === "explain" && o12.positional.length !== 1) throw new Error("usage: nexdra workspace explain PATH   (who owns the file and whether the agent may change it)");
+    return simple("workspace", o12, [sub, "--workspace", val(o12, "workspace") ?? process.cwd(), ...(sub === "explain" ? ["--path", o12.positional[0]] : []), ...passthrough(o12, ["config"])]);
   }
   if (cmd === "trust") {
     const sub = rest[0] ?? "list";

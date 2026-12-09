@@ -185,13 +185,19 @@ export function renderWorkspace(l: Record<string, Json>): string[] {
     row("Created", `${scalar(l.created_by_agent)} by the agent`),
     row("Edited", `${scalar(l.yours_edited_by_agent)} of your files changed by the agent`),
     row("Conversations", String(convs)),
+    ...(l.system_files !== undefined ? [row("System files", scalar(l.system_files))] : []),
     row("Last used", when(l.updated_at)),
     "",
     "See the files:  /workspace files     All workspaces:  /workspace list     Move:  /workspace switch PATH",
   ];
 }
 
-const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { acs_settings: renderAcsSettings, inspect: renderInspect, workspace: renderWorkspace };
+/** `nexdra workspace explain PATH`: owner and whether the agent may change it. */
+export function renderExplain(l: Record<string, Json>): string[] {
+  return [`${scalar(l.path, "", 200)}`, `  owner:       ${scalar(l.owner)}`, `  may modify:  ${yn(l.may_modify)}`, `  why:         ${scalar(l.reason, "", 300)}`];
+}
+
+const CUSTOM: Record<string, (l: Record<string, Json>) => string[]> = { acs_settings: renderAcsSettings, inspect: renderInspect, workspace: renderWorkspace, workspace_explain: renderExplain };
 
 /** The readable text of one host reply. Never throws and never returns JSON. */
 export function readable(line: Json, width = 80): string {
