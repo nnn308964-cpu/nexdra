@@ -136,6 +136,8 @@ async function run(o: Opts): Promise<number> {
   if (o.flags.has("allow-test-providers")) hostArgs.push("--allow-test-providers");
   // Only the person can authorize changes to Nexdra's own system files; the model and the tools cannot pass this.
   if (o.flags.has("allow-system-edit")) hostArgs.push("--allow-system-edit");
+  // Categories the person delegates for this run (READ, WRITE, DELETE, EXECUTE): their approvals inside the workspace are given and logged.
+  if (val(o, "delegate")) hostArgs.push("--delegate", val(o, "delegate")!);
   if (o.flags.has("no-stream")) hostArgs.push("--no-stream");
   for (const f of ["model-ranking", "no-model-ranking", "no-model-assist"]) if (o.flags.has(f)) hostArgs.push(`--${f}`);
   const json = o.flags.has("json");

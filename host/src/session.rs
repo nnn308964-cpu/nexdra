@@ -131,6 +131,9 @@ pub struct RunOptions {
     pub allow_system_edit: bool,
     /// Behavioral rules the person set for this conversation only (not stored): shown to the model with the stored ones.
     pub session_rules: Vec<String>,
+    /// Categories the person delegated for this session (`--delegate READ,WRITE,...`): approvals for them inside the workspace are given
+    /// automatically and logged. Only Read, Write, Delete and Execute can be delegated; the rest always ask. Never set by a tool.
+    pub delegated: Vec<Category>,
 }
 
 fn ev(bus: &EventBus, t: &str, p: Value) {
@@ -347,8 +350,26 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         let ui = ui.clone();
         let trusted = setup.command_text();
         let session_ok: Arc<Mutex<Vec<Category>>> = Arc::new(Mutex::new(Vec::new()));
+        let delegated: Vec<Category> = o.delegated.iter().copied().filter(|c| delegable(*c)).collect();
+        let audit_file = state_dir.join("delegation-audit.jsonl");
         engine.set_approver(Some(Arc::new(move |req| {
             if req.category == Category::Execute && req.target == trusted {
+                return true;
+            }
+            if delegated.contains(&req.category) {
+                // The person delegated this category for the session: decided by them earlier, applied and logged here (never a model's decision).
+                let line = nexdra_kernel::json::to_string(
+                    &Value::obj()
+                        .with("time", Value::Num(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as f64).unwrap_or(0.0)))
+                        .with("principal", Value::str(&req.principal_id))
+                        .with("category", Value::str(req.category.name()))
+                        .with("target", Value::str(&req.target.chars().take(300).collect::<String>()))
+                        .with("decision", Value::str("allowed by the person's session delegation")),
+                );
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&audit_file) {
+                    use std::io::Write;
+                    let _ = writeln!(f, "{}", line);
+                }
                 return true;
             }
             let escalation = req.reason.contains(ESCALATION_MARKER);
@@ -1115,6 +1136,12 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         result = result.with("checkpoint_error", Value::str(&e));
     }
     Ok(result)
+}
+
+/// The categories a person can delegate for a session: ordinary work inside the workspace. Network, installs, secrets, external effects and
+/// administration always ask, whatever was delegated.
+pub fn delegable(c: Category) -> bool {
+    matches!(c, Category::Read | Category::Write | Category::Delete | Category::Execute)
 }
 
 /// The honest end state of a task: COMPLETED_VERIFIED only when the run finished and its plan was verified; COMPLETED_UNVERIFIED when it

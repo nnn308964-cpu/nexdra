@@ -12,8 +12,9 @@ import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { compactNow } from "../compact.ts";
-import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, longPasteHook, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, longPasteHook, delegationRequest, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { labelBefore } from "../attachments.ts";
+import { recognizeDelegation } from "../delegation.ts";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -506,7 +507,17 @@ export class Workspace {
       return;
     }
     if (text.startsWith("/")) await this.command(text);
-    else await this.request(text);
+    else {
+      // "you may edit files for the whole session, don't ask me": recognised on the person's own line by fixed rules (no model involved),
+      // shown exactly and applied only after a yes.
+      const delegation = recognizeDelegation(text);
+      if (delegation) {
+        this.add("user", text);
+        await delegationRequest(this.s, delegation, (lines) => this.askApproval({ type: "approval_request", category: "SESSION DELEGATION", principal: "you", target: lines.join(" | "), reason: "You asked for this in your own words. It is your decision, not the model's." } as HostLine).then((v) => v !== false));
+        return;
+      }
+      await this.request(text);
+    }
   }
 
   // ---- commands ------------------------------------------------------------------------------------------------

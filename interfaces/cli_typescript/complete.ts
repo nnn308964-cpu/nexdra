@@ -168,6 +168,8 @@ registerCompletion("/workspace", { subcommands: sub([["status", "this workspace:
 
 registerCompletion("/behavior", { subcommands: sub([["list", "your behavioral rules and which apply here"], ["add", "add one: add TEXT --scope global|project|task"], ["edit", "change one: edit ID TEXT"], ["enable", "turn one on"], ["disable", "turn one off"], ["delete", "remove one"], ["undo", "undo the last change"], ["show", "what the model is told"], ["session", "a rule for this conversation only: session TEXT"]]) });
 
+registerCompletion("/delegation", { subcommands: sub([["status", "what is delegated now"], ["revoke", "withdraw everything delegated"]]) });
+
 /** Commands that take no arguments, or only free text, declared on purpose so a new command cannot be forgotten. */
 const NO_COMPLETION = new Map<string, string>([
   ["/help", "no arguments"], ["/provider", "a step-by-step wizard"], ["/providers", "no arguments"], ["/remove", "chooses from a list it shows"],

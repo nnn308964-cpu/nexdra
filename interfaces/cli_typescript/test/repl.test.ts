@@ -668,3 +668,39 @@ test("/workspace switch asks the Workspace Manager first: a refusal changes noth
   assert.equal(s.workspace, good, "the conversation's workspace is restored");
   assert.ok(calls.some((c) => c[0] === "workspace" && c[1] === "for" && c.includes("c1")));
 });
+
+test("a delegation said in the person's own words is shown, needs a yes, then travels with every request as --delegate; a no or a new workspace carries nothing", async () => {
+  const { delegationRequest, chatHostArgs, handleLine } = await import("../repl.ts");
+  const { recognizeDelegation } = await import("../delegation.ts");
+  const f = fakeTerminal(120);
+  const ws = mkdtempSync(join(tmpdir(), "nexdra-del-"));
+  const s: ReplState = { term: new Terminal(f.input, f.output, false), out: f.output, err: f.output, workspace: ws, allow: ["READ"], history: [] };
+  const d = recognizeDelegation("You may edit files and run build commands in this project for the whole session, don't ask me")!;
+  assert.deepEqual(d, { kind: "grant", categories: ["WRITE", "EXECUTE"], broad: false });
+  // a no: nothing is delegated
+  await delegationRequest(s, d, async () => false);
+  assert.equal(s.delegation, undefined);
+  assert.ok(!chatHostArgs(s, "hi").includes("--delegate"));
+  // a yes: applied, bounded to this folder, sent with the request
+  const shown: string[][] = [];
+  await delegationRequest(s, d, async (lines) => (shown.push(lines), true));
+  assert.match(shown[0].join("\n"), /this folder only[^]*this session only[^]*network access, installing, secrets/);
+  assert.deepEqual(s.delegation?.categories, ["WRITE", "EXECUTE"]);
+  const args = chatHostArgs(s, "hi");
+  assert.equal(args[args.indexOf("--delegate") + 1], "WRITE,EXECUTE");
+  // another workspace: not in force
+  const keep = s.workspace;
+  s.workspace = mkdtempSync(join(tmpdir(), "nexdra-del2-"));
+  assert.ok(!chatHostArgs(s, "hi").includes("--delegate"), "a delegation for one folder does not follow the person to another");
+  s.workspace = keep;
+  // withdrawing
+  await delegationRequest(s, recognizeDelegation("Withdraw permission to run commands")!);
+  assert.deepEqual(s.delegation?.categories, ["WRITE"]);
+  await delegationRequest(s, recognizeDelegation("Stop all temporary powers.")!);
+  assert.equal(s.delegation, undefined);
+  // an ordinary sentence in handleLine is a request to the model, never a delegation
+  const calls: string[][] = [];
+  const deps: Deps = { hostCall: (a) => (calls.push(a), { ok: true, line: { type: "x" }, error: "" }), runSession: async () => ({ code: 0, result: null }) };
+  await handleLine(s, deps, "/delegation");
+  assert.match(f.screen.lines().join("\n"), /No session delegation/);
+});

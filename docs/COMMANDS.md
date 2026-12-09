@@ -48,6 +48,7 @@ nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME]
 | `--all-tools` | Offer every tool up front instead of discovery |
 | `--no-stream` | The reply arrives all at once |
 | `--yes` | Approve every approval request automatically. **Unsafe.** Without a terminal, requests are otherwise declined |
+| `--delegate READ,WRITE,DELETE,EXECUTE` | (with `run`) Categories the person delegates for this run: approvals for them inside the workspace are given automatically and logged in `delegation-audit.jsonl`. Network, installs, secrets and administration cannot be delegated and always ask |
 | `--allow-system-edit` | (with `run`) Lets the agent change Nexdra's own system files for this run. Without it they can be read but not written, deleted or added to; only the person can pass it (NEXDRA_ALLOW_SYSTEM_EDIT=1 does the same) |
 | `--json` | Machine-readable JSON Lines output ([contracts](contracts/README.md)); never uses the workspace |
 | `--no-model-ranking` | Do not ask the model to order capability search results. Ranking is **on by default** since 0.16.0 (one short call per new search, at most 20; a failed or slow answer keeps the deterministic order). Also `NEXDRA_MODEL_RANKING=0`. `--model-ranking` is still accepted and forces it on |
@@ -161,6 +162,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/permission [acs\|traditional\|hybrid -- why]` | Show or change the permission mode; the reason after `--` is required |
 | `/rules` | `list`, `allow\|prompt\|deny CATEGORY PATTERN [priority=N] -- reason`, `edit`, `delete`, `enable`, `disable`, `validate`, `reload`, `audit` |
 | `/capabilities <task>` | Predict the capabilities a task needs and how each would be handled (grants nothing) |
+| `/delegation [status\|revoke]` | What you allowed the agent to do without asking for this session. Say it in your own words ("you may edit files in this project for the whole session, don't ask me") and you are shown exactly what it covers before it starts; a new session starts without it |
 | `/behavior [list]` / `add` / `edit` / `enable` / `disable` / `delete` / `undo` / `show` / `session TEXT` | Behavioral rules (see `nexdra behavior`); `session TEXT` sets one for this conversation only and stores nothing |
 | `/workspace [status]` / `list` / `files` / `explain PATH` / `switch PATH` / `PATH` | Show the active workspace, list all, show file ownership, or move to another folder (validated; Nexdra's own folders are refused). `/resume` restores the workspace a conversation used |
 | `/new` | New conversation (the agent forgets the current one) |

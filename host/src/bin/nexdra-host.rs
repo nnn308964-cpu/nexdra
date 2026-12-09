@@ -649,6 +649,15 @@ fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) 
         python: nexdra_host::pyfind::find_python(args.get("python")),
         allow_test_providers: args.flag("allow-test-providers"),
         summarize: false,
+        delegated: args
+            .get("delegate")
+            .map(|s| {
+                s.split(',')
+                    .filter_map(|n| nexdra_kernel::permissions::ALL_CATEGORIES.iter().copied().find(|c| c.name().eq_ignore_ascii_case(n.trim())))
+                    .filter(|c| nexdra_host::session::delegable(*c))
+                    .collect()
+            })
+            .unwrap_or_default(),
         session_rules: args.all("session-rule").into_iter().map(String::from).collect(),
         allow_system_edit: nexdra_host::system_files::edit_allowed(args.flag("allow-system-edit"), std::env::var("NEXDRA_ALLOW_SYSTEM_EDIT").ok().as_deref()),
         attachments: args.get("attachments").map(|s| s.split(',').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),

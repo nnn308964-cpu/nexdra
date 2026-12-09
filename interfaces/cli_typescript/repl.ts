@@ -24,6 +24,7 @@ import { dirname, join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
 import { readable } from "./readable.ts";
 import { expandAttachments, longPaste } from "./attachments.ts";
+import { applyDelegation, describeDelegation, recognizeDelegation, type Delegation, type DelegationState } from "./delegation.ts";
 import { fileURLToPath } from "node:url";
 
 export const COMMANDS: Command[] = [
@@ -35,6 +36,7 @@ export const COMMANDS: Command[] = [
   { name: "/remove", description: "Remove a provider and its stored key" },
   { name: "/allow", description: "Show or set the agent's permissions, e.g. /allow READ,WRITE", takesArgs: true },
   { name: "/workspace", description: "Show or set the working directory", takesArgs: true },
+  { name: "/delegation", description: "What you allowed the agent to do without asking, for this session", takesArgs: true },
   { name: "/behavior", description: "Rules about how you want Nexdra to work (kept for future conversations)", takesArgs: true },
   { name: "/new", description: "Start a new conversation (the agent forgets the current one)" },
   { name: "/conversations", description: "List your conversations, pick one to read and continue" },
@@ -127,6 +129,8 @@ export type ReplState = {
   resume?: string;
   /** Behavioral rules the person set for this conversation only (`/behavior session TEXT`); sent with every request, never stored. */
   sessionRules?: string[];
+  /** What the person delegated for this running session (`you may edit files for the whole session`): sent with every request as --delegate. Never stored. */
+  delegation?: DelegationState;
   /** Told when a request starts and ends (the Bootloader link waits for the end of a task before a graceful shutdown). */
   onBusy?: (busy: boolean) => void;
   /** False while the Bootloader has put this instance in drain or maintenance: new requests are refused. */
@@ -756,6 +760,7 @@ export function chatHostArgs(s: ReplState, promptIn: string): string[] {
   const { prompt, names } = expandAttachments(promptIn);
   const hostArgs = [...(names.length ? ["--attachments", names.join(",")] : []), "--prompt", prompt, "--workspace", s.workspace, ...(s.traditionalSet ? ["--allow", s.allow.join(","), "--mode", s.mode ?? "dynamic"] : []), ...(s.agent ? ["--agent", s.agent] : []), ...cfg(s)];
   for (const r of s.sessionRules ?? []) hostArgs.push("--session-rule", r);
+  if (s.delegation && s.delegation.workspace === s.workspace && s.delegation.categories.length) hostArgs.push("--delegate", s.delegation.categories.join(","));
   if (s.state) hostArgs.push("--state", s.state);
   if (s.resume) hostArgs.push("--resume", s.resume);
   const budget = prefsOf(s).budget;
@@ -1326,6 +1331,37 @@ export function recognizeStyleRequest(line: string): string | null {
 }
 
 /** The host-drawn confirmation for a style change: shows what the style means and needs the whole word "yes" typed. Nothing is sent to the model. */
+/** A delegation the person asked for in their own words: shown exactly, applied only after a yes (`confirm`), for this session only. */
+export async function delegationRequest(s: ReplState, d: Delegation, confirm?: (lines: string[]) => Promise<boolean>): Promise<void> {
+  const now = s.delegation && s.delegation.workspace === s.workspace ? s.delegation.categories : [];
+  if (d.kind === "revoke") {
+    const next = applyDelegation(s.delegation, d, s.workspace);
+    if (!s.delegation) return say(s, "Nothing was delegated in this session, so there is nothing to withdraw. (Permission styles and rules are changed with /acs and /rules.)");
+    s.delegation = next;
+    return say(s, next ? `Withdrawn. Still delegated: ${next.categories.join(", ")}.` : "All session delegations withdrawn: the agent asks again as before.");
+  }
+  const after = applyDelegation(s.delegation, d, s.workspace)!;
+  const lines = [d.broad ? "SESSION DELEGATION (broad: everything ordinary the task needs)" : "SESSION DELEGATION", ...describeDelegation(after.categories, s.workspace), "", "This is your decision, not the model's: nothing was sent to it."];
+  if (now.length && now.join() === after.categories.join()) return say(s, `Already delegated: ${after.categories.join(", ")}.`);
+  let ok: boolean;
+  if (confirm) ok = await confirm(lines);
+  else {
+    for (const l of lines) say(s, l);
+    const answer = await ask(s, "Type yes to confirm> ");
+    ok = answer !== null && answer.toLowerCase() === "yes";
+  }
+  if (!ok) return say(s, "Cancelled: nothing was delegated.");
+  s.delegation = after;
+  say(s, `Session delegation active: ${after.categories.join(", ")} in ${s.workspace}. See it with /delegation, withdraw it with /delegation revoke.`);
+}
+
+export function delegationStatus(s: ReplState, arg: string): void {
+  if (arg.trim() === "revoke") return void (s.delegation ? ((s.delegation = undefined), say(s, "All session delegations withdrawn.")) : say(s, "Nothing is delegated in this session."));
+  if (!s.delegation) return say(s, "No session delegation. Say it in your own words (\"you may edit files in this project for the whole session, don't ask me\") and you will be shown exactly what it covers before it starts.");
+  for (const l of ["SESSION DELEGATION: active", ...describeDelegation(s.delegation.categories, s.delegation.workspace), `  Since:    ${s.delegation.since}`]) say(s, l);
+  if (s.delegation.workspace !== s.workspace) say(s, `  (not in force here: your workspace is now ${s.workspace})`);
+}
+
 async function styleRequest(s: ReplState, d: Deps, style: string): Promise<void> {
   const listed = d.hostCall(["acs", "style", ...cfg(s)]);
   const row = arr(listed.line?.styles).find((x) => x.style === style);
@@ -1351,6 +1387,11 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
       await styleRequest(s, d, style);
       return true;
     }
+    const delegation = recognizeDelegation(line);
+    if (delegation) {
+      await delegationRequest(s, delegation);
+      return true;
+    }
     await chat(s, d, line);
     return true;
   }
@@ -1367,6 +1408,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/allow": allowCommand(s, arg); break;
     case "/workspace": workspaceSlash(s, d, arg); break;
     case "/behavior": behaviorSlash(s, arg); break;
+    case "/delegation": delegationStatus(s, arg); break;
     case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
     case "/conversations": case "/resume": await conversationsCommand(s, d); break;
     case "/mode": await modeCommand(s, arg); break;

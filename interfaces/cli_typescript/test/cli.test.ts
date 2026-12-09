@@ -438,3 +438,24 @@ test("behavioral rules: add, scope, conflict, show what the model is told, undo;
   const elsewhere = JSON.parse(spawnSync("node", [cli, "behavior", "list", "--workspace", other, "--config", cfgDir, "--state", join(home, "state"), "--json"], { encoding: "utf8", env: { ...process.env, HOME: home } }).stdout);
   assert.equal(elsewhere.behavior_rules.filter((r: { scope: string; applies_here: boolean }) => r.scope === "project" && r.applies_here).length, 0);
 });
+
+test("session delegation: a category the person delegated is approved and logged inside the workspace; one that was not still asks (and is declined without a terminal); network can never be delegated", { skip: process.platform === "win32" ? "needs a POSIX shell (python3); runs on Linux CI" : false }, () => {
+  const ask = ["--mode", "ask", "--allow", "READ,EXECUTE"];
+  // control: in ask mode with nobody to ask, running a command is declined
+  const c = setup(SHELL_SCRIPT);
+  run(c, "run python", ask);
+  assert.ok(!existsSync(join(c.ws, "made.txt")), "without delegation the command waits for a person and is declined");
+  // delegated EXECUTE: it runs, and the decision is in the audit log with its category and target
+  const f = setup(SHELL_SCRIPT);
+  const r = run(f, "run python", [...ask, "--delegate", "EXECUTE"]);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.ok(existsSync(join(f.ws, "made.txt")), "the delegated command ran");
+  const audit = readFileSync(join(f.state, "delegation-audit.jsonl"), "utf8").trim().split(String.fromCharCode(10)).map((l) => JSON.parse(l));
+  assert.ok(audit.length >= 1 && audit.every((a) => a.category === "EXECUTE" && /session delegation/.test(a.decision)), JSON.stringify(audit));
+  // delegating something unrelated, or something that can never be delegated, does not approve it
+  for (const other of ["WRITE", "NETWORK", "ADMINISTRATION", "BOGUS"]) {
+    const g = setup(SHELL_SCRIPT);
+    run(g, "run python", [...ask, "--delegate", other]);
+    assert.ok(!existsSync(join(g.ws, "made.txt")), `--delegate ${other} must not approve a command`);
+  }
+});
