@@ -961,6 +961,11 @@ fn real_main() -> Result<(), String> {
             out(&v);
             Ok(())
         }
+        "doctor" => {
+            // Local and read-only: no model, no network, no key printed (see host/src/doctor.rs).
+            out(&nexdra_host::doctor::to_value(&nexdra_host::doctor::run(&state, args.get("config"), std::time::SystemTime::now())));
+            Ok(())
+        }
         "sandbox" => {
             // Local, no model: whether the optional Bubblewrap sandbox for the sh Shell tool is on and usable (see capabilities/builtin_tools/src/sandbox.rs).
             out(&nexdra_builtin_tools::sandbox::status_value());

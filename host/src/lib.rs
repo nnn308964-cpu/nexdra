@@ -9,6 +9,7 @@ pub mod compact;
 pub mod complete;
 pub mod ctxcmd;
 pub mod deps_admin;
+pub mod doctor;
 pub mod features_admin;
 pub mod hooks_admin;
 pub mod inspect;
