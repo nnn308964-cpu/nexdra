@@ -678,6 +678,7 @@ fn real_main() -> Result<(), String> {
             | "preset"
             | "help-files"
             | "pending"
+            | "create"
     ) || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -989,6 +990,19 @@ fn real_main() -> Result<(), String> {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);
+            Ok(())
+        }
+        "create" => {
+            // Drafting a feature package (data only) into a draft folder and checking it; installing stays the person's `features install`.
+            match sub {
+                "scaffold" => out(&nexdra_host::create::scaffold(
+                    Path::new(args.get("dir").ok_or("--dir DRAFT_FOLDER is required")?),
+                    args.get("id").ok_or("--id is required")?,
+                    args.get("description").unwrap_or(""),
+                )?),
+                "check" => out(&nexdra_host::create::check(Path::new(args.get("path").ok_or("--path DRAFT_FOLDER is required")?))?),
+                other => return Err(format!("unknown create command '{}': use scaffold or check", other)),
+            }
             Ok(())
         }
         "install-github" => {

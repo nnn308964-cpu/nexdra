@@ -225,3 +225,30 @@ fn install_github_inspects_first_then_installs_the_inspected_commit_disabled_and
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+#[test]
+fn create_scaffolds_a_valid_draft_checks_it_and_leaves_installing_to_the_person() {
+    let base = temp("create");
+    let (draft, cfg) = (base.join("draft"), temp("create-cfg"));
+    let (d, cf) = (draft.to_str().unwrap(), cfg.to_str().unwrap());
+    let (ok, v) = run(&["create", "scaffold", "--dir", d, "--id", "release-notes", "--description", "Write release notes"]);
+    assert!(ok && s(&v, "type") == "create_scaffold", "{:?}", v);
+    let (ok, v) = run(&["create", "check", "--path", d]);
+    assert!(ok && v.get("valid").and_then(|b| b.as_bool()) == Some(true) && s(&v, "id") == "release-notes", "{:?}", v);
+    let (_, list) = run(&["features", "list", "--config", cf]);
+    assert!(!json::to_string(&list).contains("release-notes"), "checking installs nothing");
+    let (ok, v) = run(&["create", "scaffold", "--dir", d, "--id", "again"]);
+    assert!(!ok && s(&v, "message").contains("not empty"), "an existing draft is never overwritten: {:?}", v);
+    std::fs::write(draft.join("run.sh"), "#!/bin/sh\n").unwrap();
+    let (ok, v) = run(&["create", "check", "--path", d]);
+    assert!(ok && v.get("valid").and_then(|b| b.as_bool()) == Some(false), "a draft with a script is not a valid data package: {:?}", v);
+    // the person's own command installs a valid draft, disabled
+    std::fs::remove_file(draft.join("run.sh")).unwrap();
+    let (ok, _) = run(&["features", "install", "--path", d, "--config", cf]);
+    assert!(ok);
+    let (_, list) = run(&["features", "list", "--config", cf]);
+    assert!(json::to_string(&list).contains("release-notes"));
+    for p in [base, cfg] {
+        let _ = std::fs::remove_dir_all(p);
+    }
+}

@@ -33,6 +33,7 @@ const USAGE = `usage:
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
+  nexdra create scaffold DRAFT_FOLDER --id ID [--description TEXT] | check DRAFT_FOLDER   draft a data-only skill package (a model writes it, you check it; nothing is installed until you run nexdra features install)
   nexdra install-github OWNER/NAME [--commit SHA] [--confirm]   install a feature package from a TRUSTED GitHub repository (see nexdra trust): the first run only inspects it and names the commit; installing needs --commit SHA --confirm and installs it disabled
   nexdra pending [list] | approve ID | reject ID | clear   requests the agent made while nobody could be asked (access to a folder); nothing takes effect until you approve one; no approve-all
   nexdra help-files [show] | on | off   whether the agent can read short pages that explain Nexdra features on demand (the nexdra_help tool); shows the size of each page
@@ -339,6 +340,17 @@ async function main(): Promise<number> {
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
+  }
+  if (cmd === "create") {
+    const sub = rest[0] ?? "";
+    const o15 = parseArgs(rest.slice(1));
+    if (sub === "scaffold" && o15.positional.length === 1) {
+      const extra = ["--dir", o15.positional[0]];
+      for (const k of ["id", "description"]) { const i = rest.indexOf(`--${k}`); if (i >= 0 && rest[i + 1]) extra.push(`--${k}`, rest[i + 1]); }
+      return simple("create", o15, ["scaffold", ...extra]);
+    }
+    if (sub === "check" && o15.positional.length === 1) return simple("create", o15, ["check", "--path", o15.positional[0]]);
+    throw new Error("usage: nexdra create scaffold DRAFT_FOLDER --id ID [--description TEXT] | check DRAFT_FOLDER   (drafts a data-only skill package; installing it stays your decision: nexdra features install)");
   }
   if (cmd === "install-github") {
     const o14 = parseArgs(rest);
