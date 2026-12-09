@@ -414,6 +414,12 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // Folders outside the workspace that the person has let isolated shell commands see live in `<state>/access.json`. The tool the agent
     // asks with exists only while the sandbox is on (otherwise there is nothing to ask for), and the runtime's own folders are never grantable.
     nexdra_builtin_tools::access::set_store(Some(state_dir.join(nexdra_builtin_tools::access::FILE)));
+    {
+        let n = nexdra_builtin_tools::pending::load(&state_dir.join(nexdra_builtin_tools::pending::FILE), nexdra_builtin_tools::access::now_secs()).len();
+        if n > 0 {
+            ui.emit(Value::obj().with("type", Value::str("notice")).with("text", Value::str(&format!("{} request(s) from the agent are waiting for you: nexdra pending list", n))));
+        }
+    }
     if nexdra_builtin_tools::sandbox::Config::from_env().is_ok_and(|c| c.mode != nexdra_builtin_tools::sandbox::Mode::Off) {
         let mut protected = vec![state_dir.clone()];
         if let Ok(c) = UserConfig::locate(o.config_dir.as_deref()) {

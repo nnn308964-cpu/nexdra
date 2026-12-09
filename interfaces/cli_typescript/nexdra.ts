@@ -33,6 +33,7 @@ const USAGE = `usage:
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
   nexdra secrets list | set NAME | revoke NAME   the encrypted secret vault; "set" asks for the value with the keyboard echo off. The agent uses one as {{secret:NAME}} in a shell command and never sees the value
+  nexdra pending [list] | approve ID | reject ID | clear   requests the agent made while nobody could be asked (access to a folder); nothing takes effect until you approve one; no approve-all
   nexdra help-files [show] | on | off   whether the agent can read short pages that explain Nexdra features on demand (the nexdra_help tool); shows the size of each page
   nexdra preset [show] | set acs|traditional|hybrid | clear   the permission mode the project in this folder starts in (used when no --permission-mode is given; kept with your settings, not in the project)
   nexdra trust [list] | add OWNER/NAME [--note TEXT] | remove OWNER/NAME | check OWNER/NAME   the GitHub repositories Nexdra may install or update from (default: only the official one)
@@ -337,6 +338,13 @@ async function main(): Promise<number> {
     for (const l of r.stdout.split("\n").map(parseLine).filter((x) => x !== null)) console.log(typeof l.text === "string" ? l.text.trimEnd() : JSON.stringify(l));
     if (r.status !== 0) process.stderr.write(renderCommandError(String(r.stderr || "secrets failed").trim()) + "\n");
     return r.status ?? 1;
+  }
+  if (cmd === "pending") {
+    const sub = rest[0] ?? "list";
+    const o13 = parseArgs(rest.slice(1));
+    if (sub === "list" || sub === "clear") return simple("pending", o13, [sub, ...passthrough(o13, ["config"])]);
+    if ((sub === "approve" || sub === "reject") && o13.positional.length === 1) return simple("pending", o13, [sub, "--id", o13.positional[0], ...passthrough(o13, ["config"])]);
+    throw new Error("usage: nexdra pending [list] | approve ID | reject ID | clear   (what the agent asked for while nobody could be asked; there is no approve-all)");
   }
   if (cmd === "help-files") {
     const sub = rest[0] ?? "show";

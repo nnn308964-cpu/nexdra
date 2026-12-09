@@ -108,8 +108,14 @@ fn only_the_persons_yes_creates_a_grant_and_the_person_is_shown_exactly_what_is_
     let f = fixture("nobody", true);
     f.engine.set_approver(None);
     let v = ask(&f, &f.base.join("ws"), "read");
-    assert_eq!(status(&v), "denied");
-    assert!(access::load(&f.store, access::now_secs()).is_empty());
+    assert_eq!(status(&v), "queued", "{:?}", v);
+    assert!(access::load(&f.store, access::now_secs()).is_empty(), "a queued request grants nothing");
+    let waiting = nexdra_builtin_tools::pending::load(&f.store.with_file_name(nexdra_builtin_tools::pending::FILE), access::now_secs());
+    assert_eq!(waiting.len(), 1, "it waits for the person");
+    assert_eq!(v.get("pending_id").and_then(|i| i.as_str()), Some(waiting[0].id.as_str()));
+    // asking again for the same thing does not queue a second copy
+    ask(&f, &f.base.join("ws"), "read");
+    assert_eq!(nexdra_builtin_tools::pending::load(&f.store.with_file_name(nexdra_builtin_tools::pending::FILE), access::now_secs()).len(), 1);
 
     // sandbox off: nothing to ask for
     std::env::remove_var("NEXDRA_SANDBOX");

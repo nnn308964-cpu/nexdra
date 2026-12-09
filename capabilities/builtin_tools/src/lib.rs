@@ -8,6 +8,7 @@ pub mod diff;
 pub mod help;
 pub mod journal;
 pub mod output;
+pub mod pending;
 mod platform_other;
 mod platform_unix;
 pub mod read;

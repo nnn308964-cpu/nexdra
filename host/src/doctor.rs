@@ -246,6 +246,15 @@ pub fn run(state: &Path, config_dir: Option<&str>, now: SystemTime) -> Vec<Check
     }
     tool_checks(&mut out);
     protection_checks(&cfg, &mut out);
+    let waiting = nexdra_builtin_tools::pending::load(&state.join(nexdra_builtin_tools::pending::FILE), nexdra_builtin_tools::access::now_secs());
+    if !waiting.is_empty() {
+        out.push(check(
+            "pending",
+            Status::Warn,
+            format!("{} request(s) from the agent are waiting for your decision", waiting.len()),
+            Some("nexdra pending list   (then nexdra pending approve ID or reject ID)"),
+        ));
+    }
     let grants = nexdra_builtin_tools::access::load(&state.join(nexdra_builtin_tools::access::FILE), nexdra_builtin_tools::access::now_secs());
     if !grants.is_empty() {
         let writable = grants.iter().filter(|g| g.write).count();

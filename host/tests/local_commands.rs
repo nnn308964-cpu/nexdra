@@ -142,3 +142,32 @@ fn preset_is_set_shown_and_cleared_for_the_project_folder() {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+#[test]
+fn pending_requests_are_decided_one_by_one_by_the_person_and_there_is_no_approve_all() {
+    use nexdra_builtin_tools::pending;
+    let state = temp("pend-s");
+    let cfg = temp("pend-c");
+    let (a, b) = (temp("pend-a"), temp("pend-b"));
+    let (st, cf) = (state.to_str().unwrap(), cfg.to_str().unwrap());
+    let now = nexdra_builtin_tools::access::now_secs();
+    let pf = state.join(pending::FILE);
+    let qa = pending::queue(&pf, a.clone(), false, 3600, "photos", now).unwrap();
+    let qb = pending::queue(&pf, b.clone(), true, 3600, "edit notes", now).unwrap();
+    let (ok, v) = run(&["pending", "list", "--state", st, "--config", cf]);
+    assert!(ok && v.get("count").and_then(|n| n.as_i64()) == Some(2), "{:?}", v);
+    assert!(run(&["access", "list", "--state", st]).1.get("grants").and_then(|g| g.as_array()).unwrap().is_empty(), "queued means not granted");
+    let (ok, v) = run(&["pending", "approve", "--id", &qa.id, "--state", st, "--config", cf]);
+    assert!(ok && s(v.get("approved").unwrap(), "mode") == "read" && v.get("count").and_then(|n| n.as_i64()) == Some(1), "{:?}", v);
+    assert_eq!(run(&["access", "list", "--state", st]).1.get("grants").and_then(|g| g.as_array()).unwrap().len(), 1);
+    let (ok, v) = run(&["pending", "approve", "--id", &qa.id, "--state", st, "--config", cf]);
+    assert!(!ok && s(&v, "type") == "error", "an approved request cannot be approved twice: {:?}", v);
+    let (ok, v) = run(&["pending", "approve-all", "--state", st, "--config", cf]);
+    assert!(!ok && s(&v, "message").contains("no approve-all"), "there is no bulk approval: {:?}", v);
+    let (ok, v) = run(&["pending", "reject", "--id", &qb.id, "--state", st, "--config", cf]);
+    assert!(ok && v.get("rejected").and_then(|b| b.as_bool()) == Some(true) && v.get("count").and_then(|n| n.as_i64()) == Some(0));
+    assert_eq!(run(&["access", "list", "--state", st]).1.get("grants").and_then(|g| g.as_array()).unwrap().len(), 1, "rejecting grants nothing");
+    for d in [state, cfg, a, b] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

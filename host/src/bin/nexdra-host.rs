@@ -677,6 +677,7 @@ fn real_main() -> Result<(), String> {
             | "trust"
             | "preset"
             | "help-files"
+            | "pending"
     ) || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -987,6 +988,41 @@ fn real_main() -> Result<(), String> {
             if let Some(w) = &net.warning {
                 v = v.with("warning", Value::str(w));
             }
+            out(&v);
+            Ok(())
+        }
+        "pending" => {
+            // The person's own command: what the agent asked for while nobody could be asked (see capabilities/builtin_tools/src/pending.rs).
+            // There is deliberately no "approve all": each request is decided by itself.
+            use nexdra_builtin_tools::{access, pending};
+            let pfile = state.join(pending::FILE);
+            let gfile = state.join(access::FILE);
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+            let mut protected = vec![state.clone()];
+            if let Ok(c) = UserConfig::locate(args.get("config")) {
+                protected.push(c.dir);
+            }
+            let now = access::now_secs();
+            let list = || Value::Arr(pending::load(&pfile, access::now_secs()).iter().map(|p| p.to_value()).collect());
+            let mut done = Value::obj();
+            match sub {
+                "list" | "" => {}
+                "approve" => {
+                    let g = pending::approve(&pfile, &gfile, args.get("id").ok_or("--id is required")?, home.as_deref(), &protected, now)?;
+                    done = done.with("approved", g.to_value());
+                }
+                "reject" => {
+                    done = done.with("rejected", Value::Bool(pending::reject(&pfile, args.get("id").ok_or("--id is required")?, now)?));
+                }
+                "clear" => {
+                    done = done.with("rejected", Value::Num(pending::clear(&pfile, now)? as f64));
+                }
+                other => return Err(format!("unknown pending command '{}': use list, approve, reject or clear (there is no approve-all)", other)),
+            }
+            let waiting = list();
+            let count = waiting.as_array().map(|a| a.len()).unwrap_or(0);
+            let mut v = done.with("type", Value::str("pending")).with("count", Value::Num(count as f64)).with("pending", waiting);
+            v = v.with("note", Value::str("These are requests the agent made while nobody could be asked. They change nothing until you approve one with `nexdra pending approve ID`; each one is decided by itself and expires after 24 hours."));
             out(&v);
             Ok(())
         }

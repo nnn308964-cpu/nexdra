@@ -114,7 +114,15 @@ impl Tool for RequestAccessTool {
                 .with("expires_in_seconds", Value::Num(secs as f64)))
             }
             Ok(false) => Ok(out("denied", "The person declined. Do not ask again unchanged; offer what you can do without it.")),
-            Err(e) => Ok(out("denied", &format!("Nobody could be asked ({}), so nothing was granted. Report that you could not do this.", e))),
+            Err(e) => {
+                // Nobody can be asked right now (an unattended run): the request waits for the person instead of being lost. It changes
+                // nothing until they approve it with their own command (`nexdra pending approve ID`).
+                let pending_file = file.with_file_name(crate::pending::FILE);
+                match crate::pending::queue(&pending_file, path.clone(), write, secs, reason, now) {
+                    Ok(p) => Ok(out("queued", &format!("Nobody could be asked right now ({}). Your request is queued for the person as '{}' and has NO effect yet: it is not granted until they approve it (nexdra pending approve {}). Carry on with what does not need it, and tell them what is waiting.", e, p.id, p.id)).with("pending_id", Value::str(&p.id))),
+                    Err(why) => Ok(out("denied", &format!("Nobody could be asked ({}) and the request could not be queued: {}. Report that you could not do this.", e, why))),
+                }
+            }
         }
     }
 }
