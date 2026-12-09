@@ -1027,6 +1027,34 @@ fn a_run_resumed_from_a_checkpoint_keeps_verified_steps_and_needs_no_new_plan() 
     assert!(nexdra_kernel::json::to_string(&last).contains("\"state\":\"verified\""));
 }
 
+#[test]
+fn a_run_resumed_while_a_step_was_in_flight_checks_the_real_state_once_before_repeating_the_effect() {
+    use nexdra_agent_loop::controller::{Controller, Enforcement};
+    let two = good_plan().with(
+        "steps",
+        Value::Arr(vec![
+            args(&[("id", "s1"), ("action", "write a"), ("why", "needed"), ("expected_result", "a.txt"), ("tool", "write")]),
+            args(&[("id", "s2"), ("action", "write b"), ("why", "needed"), ("expected_result", "b.txt"), ("tool", "write")]),
+        ]),
+    );
+    let mut c = Controller::new(Enforcement::Strict, &two);
+    c.check("write", None);
+    c.record("s1", "write", true);
+    c.check("write", None); // s2 is in flight when the process dies
+    let image = c.checkpoint();
+    assert!(nexdra_kernel::json::to_string(&image).contains("\"state\":\"active\""));
+    let e = env("ctl-resume-flight", &ALL, vec![tools(&[("w1", "write", write_call("b.txt"))]), tools(&[("w2", "write", write_call("b.txt"))]), text("finished")], move |cfg| {
+        cfg.require_plan = true;
+        cfg.plan_enforcement = Enforcement::Strict;
+        cfg.resume = Some(image);
+    });
+    let r = run(&e, "continue the work");
+    let first = result_of(&r, "w1");
+    assert!(first.contains("may already have taken effect") && first.contains("read-only tool"), "the model is told to look first: {}", first);
+    assert!(e.root.join("b.txt").exists(), "the repeat after the check went through");
+    assert_eq!((state_of(&r, "s1"), state_of(&r, "s2")), ("verified".to_string(), "verified".to_string()));
+}
+
 // ---- final-answer gate and shell path limits ----
 
 #[test]

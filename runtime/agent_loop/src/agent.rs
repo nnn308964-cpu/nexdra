@@ -1192,6 +1192,10 @@ impl Agent {
                                 crate::controller::Verdict::Allowed(step_id) => {
                                     call_steps.insert(c.id.clone(), step_id);
                                 }
+                                crate::controller::Verdict::Uncertain(why) => {
+                                    self.emit(&run_id, "agent.plan.resume_check", Value::obj().with("step", Value::Num(step as f64)).with("tool", Value::str(&c.tool_id)));
+                                    refuse = Some(why);
+                                }
                                 crate::controller::Verdict::Drift(why) => {
                                     let _ = p;
                                     self.emit(

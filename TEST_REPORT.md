@@ -132,6 +132,7 @@ Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a de
 - **Preset (same Windows environment):** `cargo test -p nexdra-host --lib preset` (2 tests) and `--test local_commands` (5 tests through the real binary) passed. A real session picking up the preset was **not** run.
 - **macOS:** a CI job now exists for it (informational); its first result belongs to the commit that added it and is recorded on the Actions page, not here. Nothing about macOS was run by the author of this change.
 - **Credentials encryption (same Windows environment):** compiles and the other host lib tests are unchanged (the 3 known Windows failures remain); the new unit test is Unix only and **did not run here**.
+- **Resume check (same Windows environment):** `cargo test -p nexdra-agent-loop` : controller unit tests (15) and the two resume tests of `tests/agent.rs` passed; 3 other tests of that file fail on Windows with and without this change (they run `sh`).
 - **Not tested:** `nexdra redact-saved` through the real host binary; the redactor against real transcripts. Recognition is pattern based and has false negatives by design.
 
 ## 5. Not Tested

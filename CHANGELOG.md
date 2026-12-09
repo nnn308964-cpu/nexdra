@@ -22,6 +22,7 @@ development and are kept as history; statements in them describe the state at th
 - **`nexdra preset` / `/preset`** (`host/src/preset.rs`): a permission mode per project folder (ACS Only, Traditional, Hybrid), used when a session starts there without `--permission-mode`. Kept in the person's configuration, never inside the project. A notice tells the person when a session used it.
 - **CI: a macOS job** (`.github/workflows/ci.yml`, informational like the other platform jobs) runs the Seatbelt live test (`sandbox.rs`), `request_access`, the secret-placeholder test, the architecture rules and the local-command tests on a real Mac runner. Until it has passed, the macOS sandbox stays Experimental.
 - **`nexdra config encrypt-credentials`** (`host/src/userconfig.rs`): opt-in encryption of the provider keys stored with Nexdra (`credentials.sealed`; the plaintext file and its backup are removed after a verified read-back). `nexdra doctor` warns while keys are still in plaintext.
+- **Resume without blind repeats** (`runtime/agent_loop`): a plan step that was in flight when a run stopped is marked uncertain; its first changing call after the restart is refused once and the agent is told to check the real state first (new `Verdict::Uncertain`, event `agent.plan.resume_check`). One refusal, not proof: the agent may still repeat an effect it did not verify.
 - Verified: see the section "Unreleased changes after 0.16.0" in TEST_REPORT.md.
 
 ## 0.16.0 Alpha

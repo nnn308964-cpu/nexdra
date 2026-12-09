@@ -59,6 +59,9 @@ pub struct Step {
     pub state: StepState,
     /// How many successful calls were observed for this step.
     pub evidence: u32,
+    /// Set when a run was cut short (crash, kill, restart) while this step was in flight: its tool call may already have taken effect.
+    /// The first changing call for it after the restart is refused once, so the agent looks at the real state before repeating an effect.
+    pub uncertain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +70,9 @@ pub enum Verdict {
     Allowed(String),
     /// The call matches no unfinished step.
     Drift(String),
+    /// The call belongs to a step that was in flight when the previous run stopped: refused ONCE (in every enforcement mode but `off`),
+    /// with what to do. Repeating the call afterwards is allowed.
+    Uncertain(String),
 }
 
 #[derive(Debug, Clone)]
@@ -121,7 +127,17 @@ impl Controller {
             .or_else(|| self.steps.iter().filter(open).filter(in_scope).find(|s| s.tool.is_none()))
             .map(|s| s.id.clone());
         match found {
-            Some(id) => self.activate(&id, tool),
+            Some(id) => {
+                if let Some(s) = self.steps.iter_mut().find(|s| s.id == id && s.uncertain) {
+                    s.uncertain = false;
+                    self.trace.push(TraceEntry { kind: "resume_check", step: id.clone(), tool: tool.to_string() });
+                    return Verdict::Uncertain(format!(
+                        "step '{}' was in progress when the previous run stopped, so '{}' may already have taken effect (a file written, a command run). Nothing was done now. next: look at the real state with a read-only tool (read the file, list the folder, check the status), then repeat the call only if the effect is still missing.",
+                        id, tool
+                    ));
+                }
+                self.activate(&id, tool)
+            }
             None => {
                 self.pending_drift = true;
                 self.trace.push(TraceEntry { kind: if self.mode == Enforcement::Strict { "drift_refused" } else { "drift_allowed" }, step: String::new(), tool: tool.to_string() });
@@ -215,6 +231,9 @@ impl Controller {
                         if let Some(t) = &s.tool {
                             o = o.with("tool", Value::str(t));
                         }
+                        if s.uncertain {
+                            o = o.with("uncertain", Value::Bool(true));
+                        }
                         if !s.paths.is_empty() {
                             o = o.with("paths", Value::Arr(s.paths.iter().map(|p| Value::str(p)).collect()));
                         }
@@ -226,7 +245,8 @@ impl Controller {
     }
 
     /// Rebuild a controller from a checkpoint. A step that was `active` or `failed` when the image was taken restarts as
-    /// `pending` (what was in flight is not known to have finished); only `verified` steps keep their evidence.
+    /// `pending`; only `verified` steps keep their evidence. A step that was `active` is also marked uncertain: the first changing call
+    /// for it is refused once with the instruction to check the real state first, so an effect is not repeated blindly.
     pub fn restore(mode: Enforcement, image: &Value) -> Result<Controller, String> {
         if image.get("version").and_then(|v| v.as_i64()) != Some(1) {
             return Err("unknown checkpoint version".into());
@@ -234,9 +254,14 @@ impl Controller {
         let mut c = Controller::new(mode, image);
         let raw = image.get("steps").and_then(|s| s.as_array()).ok_or("checkpoint has no steps")?;
         for (s, r) in c.steps.iter_mut().zip(raw) {
-            if r.get("state").and_then(|x| x.as_str()) == Some("verified") {
-                s.state = StepState::Verified;
-                s.evidence = r.get("evidence").and_then(|x| x.as_i64()).unwrap_or(1).max(1) as u32;
+            match r.get("state").and_then(|x| x.as_str()) {
+                Some("verified") => {
+                    s.state = StepState::Verified;
+                    s.evidence = r.get("evidence").and_then(|x| x.as_i64()).unwrap_or(1).max(1) as u32;
+                }
+                // In flight when the process stopped: the effect may or may not have happened. (A failed step is known to have failed.)
+                Some("active") => s.uncertain = true,
+                _ => s.uncertain = r.get("uncertain").and_then(|x| x.as_bool()).unwrap_or(false),
             }
         }
         c.amendments = image.get("amendments").and_then(|v| v.as_i64()).unwrap_or(0).max(0) as u32;
@@ -333,6 +358,7 @@ fn steps_of(plan: &Value) -> Vec<Step> {
                     paths: s.get("paths").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect()).unwrap_or_default(),
                     state: StepState::Pending,
                     evidence: 0,
+                    uncertain: false,
                 })
                 .collect()
         })
@@ -483,9 +509,35 @@ mod tests {
         assert_eq!((r.steps()[0].state, r.steps()[0].evidence), (StepState::Verified, 1));
         assert_eq!(r.steps()[1].state, StepState::Pending, "in-flight work is not assumed done");
         assert!(matches!(r.check("write", None), Verdict::Drift(_)), "the verified step stays finished");
+        assert!(matches!(r.check("edit", None), Verdict::Uncertain(_)), "the step that was in flight is checked once before it is repeated");
         assert_eq!(r.check("edit", None), Verdict::Allowed("b".into()));
         assert!(r.trace.iter().any(|t| t.kind == "resumed"));
         assert!(Controller::restore(Enforcement::Strict, &Value::obj()).is_err());
+    }
+
+    #[test]
+    fn a_step_that_was_in_flight_is_checked_once_and_only_that_step() {
+        let mut c = Controller::new(Enforcement::Warn, &plan(&[("a", Some("write")), ("b", Some("edit")), ("c", Some("shell"))]));
+        c.check("write", None);
+        c.record("a", "write", true);
+        c.check("edit", None); // b is active when the process dies
+        c.check("shell", None);
+        c.record("c", "shell", false); // c is known to have failed
+        let back = nexdra_kernel::json::parse(&nexdra_kernel::json::to_string(&c.checkpoint())).unwrap();
+        let mut r = Controller::restore(Enforcement::Warn, &back).unwrap();
+        assert!(r.steps()[1].uncertain && !r.steps()[0].uncertain && !r.steps()[2].uncertain, "only the in-flight step is uncertain");
+        match r.check("edit", None) {
+            Verdict::Uncertain(m) => assert!(m.contains("read-only tool") && m.contains("'b'"), "{}", m),
+            other => panic!("{:?}", other),
+        }
+        assert!(r.trace.iter().any(|t| t.kind == "resume_check"));
+        assert_eq!(r.check("edit", None), Verdict::Allowed("b".into()), "after the check the call goes through");
+        assert_eq!(r.check("shell", None), Verdict::Allowed("c".into()), "a step that failed is not treated as uncertain");
+        // the flag survives a second crash that happens before the repeat
+        let mut again =
+            Controller::restore(Enforcement::Warn, &nexdra_kernel::json::parse(&nexdra_kernel::json::to_string(&Controller::restore(Enforcement::Warn, &back).unwrap().checkpoint())).unwrap())
+                .unwrap();
+        assert!(matches!(again.check("edit", None), Verdict::Uncertain(_)));
     }
 
     #[test]
