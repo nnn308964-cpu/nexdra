@@ -32,6 +32,7 @@ const USAGE = `usage:
                       [--base-url URL] [--key-env VAR | --key-stdin] [--config DIR]
   nexdra network [show] | set KEY VALUE | reset   timeouts, retries and continuation (stored in network.json)
   nexdra limits [show] | set KEY VALUE | reset   how many model requests may run per minute and at once, overall and per provider (stored in limits.json; nothing is limited until you set a limit)
+  nexdra storage [show] | set KEY DAYS|off | reset | prune [--apply]   what uses the state directory, and an optional retention policy (retention.json; nothing is removed until a policy is set and prune --apply is run)
   nexdra config repair [--config DIR]   set aside a damaged config file and restore the last good copy
   nexdra provider list|remove [--name N] [--config DIR]
   nexdra models --provider N [--cached] [--config DIR]   discover the models a provider offers
@@ -282,6 +283,14 @@ async function main(): Promise<number> {
     if (sub === "show" || sub === "reset") return simple("network", o4, [sub, ...passthrough(o4, ["config"])]);
     if (sub === "set" && o4.positional.length === 2) return simple("network", o4, ["set", "--key", o4.positional[0], "--value", o4.positional[1], ...passthrough(o4, ["config"])]);
     throw new Error("usage: nexdra network [show] | set KEY VALUE | reset   (keys: idle_timeout_s, total_factor, max_stream_s, retries_same, continue_min_chars, status_after_s, stream_fallback, partial_continue)");
+  }
+  if (cmd === "storage") {
+    const sub = rest[0] ?? "show";
+    const o6 = parseArgs(rest.slice(1));
+    if (sub === "show" || sub === "reset") return simple("storage", o6, [sub]);
+    if (sub === "prune") return simple("storage", o6, ["prune", ...(rest.includes("--apply") ? ["--apply"] : [])]);
+    if (sub === "set" && o6.positional.length === 2) return simple("storage", o6, ["set", "--key", o6.positional[0], "--value", o6.positional[1]]);
+    throw new Error("usage: nexdra storage [show] | set KEY DAYS|off | reset | prune [--apply]   (keys: snapshots_days, journal_days, checkpoints_days, tasks_days, tool_memory_days)");
   }
   if (cmd === "limits") {
     const sub = rest[0] ?? "show";

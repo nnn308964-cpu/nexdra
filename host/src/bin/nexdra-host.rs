@@ -654,7 +654,7 @@ fn real_main() -> Result<(), String> {
     let cmd = argv.first().ok_or("usage: nexdra-host run|sessions|conversations|inspect|rules|acs|features|hooks|provider|model|version [options]")?.clone();
     // `provider <add|list|remove>` and `model <select|show>` take a sub-command before their options.
     // `models` keeps its old form (`models --provider NAME`); a word after it (`models card --id X`) is a sub-command.
-    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters")
+    let has_sub = matches!(cmd.as_str(), "provider" | "model" | "rules" | "config" | "features" | "hooks" | "acs" | "deps" | "network" | "limits" | "usermem" | "toolmem" | "adapters" | "storage")
         || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -959,6 +959,25 @@ fn real_main() -> Result<(), String> {
                 v = v.with("warning", Value::str(w));
             }
             out(&v);
+            Ok(())
+        }
+        "storage" => {
+            // Local, no model, no network. `show` reports what uses the state directory; the retention policy (`<state>/retention.json`)
+            // removes nothing until `prune --apply` is run (see host/src/storage.rs for the five prunable areas and what is never pruned).
+            let now = std::time::SystemTime::now();
+            match sub {
+                "show" | "" => out(&nexdra_host::storage::show_value(&state, now)),
+                "set" => {
+                    nexdra_host::storage::set(&state, args.get("key").ok_or("--key is required")?, args.get("value").ok_or("--value is required")?)?;
+                    out(&nexdra_host::storage::show_value(&state, now));
+                }
+                "reset" => {
+                    nexdra_host::storage::reset(&state)?;
+                    out(&nexdra_host::storage::show_value(&state, now));
+                }
+                "prune" => out(&nexdra_host::storage::prune_value(&nexdra_host::storage::prune(&state, &nexdra_host::storage::load(&state), now, args.flag("apply")))),
+                other => return Err(format!("unknown storage command '{}': use show, set, reset or prune", other)),
+            }
             Ok(())
         }
         "limits" => {

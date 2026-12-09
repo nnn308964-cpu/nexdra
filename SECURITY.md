@@ -89,7 +89,7 @@ user is **not** stopped; that cannot be prevented portably.
 | Data | Location | Protection |
 |---|---|---|
 | Configuration, provider list, keys, history | `$NEXDRA_CONFIG_DIR` or `$XDG_CONFIG_HOME/nexdra` or `~/.config/nexdra` | Owner-only permissions; keys plaintext |
-| Sessions, conversations, events, snapshots, intent log, rollback journal | `<state>` (default `./.nexdra`, or `~/.nexdra` on limited storage) | Checksummed; closed to tools; **not encrypted**; snapshots contain prompts and transcripts (credential patterns are replaced with `[REDACTED]` when they are written); no retention policy |
+| Sessions, conversations, events, snapshots, intent log, rollback journal | `<state>` (default `./.nexdra`, or `~/.nexdra` on limited storage) | Checksummed; closed to tools; **not encrypted**; snapshots contain prompts and transcripts (credential patterns are replaced with `[REDACTED]` when they are written); kept until removed: an optional retention policy (`nexdra storage`) can prune old snapshots, journals, checkpoints, task records and tool memory, and removes nothing until you set it |
 | Waiting sub-agent conversations | `<state>/tasks`, keys in `<state>/keys` | Encrypted and signed with OpenSSL 3; without OpenSSL they last only for the session |
 | Resource registry and secrets | `<state>/resources/` | Integrity-checked registry; vault encrypted |
 
