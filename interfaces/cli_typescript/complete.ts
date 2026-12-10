@@ -168,6 +168,7 @@ registerCompletion("/workspace", { subcommands: sub([["status", "this workspace:
 
 registerCompletion("/behavior", { subcommands: sub([["list", "your behavioral rules and which apply here"], ["add", "add one: add TEXT --scope global|project|task"], ["edit", "change one: edit ID TEXT"], ["enable", "turn one on"], ["disable", "turn one off"], ["delete", "remove one"], ["undo", "undo the last change"], ["show", "what the model is told"], ["session", "a rule for this conversation only: session TEXT"]]) });
 
+registerCompletion("/compression", { subcommands: sub([["show", "is it on, and what it has done"], ["stats", "the same, with totals"], ["on", "turn it on"], ["off", "turn it off"]]) });
 registerCompletion("/scroll", { subcommands: sub([["test", "show what the terminal sends when you swipe"], ["mouse", "turn mouse reporting on or off: mouse on|off"]]) });
 registerCompletion("/delegation", { subcommands: sub([["status", "what is delegated now"], ["revoke", "withdraw everything delegated"]]) });
 

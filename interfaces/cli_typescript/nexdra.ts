@@ -400,6 +400,13 @@ async function main(): Promise<number> {
     if (sub === "set" && o11.positional.length === 1) return simple("preset", o11, ["set", "--mode", o11.positional[0], ...ws, ...passthrough(o11, ["config"])]);
     throw new Error("usage: nexdra preset [show] | set acs|traditional|hybrid | clear   (for the project in the current folder)");
   }
+  if (cmd === "compression") {
+    // NACL: whether long tool results are kept whole and command output shortened, and what it has done (bytes, not tokens).
+    const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "show";
+    const o14 = parseArgs(rest[0] && !rest[0].startsWith("--") ? rest.slice(1) : rest);
+    if (!["show", "stats", "on", "off"].includes(sub)) throw new Error("usage: nexdra compression [show|stats] | on | off");
+    return simple("compression", o14, [sub, ...passthrough(o14, ["config"])]);
+  }
   if (cmd === "behavior") {
     // Persistent behavioral rules: how the person wants the agent to work in future conversations (not permissions, not memory).
     const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "list";

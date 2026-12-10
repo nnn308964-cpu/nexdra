@@ -1,0 +1,5 @@
+# compression
+Summary: Long tool results are kept whole and command output is shortened without losing any error line.
+Commands: nexdra compression
+
+nexdra compression shows whether it is on and what it has done (nexdra compression stats is the same); on and off change the setting, and NEXDRA_COMPRESSION=0 turns it off for one run. It only touches a tool result that was over the size limit and would have been cut off anyway. The full text stays available during the session: the agent fetches lines of it with retrieve_output. For command output the long stdout and stderr are shortened by counting repeated lines and collapsing runs that differ only in numbers; lines that look like errors, failures, panics or warnings are never dropped or changed, and a shortening that would lose one is refused. Code, file contents, JSON and everything else are never rewritten, only cut and referenced. Sizes are bytes, not tokens, so no token saving is claimed. Tool calls, arguments and provider data are never touched.

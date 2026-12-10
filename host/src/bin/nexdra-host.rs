@@ -689,6 +689,7 @@ fn real_main() -> Result<(), String> {
             | "access"
             | "trust"
             | "workspace"
+            | "compression"
             | "behavior"
             | "preset"
             | "help-files"
@@ -1131,6 +1132,18 @@ fn real_main() -> Result<(), String> {
                 other => return Err(format!("unknown trust command '{}': use list, add, remove or check", other)),
             }
             out(&nexdra_host::trust::list_value(official.as_deref(), cfg.dir()));
+            Ok(())
+        }
+        "compression" => {
+            // The person's own switch for NACL and its totals (see host/src/compression_cfg.rs). Local, no model.
+            let cfg = UserConfig::locate(args.get("config"))?;
+            match sub {
+                "show" | "stats" | "" => {}
+                "on" => nexdra_host::compression_cfg::set(cfg.dir(), true)?,
+                "off" => nexdra_host::compression_cfg::set(cfg.dir(), false)?,
+                other => return Err(format!("unknown compression command '{}': use show, stats, on or off", other)),
+            }
+            out(&nexdra_host::compression_cfg::value(cfg.dir(), &state));
             Ok(())
         }
         "behavior" => {

@@ -477,3 +477,14 @@ test("everyday tools are offered from the first step: a model that never calls d
   const off = go("0");
   assert.ok(!off.wrote, "discovery-only: the same call is refused until the tool is loaded");
 });
+
+test("compression: on by default, saved off and on again in the configuration folder, with totals that start at zero", () => {
+  const home = mkdtempSync(join(tmpdir(), "nx-comp-"));
+  const go = (...a: string[]) => JSON.parse(spawnSync("node", [cli, "compression", ...a, "--config", join(home, "cfg"), "--state", join(home, "state"), "--json"], { encoding: "utf8", env: { ...process.env, HOME: home } }).stdout);
+  assert.equal(go().enabled, true);
+  assert.equal(go().long_results_handled, 0);
+  assert.equal(go("off").enabled, false);
+  assert.equal(go("show").saved_setting, false, "it stays off");
+  assert.equal(go("on").enabled, true);
+  assert.match(go("stats").note, /bytes, not tokens/);
+});

@@ -487,7 +487,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     }
     // NACL: a long tool result is kept whole and the model can fetch the rest with `retrieve_output`; NEXDRA_COMPRESSION=0 restores the old
     // plain cut-off exactly (and then the tool is not offered, because no result refers to it).
-    let compression = !matches!(std::env::var("NEXDRA_COMPRESSION").ok().as_deref().map(str::trim), Some("0") | Some("off") | Some("false"));
+    let compression = crate::compression_cfg::enabled(UserConfig::locate(o.config_dir.as_deref()).ok().map(|c| c.dir).as_deref(), std::env::var("NEXDRA_COMPRESSION").ok().as_deref());
     nexdra_kernel::nacl::clear();
     nexdra_kernel::nacl::reset_stats();
     if compression {
@@ -1125,6 +1125,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         .with("unverified_steps", Value::Arr(run.unverified_steps.iter().map(|s| Value::str(s)).collect()))
         .with("compression", {
             let st = nexdra_kernel::nacl::stats();
+            crate::compression_cfg::record(&state_dir, &st);
             Value::obj()
                 .with("enabled", Value::Bool(compression))
                 .with("results_handled", Value::Num(st.handled as f64))

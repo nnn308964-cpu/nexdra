@@ -38,6 +38,7 @@ export const COMMANDS: Command[] = [
   { name: "/workspace", description: "Show or set the working directory", takesArgs: true },
   { name: "/delegation", description: "What you allowed the agent to do without asking, for this session", takesArgs: true },
   { name: "/scroll", description: "Test scrolling: shows what your terminal sends when you swipe", takesArgs: false },
+  { name: "/compression", description: "Long tool results: kept whole, command output shortened safely (on/off, stats)", takesArgs: true },
   { name: "/behavior", description: "Rules about how you want Nexdra to work (kept for future conversations)", takesArgs: true },
   { name: "/new", description: "Start a new conversation (the agent forgets the current one)" },
   { name: "/conversations", description: "List your conversations, pick one to read and continue" },
@@ -1201,8 +1202,8 @@ export function splitWords(line: string): string[] {
 /** /resource, /secrets, /intent: the host does the work (no model request). Options such as --type are passed through. */
 /** Runs the same command line as `nexdra <name> <arg>` and shows what it printed. One implementation of each command:
  * the slash command is a front door to the command-line one, so the two cannot drift apart. */
-const CLI_NEEDS_CONFIG = new Set(["behavior", "workspace", "acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files", "pending"]);
-const CLI_NEEDS_STATE = new Set(["workspace", "sessions", "recover", "inspect", "storage", "doctor", "access"]);
+const CLI_NEEDS_CONFIG = new Set(["compression", "behavior", "workspace", "acs", "network", "limits", "features", "hooks", "config", "doctor", "access", "trust", "preset", "help-files", "pending"]);
+const CLI_NEEDS_STATE = new Set(["compression", "workspace", "sessions", "recover", "inspect", "storage", "doctor", "access"]);
 export function cliCommand(s: ReplState, name: string, arg: string): void {
   const words = splitWords(arg);
   if (name === "inspect" && !words.some((w) => !w.startsWith("--")) && s.resume) words.unshift(s.resume);
@@ -1409,6 +1410,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/allow": allowCommand(s, arg); break;
     case "/workspace": workspaceSlash(s, d, arg); break;
     case "/behavior": behaviorSlash(s, arg); break;
+    case "/compression": cliCommand(s, "compression", arg); break;
     case "/delegation": delegationStatus(s, arg); break;
     case "/scroll": say(s, "The scroll test belongs to the workspace screen (the default on a terminal). This classic prompt does not take over the screen: your terminal scrolls its own history."); break;
     case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
