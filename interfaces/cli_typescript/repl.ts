@@ -393,6 +393,7 @@ export function workspaceSlash(s: ReplState, d: Deps, arg: string): void {
   if (!sub || sub === "status") return cliCommand(s, "workspace", ["status", ...here].map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(" "));
   if (sub === "list") return cliCommand(s, "workspace", "list");
   if (sub === "files") return cliCommand(s, "workspace", `files --workspace "${s.workspace}"`);
+  if (sub === "clean") return cliCommand(s, "workspace", `clean --workspace "${s.workspace}" ${rest.join(" ")}`.trim());
   if (sub === "explain") return rest.length ? cliCommand(s, "workspace", `explain "${rest.join(" ")}" --workspace "${s.workspace}"`) : say(s, "Usage: /workspace explain PATH   (who owns the file and whether the agent may change it)");
   if (sub === "switch" || sub === "open") {
     const target = rest.join(" ");

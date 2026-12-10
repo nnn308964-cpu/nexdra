@@ -164,7 +164,7 @@ registerCompletion("/preset", { subcommands: sub([["show", "this project's mode"
 registerCompletion("/pending", { subcommands: sub([["list", "requests waiting for you"], ["approve", "approve one: approve ID"], ["reject", "reject one: reject ID"], ["clear", "reject all"]]) });
 registerCompletion("/help-files", { subcommands: sub([["show", "the pages and their sizes"], ["on", "let the agent read them"], ["off", "stop that"]]) });
 
-registerCompletion("/workspace", { subcommands: sub([["status", "this workspace: identity, files, what the agent created"], ["list", "every workspace Nexdra has worked in"], ["files", "files the agent created or changed, with their owner"], ["explain", "who owns a file and whether the agent may change it: explain PATH"], ["switch", "work in another folder: switch PATH"]]) });
+registerCompletion("/workspace", { subcommands: sub([["status", "this workspace: identity, files, what the agent created"], ["list", "every workspace Nexdra has worked in"], ["files", "files the agent created or changed, with their owner"], ["explain", "who owns a file and whether the agent may change it: explain PATH"], ["clean", "remove the scratch files the agent left (dry run unless --apply)"], ["switch", "work in another folder: switch PATH"]]) });
 
 registerCompletion("/behavior", { subcommands: sub([["list", "your behavioral rules and which apply here"], ["add", "add one: add TEXT --scope global|project|task"], ["edit", "change one: edit ID TEXT"], ["enable", "turn one on"], ["disable", "turn one off"], ["delete", "remove one"], ["undo", "undo the last change"], ["show", "what the model is told"], ["session", "a rule for this conversation only: session TEXT"]]) });
 

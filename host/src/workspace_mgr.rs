@@ -225,6 +225,75 @@ pub fn status(state: &Path, root: &Path, protected: &[PathBuf]) -> Result<Value,
         .with("note", Value::str("Ownership is recorded from what the agent wrote (the rollback journal). Files not listed under `workspace files` are yours: Nexdra has not changed them.")))
 }
 
+/// Removes what the agent left behind in its scratch folder (`<workspace>/.nexdra/scratch`): only files the provenance records as CREATED by
+/// the agent, and only those not modified for `older_than_secs`. Anything else, even inside that folder, is left alone: a file the person put
+/// there, or one that was never recorded, is theirs. Nothing is deleted unless `apply` is true; without it the answer lists what would go.
+pub fn clean(state: &Path, root: &Path, protected: &[PathBuf], apply: bool, older_than_secs: u64) -> Result<Value, String> {
+    let rec = register(state, root, None, protected)?;
+    let id = s(&rec, "workspace_id");
+    let root_c = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let mut files = load_files(state, &id);
+    let now = now_ms();
+    let prefix = ".nexdra/scratch/";
+    let mut eligible: Vec<String> = Vec::new();
+    let mut kept: Vec<Value> = Vec::new();
+    for (rel, v) in files.iter() {
+        if !rel.starts_with(prefix) || rel.contains("..") {
+            continue;
+        }
+        let full = root_c.join(rel);
+        if !full.is_file() {
+            continue;
+        }
+        let age_ms = now.saturating_sub(v.get("last_modified").and_then(|x| x.as_i64()).unwrap_or(0).max(0) as u64);
+        if s(v, "origin") != "agent" {
+            kept.push(Value::obj().with("path", Value::str(rel)).with("why", Value::str("not created by the agent: it is yours")));
+        } else if age_ms < older_than_secs.saturating_mul(1000) {
+            kept.push(Value::obj().with("path", Value::str(rel)).with("why", Value::str("too recent")));
+        } else {
+            eligible.push(rel.clone());
+        }
+    }
+    let mut removed = Vec::new();
+    if apply {
+        for rel in &eligible {
+            if std::fs::remove_file(root_c.join(rel)).is_ok() {
+                files.remove(rel);
+                removed.push(rel.clone());
+            }
+        }
+        // drop folders the cleaning emptied (never the scratch folder's parent)
+        let mut dirs: Vec<PathBuf> = removed.iter().filter_map(|r| root_c.join(r).parent().map(|p| p.to_path_buf())).collect();
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        dirs.dedup();
+        for d in dirs {
+            if d.starts_with(root_c.join(".nexdra").join("scratch")) {
+                let _ = std::fs::remove_dir(&d);
+            }
+        }
+        let mut o = Value::obj();
+        for (k, v) in files {
+            o = o.with(&k, v);
+        }
+        write_atomic(&files_path(state, &id), &json::to_string(&Value::obj().with("version", Value::Num(1.0)).with("files", o)))?;
+    }
+    Ok(Value::obj()
+        .with("type", Value::str("workspace_clean"))
+        .with("workspace_id", Value::str(&id))
+        .with("applied", Value::Bool(apply))
+        .with("would_remove", Value::Arr(eligible.iter().map(|e| Value::str(e)).collect()))
+        .with("removed", Value::Arr(removed.iter().map(|e| Value::str(e)).collect()))
+        .with("kept", Value::Arr(kept))
+        .with(
+            "note",
+            Value::str(if apply {
+                "Removed only files the agent created in .nexdra/scratch. Nothing else was touched."
+            } else {
+                "Dry run: nothing was removed. Add --apply to remove exactly the listed files. Only files the agent created in .nexdra/scratch are ever eligible."
+            }),
+        ))
+}
+
 /// Who owns `path` and whether the agent may change it: `system` (Nexdra's own file, from the update ownership profile), `agent`
 /// (recorded as created by the agent), `user` (inside the workspace, not created by the agent), or `external` (outside the workspace).
 pub fn classify(state: &Path, root: &Path, sys: Option<&crate::system_files::SystemFiles>, path: &Path, protected: &[PathBuf]) -> Result<Value, String> {
@@ -411,5 +480,49 @@ mod classify_tests {
         assert_eq!(who(Path::new("local/made.txt")), ("agent".to_string(), true));
         assert_eq!(who(&outside.join("o.txt")), ("external".to_string(), false));
         assert_eq!(who(Path::new("local/../host.rs")), ("system".to_string(), false), "a .. cannot step around it");
+    }
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+
+    #[test]
+    fn clean_removes_only_what_the_agent_created_in_its_scratch_folder_and_only_when_asked() {
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("nexdra-wsc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (state, root) = (base.join("state"), base.join("p"));
+        let scratch = root.join(".nexdra").join("scratch");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(scratch.join("sub")).unwrap();
+        let mine = scratch.join("scan.py");
+        let nested = scratch.join("sub").join("tmp.txt");
+        let theirs = scratch.join("notes-from-the-person.txt");
+        let outside = root.join("src.py");
+        for f in [&mine, &nested, &theirs, &outside] {
+            std::fs::write(f, "x").unwrap();
+        }
+        let rec = register(&state, &root, None, &[]).unwrap();
+        let id = s(&rec, "workspace_id");
+        let rc = std::fs::canonicalize(&root).unwrap();
+        let ch = |p: &Path, created: bool| Value::obj().with("path", Value::str(&rc.join(p.strip_prefix(&root).unwrap()).display().to_string())).with("created", Value::Bool(created));
+        // the agent created scan.py and sub/tmp.txt, and also edited src.py (which was the person's); notes-from-the-person.txt was never recorded
+        record_run(&state, &id, &root, "s1", &[ch(&mine, true), ch(&nested, true), ch(&outside, false)]).unwrap();
+        let dry = clean(&state, &root, &[], false, 0).unwrap();
+        assert_eq!(dry.get("would_remove").and_then(|a| a.as_array()).unwrap().len(), 2);
+        assert!(mine.exists() && nested.exists(), "a dry run removes nothing");
+        // too recent is kept
+        let recent = clean(&state, &root, &[], true, 3600).unwrap();
+        assert!(recent.get("removed").and_then(|a| a.as_array()).unwrap().is_empty());
+        assert!(mine.exists());
+        let done = clean(&state, &root, &[], true, 0).unwrap();
+        assert_eq!(done.get("removed").and_then(|a| a.as_array()).unwrap().len(), 2);
+        assert!(!mine.exists() && !nested.exists());
+        assert!(!scratch.join("sub").exists(), "the folder the cleaning emptied is removed");
+        assert!(theirs.exists() && outside.exists(), "the person's files and everything outside scratch are untouched");
+        // the removed files are no longer listed as the agent's
+        let listed = files(&state, &root, &[]).unwrap();
+        let paths: Vec<String> = listed.get("files").and_then(|f| f.as_array()).unwrap().iter().map(|r| s(r, "path")).collect();
+        assert_eq!(paths, vec!["src.py".to_string()]);
     }
 }

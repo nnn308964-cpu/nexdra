@@ -1227,6 +1227,7 @@ fn real_main() -> Result<(), String> {
                 }
                 "files" => wm::files(&state, &root, &protected)?,
                 "register" => wm::register(&state, &root, args.get("conversation"), &protected)?.with("type", Value::str("workspace_registered")),
+                "clean" => wm::clean(&state, &root, &protected, args.flag("apply"), args.get("older-than-hours").and_then(|h| h.parse::<u64>().ok()).unwrap_or(1).saturating_mul(3600))?,
                 "explain" => {
                     let target = args.get("path").ok_or("--path is required")?;
                     let repo = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root);
@@ -1238,7 +1239,7 @@ fn real_main() -> Result<(), String> {
                     let c = args.get("conversation").ok_or("--conversation is required")?;
                     wm::for_conversation(&state, c).unwrap_or_else(|| Value::obj().with("workspace_id", Value::Null)).with("type", Value::str("workspace_for"))
                 }
-                other => return Err(format!("unknown workspace command '{}': use status, list, files, explain, register or for", other)),
+                other => return Err(format!("unknown workspace command '{}': use status, list, files, explain, clean, register or for", other)),
             };
             out(&v);
             Ok(())
