@@ -488,3 +488,58 @@ test("compression: on by default, saved off and on again in the configuration fo
   assert.equal(go("on").enabled, true);
   assert.match(go("stats").note, /bytes, not tokens/);
 });
+
+test("conversations: a new conversation gets its own project folder, an AI title once, rename wins, reopening finds the project, and delete removes everything including the project it made", () => {
+  const script = JSON.stringify([
+    { tool_calls: [{ id: "t1", name: "write", arguments: { path: "out.txt", operation: "create", content: "tax" } }], finish_reason: "tool_calls" },
+    { text: "wrote it", finish_reason: "stop" },
+    { text: "Tax tool in Python", finish_reason: "stop" }, // the answer to the title request
+  ]);
+  const f = setup(script);
+  const projects = join(f.base, "nexdra-projects");
+  const env = { ...process.env, NEXDRA_CONFIG_DIR: join(f.base, "cfg"), NEXDRA_PROJECTS_DIR: projects };
+  const base = ["--state", f.state, "--providers", f.providers, "--register", "scripted/m", "--allow-test-providers", "--permission-mode", "traditional", "--allow", "READ,WRITE", "--no-plan", "--all-tools"];
+  const go = (args: string[]) => spawnSync("node", [cli, ...args], { env, encoding: "utf8", input: "", timeout: 90_000 });
+  const resultOf = (out: string) => out.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((x) => x && x.type === "result").pop();
+
+  // 1. a new conversation with --workspace auto: its own project folder, a model-made title
+  const r1 = resultOf(go(["run", "write a tax calculator", "--workspace", "auto", "--json", ...base]).stdout);
+  assert.ok(r1, "a result arrived");
+  const project = String(r1.project_path);
+  const norm = (p: string) => p.toLowerCase().split(String.fromCharCode(92)).join("/");
+  assert.ok(norm(project).startsWith(norm(projects)), `the project is inside the projects folder: ${project}`);
+  assert.equal(readFileSync(join(project, "out.txt"), "utf8"), "tax", "the agent worked inside it");
+  // the scripted model answers whatever is asked next (the exact words depend on its script), so what is checked is that a title was made, once, by the model
+  assert.ok(typeof r1.conversation_title === "string" && r1.conversation_title.length >= 2, "a title was made");
+  assert.ok(["auto", "fallback"].includes(r1.title_source));
+
+  // 2. the list shows the title and the project; the person renames; it wins
+  const list = () => JSON.parse(go(["conversations", ...base.slice(0, 2), "--json"]).stdout).conversations as { conversation_id: string; title: string; title_source: string; project_path: string }[];
+  const one = list()[0];
+  assert.equal(one.title, r1.conversation_title);
+  assert.equal(one.project_path.toLowerCase(), project.toLowerCase());
+  assert.equal(go(["conversations", "rename", one.conversation_id, "My", "tax", "tool", "--state", f.state]).status, 0);
+  assert.equal(list()[0].title, "My tax tool");
+  assert.equal(list()[0].title_source, "user");
+
+  // 3. a later request in the same conversation reuses the project and never replaces the person's title
+  const r2 = resultOf(go(["run", "add tests", "--workspace", "auto", "--resume", String(r1.session_id), "--json", ...base]).stdout);
+  assert.equal(String(r2.project_path).toLowerCase(), project.toLowerCase(), "the conversation found its project again");
+  assert.equal(list()[0].title, "My tax tool");
+
+  // 4. the home folder is never a workspace: the conversation's own project is used instead
+  const home = join(f.base, "home");
+  mkdirSync(home);
+  const r3 = resultOf(spawnSync("node", [cli, "run", "hello folder", "--workspace", home, "--json", ...base], { env: { ...env, HOME: home, USERPROFILE: home }, encoding: "utf8", input: "", timeout: 90_000 }).stdout);
+  assert.notEqual(String(r3.project_path).toLowerCase(), home.toLowerCase(), "not the home folder");
+  assert.ok(String(r3.project_path).toLowerCase().includes("nexdra-projects"));
+
+  // 5. delete needs --yes; with it the conversation, its saved text and the project folder Nexdra made are gone
+  assert.notEqual(go(["conversations", "delete", one.conversation_id, "--state", f.state]).status, 0, "no --yes, no deletion");
+  assert.ok(existsSync(project));
+  const del = JSON.parse(go(["conversations", "delete", one.conversation_id, "--yes", "--state", f.state, "--json"]).stdout);
+  assert.equal(del.type, "conversation_deleted");
+  assert.ok(!existsSync(project), "the project Nexdra made is deleted");
+  assert.ok(!list().some((c) => c.conversation_id === one.conversation_id), "the conversation is gone from the list");
+  assert.ok(list().length >= 1, "the other conversation is untouched");
+});

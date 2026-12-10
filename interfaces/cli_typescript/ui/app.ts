@@ -12,12 +12,13 @@ import { MAX_RERUNS, nextArgs, offerFor } from "../offers.ts";
 import { missingFinal, renderCommandError, renderEvent, renderPlan, type HostLine } from "../render.ts";
 import { updateModeStatus, updateModeNotice, updateScreenLines } from "../updater.ts";
 import { compactNow } from "../compact.ts";
-import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, longPasteHook, delegationRequest, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
+import { COMMANDS, completionSource, asyncCall, capabilityPlanText, chatHostArgs, compactTarget, handleLine, hasModel, longPasteHook, delegationRequest, adoptRunResult, monitorOf, planPreviewEnabled, prefsOf, tokenLine, type Deps, type ReplState } from "../repl.ts";
 import { labelBefore } from "../attachments.ts";
 import { recognizeDelegation } from "../delegation.ts";
 import { Scroller } from "./scroll.ts";
 import { ScrollProbe } from "./scrollprobe.ts";
 import { arrowsScroll, isTermux } from "./screen.ts";
+import { existsSync } from "node:fs";
 import { RowCache, type ChatMessage } from "./messages.ts";
 import { renderFrame, type ExecEvent, type ViewState } from "./frame.ts";
 import { Screen, fullScreenSupported, type Env, type ScreenOut } from "./screen.ts";
@@ -572,6 +573,8 @@ export class Workspace {
           return this.finish(0);
         case "/new":
           this.s.resume = undefined;
+          this.s.convId = undefined;
+          this.s.convTitle = undefined;
           this.view.messages = [];
           this.view.events = [];
           this.system("Started a new conversation.");
@@ -706,6 +709,7 @@ export class Workspace {
       }
       const id = out.result?.session_id;
       if (typeof id === "string" && id) this.s.resume = id;
+      adoptRunResult(this.s, out.result, (t) => this.system(t));
       if (out.code !== 0 && out.code !== 3 && !this.current?.content) this.system(`(exit status ${out.code})`, "warn");
     } catch (e) {
       this.system(renderCommandError(String(e instanceof Error ? e.message : String(e))), "error");
@@ -862,6 +866,10 @@ export class Workspace {
       this.view.messages = [];
       for (const m of Array.isArray(o.line.messages) ? (o.line.messages as HostLine[]) : []) this.add(m.role === "user" ? "user" : "assistant", str(m.text));
       this.s.resume = str(o.line.last_session_id);
+      this.s.convId = str(o.line.conversation_id ?? c.conversation_id);
+      this.s.convTitle = str(o.line.title ?? "");
+      const own = typeof o.line.project_path === "string" ? o.line.project_path : "";
+      if (own && existsSync(own)) this.s.workspace = own;
       this.system(`Opened "${str(o.line.title ?? c.conversation_id)}". Your next request continues it. /new starts a fresh one.`);
       return;
     }

@@ -159,11 +159,36 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     std::fs::create_dir_all(&o.state_dir).map_err(|e| format!("state dir: {}", e))?;
     let state_dir = std::fs::canonicalize(&o.state_dir).map_err(|e| e.to_string())?;
     let _lock = StateLock::acquire(&state_dir)?;
-    let workspace = std::fs::canonicalize(&o.workspace).map_err(|e| format!("workspace: {}", e))?;
     let agent_requestable: Vec<Category> = o.requestable.iter().copied().filter(|c| !o.categories.contains(c) && !matches!(c, Category::Administration | Category::AccessSecret)).collect();
     let repo_root = std::fs::canonicalize(&o.repo_root).map_err(|e| format!("repo root: {}", e))?;
     let sd = StateDir::open(&state_dir, 8 << 20)?;
     let (history, conversation_id) = load_history(&sd, o.resume.as_deref())?;
+    // The folder this conversation works in. `--workspace auto` (or the home folder, which is never a workspace) means the conversation's own
+    // project: the one recorded for it when it is reopened, else a new folder in the projects folder. A folder the person names is used
+    // as it is and remembered for the conversation.
+    let workspace = {
+        let conv_key = conversation_id.clone().unwrap_or_else(|| session.clone());
+        let cfg_dir = UserConfig::locate(o.config_dir.as_deref()).ok().map(|c| c.dir);
+        let given = o.workspace.to_string_lossy().to_string();
+        let own_project = |why: Option<&str>| -> Result<PathBuf, String> {
+            let p = crate::conv_admin::project_for(&state_dir, cfg_dir.as_deref(), &conv_key, &crate::conv_admin::fallback_title(&o.prompt))?;
+            if let Some(w) = why {
+                warn(&ui, &format!("{} Working in this conversation's own project folder instead: {}", w, p.display()));
+            }
+            std::fs::canonicalize(&p).map_err(|e| format!("project folder: {}", e))
+        };
+        if given == "auto" || given.is_empty() {
+            own_project(None)?
+        } else {
+            let canon = std::fs::canonicalize(&o.workspace).map_err(|e| format!("workspace: {}", e))?;
+            if crate::conv_admin::is_home_or_parent(&canon) {
+                own_project(Some("Your home folder (or a folder that contains it) is never used as a workspace: it holds credentials and everything else."))?
+            } else {
+                let _ = crate::conv_admin::remember_project(&state_dir, &conv_key, &canon);
+                canon
+            }
+        }
+    };
 
     let bus = Arc::new(EventBus::new());
     sd.log.attach(&bus);
@@ -1099,7 +1124,17 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     for (id, note) in hooks.run_session_close(&session) {
         ev(&bus, "hook.session_close", Value::obj().with("hook", Value::str(&id)).with("note", Value::str(&note)));
     }
+    // The conversation's title, made once when its first request ends (never replacing one the person set), and its project folder.
+    let titled = if o.summarize {
+        None
+    } else {
+        let use_model = !small_talk && !matches!(std::env::var("NEXDRA_AUTO_TITLE").ok().as_deref().map(str::trim), Some("0") | Some("off") | Some("false"));
+        crate::conv_admin::ensure_title(&state_dir, &conversation, &o.prompt, &run.final_text, if use_model { Some(model.as_ref()) } else { None }).ok()
+    };
     let mut result = Value::obj()
+        .with("conversation_title", titled.as_ref().map(|t| Value::str(&t.0)).unwrap_or(Value::Null))
+        .with("title_source", titled.as_ref().map(|t| Value::str(&t.1)).unwrap_or(Value::Null))
+        .with("project_path", Value::str(&crate::conv_admin::plain(&workspace)))
         .with("type", Value::str("result"))
         .with("session_id", Value::str(&session))
         .with("conversation_id", Value::str(&conversation))

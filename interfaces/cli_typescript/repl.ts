@@ -40,6 +40,9 @@ export const COMMANDS: Command[] = [
   { name: "/scroll", description: "Test scrolling: shows what your terminal sends when you swipe", takesArgs: false },
   { name: "/compression", description: "Long tool results: kept whole, command output shortened safely (on/off, stats)", takesArgs: true },
   { name: "/behavior", description: "Rules about how you want Nexdra to work (kept for future conversations)", takesArgs: true },
+  { name: "/rename", description: "Rename this conversation", takesArgs: true },
+  { name: "/delete", description: "Delete a conversation and everything kept for it", takesArgs: true },
+  { name: "/projects", description: "Where conversation projects are kept (show or change)", takesArgs: true },
   { name: "/new", description: "Start a new conversation (the agent forgets the current one)" },
   { name: "/conversations", description: "List your conversations, pick one to read and continue" },
   { name: "/resume", description: "Same as /conversations" },
@@ -129,6 +132,9 @@ export type ReplState = {
   agent?: string;
   /** Session whose saved conversation the next request continues. */
   resume?: string;
+  /** The conversation being worked in and its title (from the last result or when it was opened). */
+  convId?: string;
+  convTitle?: string;
   /** Behavioral rules the person set for this conversation only (`/behavior session TEXT`); sent with every request, never stored. */
   sessionRules?: string[];
   /** What the person delegated for this running session (`you may edit files for the whole session`): sent with every request as --delegate. Never stored. */
@@ -817,6 +823,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
   }
   if (out.code !== 0 && out.code !== 3) say(s, `(exit status ${out.code})`);
   recordRun(s, out.result);
+  adoptRunResult(s, out.result, (t) => say(s, t));
   // The next request continues this conversation. A failed start (no result) keeps the previous one.
   const id = out.result?.session_id;
   if (typeof id === "string" && id) s.resume = id;
@@ -1284,6 +1291,67 @@ export async function adaptersCommand(s: ReplState, d: Deps, arg: string): Promi
   show(host([...args, "--confirm", ...(reason ? ["--reason", reason] : [])]));
 }
 
+/** What a finished request tells the interface about its conversation: the folder it works in (a new conversation gets its own project
+ * folder when the current one is the home folder) and its title (made once from the first message). Said once, when it changes. */
+export function adoptRunResult(s: ReplState, result: HostLine | null | undefined, tell: (t: string) => void): void {
+  if (!result) return;
+  if (typeof result.conversation_id === "string") s.convId = result.conversation_id;
+  const project = typeof result.project_path === "string" ? result.project_path : "";
+  if (project && project !== s.workspace) {
+    s.workspace = project;
+    tell(`Working folder for this conversation: ${project}`);
+  }
+  const title = typeof result.conversation_title === "string" ? result.conversation_title : "";
+  if (title && title !== s.convTitle) {
+    s.convTitle = title;
+    tell(`Conversation title: ${title}  (change it with /rename NEW TITLE)`);
+  }
+}
+
+/** /rename TITLE: the person's own title for the current conversation; an automatic title never replaces it. */
+export function renameCommand(s: ReplState, d: Deps, arg: string): void {
+  if (!s.convId) return say(s, "There is no conversation to rename yet: send a message first, or open one with /conversations.");
+  if (!arg.trim()) return say(s, `Usage: /rename NEW TITLE   (now: ${s.convTitle ?? s.convId})`);
+  const r = d.hostCall(["conversations", "--rename", s.convId, "--title", arg.trim(), ...(s.state ? ["--state", s.state] : [])]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  s.convTitle = String(r.line?.title ?? arg.trim());
+  say(s, `Renamed: ${s.convTitle}`);
+}
+
+/** /projects [PATH]: where the folders of conversations live (never the home folder itself). */
+export function projectsCommand(s: ReplState, d: Deps, arg: string): void {
+  const r = d.hostCall(["conversations", "--projects-dir", arg.trim() || "show", ...(s.state ? ["--state", s.state] : []), ...(s.config ? ["--config", s.config] : [])]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  say(s, `Projects folder: ${String(r.line?.projects_dir ?? "")}${r.line?.exists === false ? "  (created when a conversation first needs it)" : ""}`);
+}
+
+/** /delete [ID]: removes a conversation and everything kept for it, after the person types the word. */
+export async function deleteCommand(s: ReplState, d: Deps, arg: string): Promise<void> {
+  const st = s.state ? ["--state", s.state] : [];
+  let id = arg.trim() || s.convId || "";
+  if (!id) {
+    const r = d.hostCall(["conversations", ...st]);
+    const all = arr(r.line?.conversations);
+    if (!r.ok || all.length === 0) return say(s, "There is no conversation to delete.");
+    const picked = await pick(s.term, "Delete which conversation?", all.slice(0, 50).map((x) => ({ label: String(x.title || x.conversation_id), description: `${String(x.updated_at ?? "")}  ${String(x.requests ?? 1)} request(s)`, value: String(x.conversation_id) })));
+    if (!picked) return say(s, "No change.");
+    id = picked;
+  }
+  say(s, `This deletes conversation ${id} and EVERYTHING kept for it: the saved messages, its memory, rollback copies, attachments, and the project folder Nexdra made for it (a folder you chose yourself is never deleted). It cannot be undone.`);
+  const answer = await ask(s, "Type DELETE to confirm> ");
+  if (answer === null || answer.trim() !== "DELETE") return say(s, "Cancelled: nothing was deleted.");
+  const r = d.hostCall(["conversations", "--delete", id, ...st, ...(s.config ? ["--config", s.config] : [])]);
+  if (!r.ok) return say(s, renderCommandError(String(r.error)));
+  const line = r.line ?? {};
+  say(s, `Deleted. Project: ${String(line.project ?? "none")}. Memory records erased: ${String(line.memory_records_erased ?? 0)}.`);
+  for (const n of arr(line.not_removed)) say(s, `  note: ${String(n)}`);
+  if (s.convId === id || s.resume === id) {
+    s.resume = undefined;
+    s.convId = undefined;
+    s.convTitle = undefined;
+  }
+}
+
 export async function conversationsCommand(s: ReplState, d: Deps): Promise<void> {
   const st = s.state ? ["--state", s.state] : [];
   const r = d.hostCall(["conversations", ...st]);
@@ -1306,8 +1374,16 @@ export async function conversationsCommand(s: ReplState, d: Deps): Promise<void>
   }
   say(s, "--- end ---");
   s.resume = String(o.line.last_session_id);
+  s.convId = String(o.line.conversation_id ?? id);
+  s.convTitle = String(o.line.title ?? "");
   say(s, "Your next request continues this conversation. /new starts a fresh one.");
-  // The conversation reopens in the workspace it worked in (the Workspace Manager remembers it), if that folder still exists.
+  // The conversation reopens in the folder it worked in: its own project when it has one, else the workspace the Workspace Manager remembers.
+  const own = typeof o.line.project_path === "string" ? o.line.project_path : "";
+  if (own && existsSync(own) && own !== s.workspace) {
+    s.workspace = own;
+    say(s, `Working folder restored: ${own}`);
+    return;
+  }
   const w = d.hostCall(["workspace", "for", "--conversation", id, ...st, ...(s.config ? ["--config", s.config] : [])]);
   const root = w.ok && typeof w.line?.root_path === "string" ? String(w.line.root_path) : "";
   if (root && root !== s.workspace) {
@@ -1414,7 +1490,10 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/compression": cliCommand(s, "compression", arg); break;
     case "/delegation": delegationStatus(s, arg); break;
     case "/scroll": say(s, "The scroll test belongs to the workspace screen (the default on a terminal). This classic prompt does not take over the screen: your terminal scrolls its own history."); break;
-    case "/new": s.resume = undefined; say(s, "Started a new conversation."); break;
+    case "/new": s.resume = undefined; s.convId = undefined; s.convTitle = undefined; say(s, "Started a new conversation."); break;
+    case "/rename": renameCommand(s, d, arg); break;
+    case "/delete": await deleteCommand(s, d, arg); break;
+    case "/projects": projectsCommand(s, d, arg); break;
     case "/conversations": case "/resume": await conversationsCommand(s, d); break;
     case "/mode": await modeCommand(s, arg); break;
     case "/rules": await rulesCommand(s, d, arg); break;

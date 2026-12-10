@@ -131,7 +131,8 @@ Every permission change needs a reason and is audited. `auto_max_risk` is the hi
 | Command | Purpose |
 |---|---|
 | `nexdra sessions [--state DIR]` | List sessions |
-| `nexdra conversations [--open ID] [--state DIR]` | List conversations, or show one as messages |
+| `nexdra conversations [--open ID] [--state DIR]` | List conversations (title, project folder), or show one as messages |
+| `nexdra conversations rename ID NEW TITLE` / `delete ID --yes [--keep-project]` / `projects-dir [PATH]` | Rename (your title is never replaced by an automatic one); delete a conversation with everything kept for it (messages, memory, rollback copies, attachments, the project folder Nexdra made; never a folder you chose); show or change where conversation projects are kept (default `~/nexdra-projects`, never the home folder itself) |
 | `nexdra inspect <session> [--state DIR] [--transcript]` | One session's record |
 | `nexdra rollback <session> [--path FILE] [--dry-run] [--state DIR]` | Undo the file changes made with the write tool and by shell commands (all, or one file) |
 | `nexdra recover [--state DIR]` | Report on and repair durable state |
@@ -170,6 +171,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/behavior [list]` / `add` / `edit` / `enable` / `disable` / `delete` / `undo` / `show` / `session TEXT` | Behavioral rules (see `nexdra behavior`); `session TEXT` sets one for this conversation only and stores nothing |
 | `/workspace [status]` / `list` / `files` / `explain PATH` / `clean [--apply]` / `switch PATH` / `PATH` | Show the active workspace, list all, show file ownership, or move to another folder (validated; Nexdra's own folders are refused). `/resume` restores the workspace a conversation used |
 | `/new` | New conversation (the agent forgets the current one) |
+| `/rename TITLE`, `/delete [ID]`, `/projects [PATH]` | Rename the current conversation; delete one (you type DELETE to confirm); show or change the projects folder |
 | `/conversations`, `/resume` | List past conversations; pick one to read and continue |
 | `/diff` | Show what the agent changed in the last request (a diff per file, while files still match what the agent wrote) |
 | `/rollback [preview]` | Undo the last request's write-tool changes; `preview` lists them first |

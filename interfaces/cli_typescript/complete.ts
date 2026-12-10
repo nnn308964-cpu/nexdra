@@ -251,3 +251,6 @@ for (const cmd of ["/rules", "/acs"]) {
 }
 // /model takes provider/model: the configured providers are offered as "provider/" (the model list needs the network, so it is chosen from /models).
 registerCompletion("/model", { names: (env) => providerItems(env).map((i) => ({ ...i, name: `${i.name}/`, kind: "value", description: "then pick a model: /model " + i.name + "/MODEL" })) });
+registerCompletion("/rename", {});
+registerCompletion("/delete", { names: conversationItems });
+registerCompletion("/projects", { subcommands: sub([["show", "where conversation projects are kept"]]) });

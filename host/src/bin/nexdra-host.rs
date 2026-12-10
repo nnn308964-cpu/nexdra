@@ -549,6 +549,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             "apply",
             "write",
             "forever",
+            "keep-project",
         ]
         .contains(&k)
         {
@@ -804,6 +805,40 @@ fn real_main() -> Result<(), String> {
             Ok(())
         }
         "conversations" => {
+            // Managing conversations (see host/src/conv_admin.rs): rename, delete with everything kept for it, the projects folder.
+            let cfg_dir = UserConfig::locate(args.get("config")).ok().map(|c| c.dir);
+            let resolve = |id: &str| -> Result<String, String> {
+                let all = list_conversations(&state)?;
+                let hit = all
+                    .get("conversations")
+                    .and_then(|c| c.as_array())
+                    .and_then(|a| a.iter().find(|c| c.get("conversation_id").and_then(|x| x.as_str()) == Some(id) || c.get("last_session_id").and_then(|x| x.as_str()) == Some(id)).cloned());
+                hit.and_then(|c| c.get("conversation_id").and_then(|x| x.as_str()).map(String::from)).ok_or_else(|| format!("no conversation '{}' in this state directory", id))
+            };
+            if let Some(id) = args.get("rename") {
+                let conv = resolve(id)?;
+                let t = nexdra_host::conv_admin::rename(&state, &conv, args.get("title").ok_or("--title is required")?)?;
+                out(&Value::obj().with("type", Value::str("conversation_renamed")).with("conversation_id", Value::str(&conv)).with("title", Value::str(&t)));
+                return Ok(());
+            }
+            if let Some(id) = args.get("delete") {
+                if lock_live(&state) {
+                    return Err("a request is running in this state folder; stop it before deleting a conversation".into());
+                }
+                let conv = resolve(id)?;
+                let sessions = nexdra_host::inspect::sessions_of(&state, &conv)?;
+                out(&nexdra_host::conv_admin::delete(&state, cfg_dir.as_deref(), &conv, &sessions, !args.flag("keep-project"))?);
+                return Ok(());
+            }
+            if args.get("projects-dir").is_some() {
+                let c = cfg_dir.clone().ok_or("no configuration folder")?;
+                if let Some(d) = args.get("projects-dir").filter(|d| *d != "show") {
+                    nexdra_host::conv_admin::set_projects_dir(&c, std::path::Path::new(d))?;
+                }
+                let dir = nexdra_host::conv_admin::projects_dir(Some(&c))?;
+                out(&Value::obj().with("type", Value::str("projects_dir")).with("projects_dir", Value::str(&dir.display().to_string())).with("exists", Value::Bool(dir.is_dir())).with("note", Value::str("Conversations that have no folder of their own get one here, created when needed. Deleting a conversation deletes only the folders Nexdra created here for it; a folder you chose yourself is never deleted.")));
+                return Ok(());
+            }
             let v = match args.get("open") {
                 Some(id) => open_conversation(&state, id)?.with("type", Value::str("conversation")),
                 None => list_conversations(&state)?.with("type", Value::str("conversations")),

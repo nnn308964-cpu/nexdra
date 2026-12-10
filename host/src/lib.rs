@@ -10,6 +10,7 @@ pub mod builtin_hooks;
 pub mod compact;
 pub mod complete;
 pub mod compression_cfg;
+pub mod conv_admin;
 pub mod create;
 pub mod ctxcmd;
 pub mod deps_admin;

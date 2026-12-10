@@ -86,7 +86,7 @@ function printLine(l: unknown): void {
 }
 
 type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
-const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit", "apply"]);
+const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit", "apply", "keep-project"]);
 
 function parseArgs(argv: string[]): Opts {
   const o: Opts = { positional: [], values: new Map(), flags: new Set() };
@@ -565,8 +565,21 @@ The token is the password for this bridge: keep it private. Ctrl-C stops it.
       if (!id) throw new Error("rollback needs a session id (see: nexdra sessions)");
       return simple("rollback", o, ["--session", id, ...(val(o, "path") ? ["--path", val(o, "path") as string] : []), ...(o.flags.has("dry-run") ? ["--dry-run"] : [])]);
     }
-    case "conversations":
+    case "conversations": {
+      // list | --open ID | rename ID TITLE | delete ID [--keep-project] --yes | projects-dir [PATH]
+      const sub = o.positional[0];
+      if (sub === "rename") {
+        if (o.positional.length < 3) throw new Error("usage: nexdra conversations rename ID NEW TITLE");
+        return simple("conversations", o, ["--rename", o.positional[1], "--title", o.positional.slice(2).join(" ")]);
+      }
+      if (sub === "delete") {
+        if (o.positional.length !== 2) throw new Error("usage: nexdra conversations delete ID [--keep-project] --yes   (removes the conversation and everything kept for it: saved text, memory, rollback copies, attachments, and the project folder Nexdra made for it)");
+        if (!o.flags.has("yes")) throw new Error("this deletes the conversation and everything kept for it, and cannot be undone: add --yes to confirm");
+        return simple("conversations", o, ["--delete", o.positional[1], ...(o.flags.has("keep-project") ? ["--keep-project"] : [])]);
+      }
+      if (sub === "projects-dir") return simple("conversations", o, ["--projects-dir", o.positional[1] ?? "show", ...passthrough(o, ["config"])]);
       return simple("conversations", o, val(o, "open") ? ["--open", val(o, "open") as string] : []);
+    }
     case "inspect": {
       const id = o.positional[0];
       if (!id) throw new Error("inspect needs a session id");

@@ -150,15 +150,35 @@ fn collect_conversations(state: &Path) -> Result<Vec<ConvEntry>, String> {
     Ok(convs)
 }
 
-/// Conversations in a state folder: sessions sharing a conversation id, with the first request as the title.
+/// The ids of the sessions that belong to conversation `conv` (finished ones with a saved snapshot, plus a session whose id is `conv`).
+pub fn sessions_of(state: &Path, conv: &str) -> Result<Vec<String>, String> {
+    let listed = list_sessions(state, false)?;
+    let sd = open(state)?;
+    let mut out = Vec::new();
+    for s in listed.get("sessions").and_then(|s| s.as_array()).cloned().unwrap_or_default() {
+        let Some(id) = s.get("session_id").and_then(|x| x.as_str()) else { continue };
+        let belongs =
+            id == conv || sd.snapshots.load_latest(&format!("session-{}", id))?.and_then(|snap| snap.data.get("conversation_id").and_then(|c| c.as_str()).map(|c| c == conv)).unwrap_or(false);
+        if belongs {
+            out.push(id.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Conversations in a state folder: sessions sharing a conversation id. The title is the person's or the automatic one when there is one,
+/// else the first request.
 pub fn list_conversations(state: &Path) -> Result<Value, String> {
     let convs = collect_conversations(state)?;
     let items: Vec<Value> = convs
         .iter()
         .map(|c| {
+            let m = crate::conv_admin::load(state, &c.conversation_id);
             Value::obj()
                 .with("conversation_id", Value::str(&c.conversation_id))
-                .with("title", Value::str(&c.title))
+                .with("title", Value::str(if m.title.is_empty() { &c.title } else { &m.title }))
+                .with("title_source", Value::str(if m.title.is_empty() { "first_message" } else { &m.title_source }))
+                .with("project_path", Value::str(&m.project_path))
                 .with("started_at", Value::str(&c.started_at))
                 .with("updated_at", Value::str(&c.updated_at))
                 .with("requests", Value::Num(c.requests as f64))
@@ -197,9 +217,11 @@ pub fn open_conversation(state: &Path, id: &str) -> Result<Value, String> {
             _ => {}
         }
     }
+    let m = crate::conv_admin::load(state, &c.conversation_id);
     Ok(Value::obj()
         .with("conversation_id", Value::str(&c.conversation_id))
-        .with("title", Value::str(&c.title))
+        .with("title", Value::str(if m.title.is_empty() { &c.title } else { &m.title }))
+        .with("project_path", Value::str(&m.project_path))
         .with("requests", Value::Num(c.requests as f64))
         .with("last_session_id", Value::str(&c.last_session_id))
         .with("plan", snap.data.get("plan").cloned().unwrap_or(Value::Null))
