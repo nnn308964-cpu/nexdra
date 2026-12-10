@@ -40,6 +40,7 @@ export const COMMANDS: Command[] = [
   { name: "/scroll", description: "Test scrolling: shows what your terminal sends when you swipe", takesArgs: false },
   { name: "/compression", description: "Long tool results: kept whole, command output shortened safely (on/off, stats)", takesArgs: true },
   { name: "/behavior", description: "Rules about how you want Nexdra to work (kept for future conversations)", takesArgs: true },
+  { name: "/web", description: "Open Nexdra in your browser (local web interface); /web stop closes it", takesArgs: true },
   { name: "/rename", description: "Rename this conversation", takesArgs: true },
   { name: "/delete", description: "Delete a conversation and everything kept for it", takesArgs: true },
   { name: "/projects", description: "Where conversation projects are kept (show or change)", takesArgs: true },
@@ -134,6 +135,8 @@ export type ReplState = {
   resume?: string;
   /** The conversation being worked in and its title (from the last result or when it was opened). */
   convId?: string;
+  /** The running web interface started with /web. */
+  web?: { url: string; stop: () => void };
   convTitle?: string;
   /** Behavioral rules the person set for this conversation only (`/behavior session TEXT`); sent with every request, never stored. */
   sessionRules?: string[];
@@ -1318,6 +1321,28 @@ export function renameCommand(s: ReplState, d: Deps, arg: string): void {
   say(s, `Renamed: ${s.convTitle}`);
 }
 
+/** /web [stop]: starts the web interface on this computer only and prints its address (the part after # is the access key). */
+export async function webCommand(s: ReplState, arg: string): Promise<void> {
+  if (arg.trim() === "stop") {
+    if (!s.web) return say(s, "The web interface is not running.");
+    s.web.stop();
+    s.web = undefined;
+    return say(s, "The web interface is stopped.");
+  }
+  try {
+    if (!s.web) {
+      const { startWeb } = await import("./web.ts");
+      s.web = await startWeb({ state: s.state, config: s.config });
+    }
+    say(s, `Web interface (this computer only):
+  ${s.web.url}
+The part after # is the access key: keep it private. /web stop closes it.`);
+    if (arg.trim() === "open") (await import("./web.ts")).openInBrowser(s.web.url);
+  } catch (e) {
+    say(s, renderCommandError(String(e instanceof Error ? e.message : e)));
+  }
+}
+
 /** /projects [PATH]: where the folders of conversations live (never the home folder itself). */
 export function projectsCommand(s: ReplState, d: Deps, arg: string): void {
   const r = d.hostCall(["conversations", "--projects-dir", arg.trim() || "show", ...(s.state ? ["--state", s.state] : []), ...(s.config ? ["--config", s.config] : [])]);
@@ -1491,6 +1516,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/delegation": delegationStatus(s, arg); break;
     case "/scroll": say(s, "The scroll test belongs to the workspace screen (the default on a terminal). This classic prompt does not take over the screen: your terminal scrolls its own history."); break;
     case "/new": s.resume = undefined; s.convId = undefined; s.convTitle = undefined; say(s, "Started a new conversation."); break;
+    case "/web": await webCommand(s, arg); break;
     case "/rename": renameCommand(s, d, arg); break;
     case "/delete": await deleteCommand(s, d, arg); break;
     case "/projects": projectsCommand(s, d, arg); break;

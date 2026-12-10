@@ -86,7 +86,7 @@ function printLine(l: unknown): void {
 }
 
 type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
-const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit", "apply", "keep-project"]);
+const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit", "apply", "keep-project", "open"]);
 
 function parseArgs(argv: string[]): Opts {
   const o: Opts = { positional: [], values: new Map(), flags: new Set() };
@@ -414,7 +414,7 @@ async function main(): Promise<number> {
     const client = new NexdraClient({ stateDir, hostPath: hostBinary() });
     await client.connect();
     const page = readFileSync(join(repoRoot, "protocols", "sdk", "web", "index.html"), "utf8");
-    const bridge = new Bridge({ client, page, port: Number(val(o15, "port") ?? 0) || 0 });
+    const bridge = new Bridge({ client, page, webDir: join(repoRoot, "protocols", "sdk", "web"), port: Number(val(o15, "port") ?? 0) || 0 });
     const { port, token } = await bridge.listen();
     process.stdout.write(`Nexdra bridge listening on 127.0.0.1 only.
 Open:  http://127.0.0.1:${port}/#token=${token}
@@ -426,6 +426,23 @@ The token is the password for this bridge: keep it private. Ctrl-C stops it.
     });
     bridge.close();
     client.close();
+    return 0;
+  }
+  if (cmd === "web") {
+    // The web interface (plain HTML, CSS, JavaScript) on this computer only: nexdra web [--port N] [--open] [--state DIR]
+    const ow = parseArgs(rest);
+    const { startWeb, openInBrowser } = await import("./web.ts");
+    const h = await startWeb({ state: val(ow, "state"), config: val(ow, "config"), port: Number(val(ow, "port") ?? 0) || 0 });
+    process.stdout.write(`Nexdra web interface (this computer only). Open:
+  ${h.url}
+The part after # is the access key: keep it private. Ctrl-C stops it.
+`);
+    if (ow.flags.has("open")) openInBrowser(h.url);
+    await new Promise<void>((resolve) => {
+      process.once("SIGINT", resolve);
+      process.once("SIGTERM", resolve);
+    });
+    h.stop();
     return 0;
   }
   if (cmd === "compression") {

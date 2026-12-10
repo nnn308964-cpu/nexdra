@@ -63,7 +63,7 @@ test("every API call needs the token, and the bridge answers only to its own mac
     // the page itself needs no token and holds none
     const page = await fetch(r.url("/"));
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /reference web interface/);
+    assert.match(await page.text(), /id="composer"/);
     assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
     // a forged Host header (DNS rebinding) is refused
     const bad = await new Promise<number>((res) => {
@@ -143,12 +143,71 @@ test("nexdra bridge starts, prints a URL with a private token for 127.0.0.1 only
     const token = u.hash.replace("#token=", "");
     assert.equal(u.hostname, "127.0.0.1");
     const page = await fetch(`${u.origin}/`);
-    assert.match(await page.text(), /reference web interface/);
+    assert.match(await page.text(), /id="composer"/);
     assert.equal((await fetch(`${u.origin}/v1/health`)).status, 401);
     const h = await fetch(`${u.origin}/v1/health`, { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(h.status, 200);
     assert.equal((await h.json()).connected, true);
   } finally {
     child.kill("SIGTERM");
+  }
+});
+
+test("web interface: serves the page and its files, with a strict CSP, and manages conversations through the bridge", async () => {
+  const base = mkdtempSync(join(tmpdir(), "nexdra-web-"));
+  writeFileSync(join(base, "script.json"), JSON.stringify([{ text: "hello there", finish_reason: "stop" }, { text: "Greeting chat", finish_reason: "stop" }]));
+  writeFileSync(join(base, "providers.json"), JSON.stringify([{ name: "scripted", type: "scripted", script_file: join(base, "script.json") }]));
+  const state = join(base, "state");
+  const nx = new NexdraClient({ stateDir: state, hostPath: hostBinary(), env: { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(base, "cfg"), NEXDRA_PROJECTS_DIR: join(base, "projects") } });
+  await nx.connect();
+  process.env.NEXDRA_CONFIG_DIR = join(base, "cfg");
+  process.env.NEXDRA_PROJECTS_DIR = join(base, "projects");
+  const { hostCall } = await import("../host.ts");
+  const admin = (a: string[]) => {
+    const r = hostCall([...a, "--state", state]);
+    return { ok: r.ok, line: (r.line ?? null) as Record<string, unknown> | null, error: String(r.error ?? "") };
+  };
+  const bridge = new Bridge({ client: nx, trustedClient: true, webDir: join(repo, "protocols", "sdk", "web"), admin });
+  const { port, token } = await bridge.listen();
+  const u = (p: string) => `http://127.0.0.1:${port}${p}`;
+  const auth = { Authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    const page = await fetch(u("/"));
+    const html = await page.text();
+    assert.ok(html.includes("/static/app.js") && html.includes('id="composer"'), "the plain HTML page is served");
+    const csp = page.headers.get("content-security-policy") ?? "";
+    assert.ok(csp.includes("script-src 'self'") && !csp.includes("unsafe-eval"), "scripts only from the page's own origin");
+    for (const f of ["app.js", "i18n.js", "md.js", "style.css"]) assert.equal((await fetch(u("/static/" + f))).status, 200, f);
+    assert.equal((await fetch(u("/static/..%2f..%2fREADME.md"))).status, 404, "no path traversal");
+    assert.equal((await fetch(u("/static/index.html.bak"))).status, 404, "only known file types");
+    assert.equal((await fetch(u("/v1/conversations"))).status, 401, "the API needs the token");
+    assert.equal((await fetch(u("/v1/conversations/x/delete"), { method: "POST", headers: auth, body: "{}" })).status, 400, "delete needs the explicit confirmation");
+    assert.equal((await fetch(u("/v1/conversations/..%2f..%2fx"), { headers: auth })).status, 400, "ids are validated");
+    // the Arabic and English dictionaries have the same keys
+    const { STRINGS } = await import("../../../protocols/sdk/web/i18n.js");
+    assert.deepEqual(Object.keys(STRINGS.ar).sort(), Object.keys(STRINGS.en).sort());
+    // model text can never inject markup
+    const { renderMarkdown } = await import("../../../protocols/sdk/web/md.js");
+    const evil = renderMarkdown("<img src=x onerror=alert(1)> **b** `<script>` [x](javascript:alert(1)) https://ok.example/a");
+    assert.ok(!/<img|<script/i.test(evil) && !evil.includes('href="javascript'), evil);
+    assert.ok(evil.includes("<strong>b</strong>") && evil.includes('href="https://ok.example/a"'));
+    // a run in its own project, then the list, rename and delete over HTTP
+    const run = await fetch(u("/v1/requests"), { method: "POST", headers: auth, body: JSON.stringify({ prompt: "hello", workspace: "auto", args: ["--providers", join(base, "providers.json"), "--register", "scripted/m", "--allow-test-providers", "--no-plan"] }) });
+    assert.ok(run.status === 200 || run.status === 202);
+    const { id } = (await run.json()) as { id: string };
+    const msgs = await sse(await fetch(u(`/v1/requests/${id}/events`), { headers: auth }));
+    const result = msgs.map((m) => m[2]).find((m) => m.type === "result") as Record<string, string> | undefined;
+    assert.ok(result?.conversation_id, "the run finished");
+    const list = (await (await fetch(u("/v1/conversations"), { headers: auth })).json()) as { conversations: { conversation_id: string; title: string }[] };
+    assert.equal(list.conversations.length, 1);
+    const cid = list.conversations[0].conversation_id;
+    const ren = await fetch(u(`/v1/conversations/${cid}/rename`), { method: "POST", headers: auth, body: JSON.stringify({ title: "Mine" }) });
+    assert.equal(((await ren.json()) as { title: string }).title, "Mine");
+    const del = await fetch(u(`/v1/conversations/${cid}/delete`), { method: "POST", headers: auth, body: JSON.stringify({ confirm: "DELETE" }) });
+    assert.equal(del.status, 200);
+    assert.equal(((await (await fetch(u("/v1/conversations"), { headers: auth })).json()) as { conversations: unknown[] }).conversations.length, 0);
+  } finally {
+    bridge.close();
+    nx.close();
   }
 });

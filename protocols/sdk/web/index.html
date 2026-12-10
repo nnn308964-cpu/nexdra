@@ -1,86 +1,53 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nexdra: reference web interface</title>
-<style>
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #fafafa; color: #1a1a1a; }
-  main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
-  textarea, input { width: 100%; box-sizing: border-box; font: inherit; padding: .5rem; }
-  button { font: inherit; padding: .5rem 1rem; margin: .25rem .25rem 0 0; }
-  #log { white-space: pre-wrap; background: #fff; border: 1px solid #ddd; padding: .75rem; min-height: 8rem; margin-top: 1rem; }
-  .meta { color: #666; font-size: 13px; }
-  .ask { border: 2px solid #b36b00; padding: .5rem; margin-top: .5rem; background: #fff7e6; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Nexdra</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<main>
-  <h1>Nexdra</h1>
-  <p class="meta">A reference interface built only on the SDK bridge: it has no model, tool or permission logic. Open it as <code>/#token=YOUR_TOKEN</code> (the token stays in your browser and is never sent to anyone but this server).</p>
-  <label>Folder the agent works in <input id="ws" placeholder="/path/to/project"></label>
-  <label>Message <textarea id="msg" rows="3"></textarea></label>
-  <button id="send">Send</button><button id="cancel" disabled>Cancel</button>
-  <div id="asks"></div>
-  <div id="log" aria-live="polite"></div>
-  <p class="meta" id="state"></p>
-</main>
-<script>
-const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
-const $ = (id) => document.getElementById(id);
-const api = (path, body) => fetch(path, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
-let current = null, lastSeq = 0;
-const say = (t) => { $("log").textContent += t; };
-function ask(m) {
-  const box = document.createElement("div"); box.className = "ask";
-  box.textContent = (m.type === "approval_request" ? "Permission: " + m.category + " on " + m.target + " (" + (m.reason || "") + ")" : "Question: " + m.question) + " ";
-  const done = () => box.remove();
-  if (m.type === "approval_request") {
-    for (const [label, approve] of [["Allow once", true], ["Deny", false]]) {
-      const b = document.createElement("button"); b.textContent = label;
-      b.onclick = async () => { await api("/v1/requests/" + current + "/approval", { id: m.id, approve }); done(); };
-      box.append(b);
-    }
-  } else {
-    const i = document.createElement("input"); const b = document.createElement("button"); b.textContent = "Answer";
-    b.onclick = async () => { await api("/v1/requests/" + current + "/answer", { id: m.id, answers: [i.value] }); done(); };
-    box.append(i, b);
-  }
-  $("asks").append(box);
-}
-function handle(m) {
-  if (m.type === "delta") say(m.text);
-  else if (m.type === "delta_reset") $("log").textContent = "";
-  else if (m.type === "approval_request" || m.type === "question_request") ask(m);
-  else if (m.type === "notice" || m.type === "warning") say("\n[" + m.type + "] " + m.text + "\n");
-  else if (m.type === "result") $("state").textContent = "Result: " + m.outcome + " / " + m.completion_state + (m.final_text && !$("log").textContent.includes(m.final_text) ? "" : "");
-  else if (m.type === "error") say("\n[error] " + m.message + "\n");
-}
-async function follow(id) {
-  // Streams with fetch (EventSource cannot send the token). If the connection drops, it resumes from the last sequence number it saw.
-  for (;;) {
-    const r = await fetch("/v1/requests/" + id + "/events", { headers: { Authorization: "Bearer " + token, "Last-Event-ID": String(lastSeq) } });
-    if (!r.ok) { say("\n[http " + r.status + "]\n"); return; }
-    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read(); if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i; while ((i = buf.indexOf("\n\n")) >= 0) {
-        const block = buf.slice(0, i); buf = buf.slice(i + 2);
-        const idLine = /^id: (\d+)$/m.exec(block), data = /^data: (.*)$/m.exec(block);
-        if (idLine) lastSeq = Number(idLine[1]);
-        if (data) { const m = JSON.parse(data[1]); handle(m); if (m.type === "request_done") return; }
-      }
-    }
-  }
-}
-$("send").onclick = async () => {
-  $("log").textContent = ""; $("state").textContent = ""; lastSeq = 0;
-  const r = await api("/v1/requests", { prompt: $("msg").value, workspace: $("ws").value });
-  const j = await r.json(); if (!r.ok) return say("[error] " + j.error);
-  current = j.id; $("cancel").disabled = false; await follow(current); $("cancel").disabled = true;
-};
-$("cancel").onclick = () => current && api("/v1/requests/" + current + "/cancel", {});
-</script>
+<div id="app" class="app">
+  <aside id="sidebar" class="sidebar" aria-label="Conversations">
+    <div class="side-head">
+      <button id="newChat" class="btn primary wide" data-i18n="newChat">New chat</button>
+      <button id="closeSide" class="icon only-mobile" data-i18n-title="closeSidebar" aria-label="Close">✕</button>
+    </div>
+    <input id="search" class="search" type="search" data-i18n-ph="search" placeholder="Search conversations" autocomplete="off">
+    <nav id="convList" class="conv-list"></nav>
+    <div class="side-foot">
+      <label><span data-i18n="language">Language</span>
+        <select id="lang"><option value="en">English</option><option value="ar">العربية</option></select></label>
+      <label><span data-i18n="theme">Theme</span>
+        <select id="theme"><option value="auto" data-i18n="auto">Automatic</option><option value="light" data-i18n="light">Light</option><option value="dark" data-i18n="dark">Dark</option></select></label>
+    </div>
+  </aside>
+  <div id="scrim" class="scrim" hidden></div>
+  <main class="main">
+    <header class="top">
+      <button id="openSide" class="icon only-mobile" data-i18n-title="openSidebar" aria-label="Conversations">☰</button>
+      <div class="title-wrap">
+        <h1 id="chatTitle" class="chat-title">Nexdra</h1>
+        <button id="folderBtn" class="folder" hidden></button>
+      </div>
+      <div class="top-actions">
+        <button id="renameBtn" class="btn" hidden data-i18n="rename">Rename</button>
+        <button id="deleteBtn" class="btn danger" hidden data-i18n="delete">Delete</button>
+      </div>
+    </header>
+    <section id="chat" class="chat" aria-live="polite"><div id="messages" class="messages"></div></section>
+    <div id="asks" class="asks"></div>
+    <form id="composer" class="composer">
+      <textarea id="input" rows="1" data-i18n-ph="placeholder" placeholder="Message Nexdra…" enterkeyhint="send"></textarea>
+      <button id="sendBtn" class="btn primary send" type="submit" data-i18n="send">Send</button>
+      <button id="stopBtn" class="btn danger send" type="button" hidden data-i18n="stop">Stop</button>
+    </form>
+    <p id="hint" class="hint" data-i18n="hintEnter"></p>
+  </main>
+</div>
+<div id="dialog" class="dialog" hidden role="dialog" aria-modal="true"></div>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

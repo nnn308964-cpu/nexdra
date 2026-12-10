@@ -13,6 +13,8 @@
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join, normalize, sep } from "node:path";
 import type { Message, NexdraClient, Run } from "./nexdra_client.ts";
 
 export type BridgeOptions = {
@@ -27,10 +29,21 @@ export type BridgeOptions = {
   keepMs?: number;
   /** HTML served at GET / (no secrets in it). */
   page?: string;
+  /** A folder of static files served at /static/NAME (only plain file names, only .js .css .html .svg .json; no secrets in them). */
+  webDir?: string;
+  /**
+   * Conversation management for the web interface: runs one fixed `nexdra-host conversations ...` command and returns its reply. The bridge
+   * only ever builds the argument lists below (listing, opening, renaming, deleting by a validated id); it never passes client text as an option.
+   */
+  admin?: (args: string[]) => { ok: boolean; line: Record<string, unknown> | null; error: string };
 };
+
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json" };
+const ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 const FORBIDDEN_FLAGS = ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers", "--approve"];
 const MAX_BODY = 1 << 20;
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /** Messages are kept with their own sequence numbers, so dropping the oldest never renumbers the rest. */
 type Entry = { run: Run; msgs: Array<[number, Message]>; next: number; done: boolean; listeners: Set<(m: Message) => void>; doneAt: number };
@@ -120,9 +133,18 @@ export class Bridge {
     if (!this.localOrigin(req)) return this.send(res, 403, { error: "this bridge answers only to its own machine and its own page" });
     const url = new URL(req.url ?? "/", "http://local");
     if (req.method === "GET" && url.pathname === "/") {
-      const page = this.o.page ?? "<!doctype html><title>Nexdra bridge</title><p>Nexdra bridge is running. Use the API under /v1 with a bearer token.";
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'", "x-content-type-options": "nosniff" });
+      const index = this.o.webDir && existsSync(join(this.o.webDir, "index.html")) ? readFileSync(join(this.o.webDir, "index.html"), "utf8") : null;
+      const page = index ?? this.o.page ?? "<!doctype html><title>Nexdra bridge</title><p>Nexdra bridge is running. Use the API under /v1 with a bearer token.";
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
       return void res.end(page);
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/static/") && this.o.webDir) {
+      const name = url.pathname.slice("/static/".length);
+      const ext = name.slice(name.lastIndexOf("."));
+      const file = normalize(join(this.o.webDir, name));
+      if (!/^[A-Za-z0-9._-]+$/.test(name) || !MIME[ext] || !file.startsWith(normalize(this.o.webDir) + sep) || !existsSync(file)) return this.send(res, 404, { error: "not found" });
+      res.writeHead(200, { "content-type": MIME[ext], "cache-control": "no-store", "content-security-policy": CSP, "x-content-type-options": "nosniff" });
+      return void res.end(readFileSync(file));
     }
     if (!url.pathname.startsWith("/v1/")) return this.send(res, 404, { error: "not found" });
     if (!this.authorized(req)) return this.send(res, 401, { error: "a valid bearer token is required" });
@@ -130,6 +152,7 @@ export class Bridge {
     try {
       if (req.method === "GET" && url.pathname === "/v1/health") return this.send(res, 200, { ok: true, contract: 2, connected: this.o.client.connected });
       if (req.method === "POST" && url.pathname === "/v1/requests") return this.start(await this.body(req), res);
+      if (parts[1] === "conversations") return this.conversations(req, parts, res);
       if (parts[1] === "requests" && parts.length >= 4) {
         const e = this.runs.get(parts[2]);
         if (!e) return this.send(res, 404, { error: "unknown request id" });
@@ -154,6 +177,29 @@ export class Bridge {
       const code = (err as { code?: number }).code;
       return this.send(res, typeof code === "number" ? code : 400, { error: (err as Error).message });
     }
+  }
+
+  /** /v1/conversations, /v1/conversations/ID, /v1/conversations/ID/rename, /v1/conversations/ID/delete: the web interface's conversation management. */
+  private async conversations(req: IncomingMessage, parts: string[], res: ServerResponse): Promise<void> {
+    const admin = this.o.admin;
+    if (!admin) return this.send(res, 404, { error: "conversation management is not enabled on this bridge" });
+    const reply = (r: { ok: boolean; line: Record<string, unknown> | null; error: string }) => (r.ok ? this.send(res, 200, r.line ?? {}) : this.send(res, 400, { error: r.error || "the host refused" }));
+    if (parts.length === 2 && req.method === "GET") return reply(admin(["conversations"]));
+    const id = parts[2];
+    if (!id || !ID.test(id)) return this.send(res, 400, { error: "invalid conversation id" });
+    if (parts.length === 3 && req.method === "GET") return reply(admin(["conversations", "--open", id]));
+    if (parts.length === 4 && req.method === "POST" && parts[3] === "rename") {
+      const b = await this.body(req);
+      if (typeof b.title !== "string" || b.title.trim().length < 2 || b.title.length > 200) return this.send(res, 400, { error: "send {title} of 2 to 200 characters" });
+      return reply(admin(["conversations", "--rename", id, "--title", b.title]));
+    }
+    if (parts.length === 4 && req.method === "POST" && parts[3] === "delete") {
+      const b = await this.body(req);
+      // deleting is irreversible: the client must say so explicitly (the web page asks the person first)
+      if (b.confirm !== "DELETE") return this.send(res, 400, { error: 'send {"confirm":"DELETE"} to delete a conversation and everything kept for it' });
+      return reply(admin(["conversations", "--delete", id, ...(b.keep_project === true ? ["--keep-project"] : [])]));
+    }
+    return this.send(res, 404, { error: "not found" });
   }
 
   private start(b: Record<string, unknown>, res: ServerResponse): void {
