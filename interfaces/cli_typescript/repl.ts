@@ -135,6 +135,8 @@ export type ReplState = {
   resume?: string;
   /** The conversation being worked in and its title (from the last result or when it was opened). */
   convId?: string;
+  /** Gives the terminal back (leaves the full-screen workspace, raw input off) before another program takes it over, for example the Bootloader after an update. */
+  releaseTerminal?: () => void;
   /** The running web interface started with /web. */
   web?: { url: string; stop: () => void };
   convTitle?: string;
@@ -682,7 +684,18 @@ export async function updateCommand(s: ReplState, arg: string): Promise<void> {
     const code = runUpdateInteractive(["apply", "--no-start", ...extra]);
     if (code !== 0) return show("The update did not complete (see above). Nothing was lost: `/update status` says where things stand, `/update rollback` undoes it.");
     if (updateAppliedSince(started) && autoStartEnabled(configDir())) {
-      show("Opening the updated Nexdra (this window continues as the new one)...");
+      // Hand over cleanly: the web interface (if open) and the full-screen workspace are closed first, so the Bootloader that starts next
+      // (it rebuilds a stale runtime with its own progress board, then starts the new version) owns an ordinary terminal.
+      show("Opening the updated Nexdra through the Bootloader (this window continues as the new one)...");
+      try {
+        s.web?.stop();
+        s.web = undefined;
+        s.releaseTerminal?.();
+        process.stdin.setRawMode?.(false);
+        process.stdin.pause?.();
+      } catch {
+        /* the hand-over goes on even if a part was already closed */
+      }
       process.exit(relaunchNexdra());
     }
     return show("Update finished. Restart Nexdra to use it.");
@@ -1321,7 +1334,7 @@ export function renameCommand(s: ReplState, d: Deps, arg: string): void {
   say(s, `Renamed: ${s.convTitle}`);
 }
 
-/** /web [stop]: starts the web interface on this computer only and prints its address (the part after # is the access key). */
+/** /web [stop|no-open]: starts the web interface on this computer only, opens it in the browser, and prints its address (the part after # is the access key). */
 export async function webCommand(s: ReplState, arg: string): Promise<void> {
   if (arg.trim() === "stop") {
     if (!s.web) return say(s, "The web interface is not running.");
@@ -1337,7 +1350,7 @@ export async function webCommand(s: ReplState, arg: string): Promise<void> {
     say(s, `Web interface (this computer only):
   ${s.web.url}
 The part after # is the access key: keep it private. /web stop closes it.`);
-    if (arg.trim() === "open") (await import("./web.ts")).openInBrowser(s.web.url);
+    if (arg.trim() !== "no-open" && !(await import("./web.ts")).openInBrowser(s.web.url)) say(s, "(Could not open a browser here: open the address above yourself.)");
   } catch (e) {
     say(s, renderCommandError(String(e instanceof Error ? e.message : e)));
   }

@@ -86,7 +86,7 @@ function printLine(l: unknown): void {
 }
 
 type Opts = { positional: string[]; values: Map<string, string[]>; flags: Set<string> };
-const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit", "apply", "keep-project", "open"]);
+const FLAG_NAMES = new Set(["yes", "json", "transcript", "allow-test-providers", "key-stdin", "cached", "no-tools", "no-stream", "no-plan", "all-tools", "dry-run", "enable", "model-ranking", "no-model-ranking", "no-model-assist", "allow-unsigned", "allow-system-edit", "apply", "keep-project", "no-open"]);
 
 function parseArgs(argv: string[]): Opts {
   const o: Opts = { positional: [], values: new Map(), flags: new Set() };
@@ -437,7 +437,7 @@ The token is the password for this bridge: keep it private. Ctrl-C stops it.
   ${h.url}
 The part after # is the access key: keep it private. Ctrl-C stops it.
 `);
-    if (ow.flags.has("open")) openInBrowser(h.url);
+    if (!ow.flags.has("no-open") && !openInBrowser(h.url)) process.stdout.write("(Could not open a browser here: open the address above yourself.)" + String.fromCharCode(10));
     await new Promise<void>((resolve) => {
       process.once("SIGINT", resolve);
       process.once("SIGTERM", resolve);

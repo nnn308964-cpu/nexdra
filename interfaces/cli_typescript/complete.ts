@@ -254,4 +254,4 @@ registerCompletion("/model", { names: (env) => providerItems(env).map((i) => ({ 
 registerCompletion("/rename", {});
 registerCompletion("/delete", { names: conversationItems });
 registerCompletion("/projects", { subcommands: sub([["show", "where conversation projects are kept"]]) });
-registerCompletion("/web", { subcommands: sub([["stop", "close the web interface"], ["open", "also open it in your browser"]]) });
+registerCompletion("/web", { subcommands: sub([["stop", "close the web interface"], ["no-open", "start it without opening the browser"]]) });

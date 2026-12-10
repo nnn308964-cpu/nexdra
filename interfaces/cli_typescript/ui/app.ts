@@ -85,6 +85,7 @@ export class Workspace {
     this.d = d;
     this.io = io;
     this.screen = new Screen(io.output, io.env);
+    s.releaseTerminal = () => this.screen.leave();
     const unicode = !/^(C|POSIX)$/.test(io.env.LC_ALL || io.env.LANG || "") && io.env.TERM !== "linux" && !(process.platform === "win32" && !io.env.WT_SESSION);
     this.view = { messages: [], input: "", cursor: 0, scroll: 0, generating: false, header: { version: io.version }, events: [], unicode };
     this.scroller = new Scroller({ get: () => this.view.scroll, set: (n) => void (this.view.scroll = n), max: () => this.lastMax, draw: () => this.requestDraw() });
