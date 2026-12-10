@@ -400,6 +400,34 @@ async function main(): Promise<number> {
     if (sub === "set" && o11.positional.length === 1) return simple("preset", o11, ["set", "--mode", o11.positional[0], ...ws, ...passthrough(o11, ["config"])]);
     throw new Error("usage: nexdra preset [show] | set acs|traditional|hybrid | clear   (for the project in the current folder)");
   }
+  if (cmd === "bridge") {
+    // An HTTP + SSE interface to the same Core (see docs/SDK.md): loopback only, a random bearer token, authority flags refused.
+    const o15 = parseArgs(rest);
+    const { NexdraClient } = await import("../../protocols/sdk/typescript/nexdra_client.ts");
+    const { Bridge } = await import("../../protocols/sdk/typescript/nexdra_bridge.ts");
+    let stateDir = val(o15, "state");
+    if (!stateDir) {
+      const r = hostCall(["paths"]);
+      if (!r.ok || typeof r.line?.root !== "string") throw new Error("cannot find the state folder: pass --state DIR");
+      stateDir = String(r.line.root);
+    }
+    const client = new NexdraClient({ stateDir, hostPath: hostBinary() });
+    await client.connect();
+    const page = readFileSync(join(repoRoot, "protocols", "sdk", "web", "index.html"), "utf8");
+    const bridge = new Bridge({ client, page, port: Number(val(o15, "port") ?? 0) || 0 });
+    const { port, token } = await bridge.listen();
+    process.stdout.write(`Nexdra bridge listening on 127.0.0.1 only.
+Open:  http://127.0.0.1:${port}/#token=${token}
+The token is the password for this bridge: keep it private. Ctrl-C stops it.
+`);
+    await new Promise<void>((resolve) => {
+      process.once("SIGINT", resolve);
+      process.once("SIGTERM", resolve);
+    });
+    bridge.close();
+    client.close();
+    return 0;
+  }
   if (cmd === "compression") {
     // NACL: whether long tool results are kept whole and command output shortened, and what it has done (bytes, not tokens).
     const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "show";

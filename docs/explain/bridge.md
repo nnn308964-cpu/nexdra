@@ -1,0 +1,5 @@
+# bridge
+Summary: An HTTP interface to the same Nexdra Core for a browser page or another program, on this machine only, behind a private token.
+Commands: nexdra bridge
+
+nexdra bridge starts the host and an HTTP server on 127.0.0.1 only and prints a URL ending in #token=... (the token is the password; keep it private). Open that URL for a small reference web page, or call the API under /v1 with the header Authorization: Bearer TOKEN: POST /v1/requests starts a task, GET /v1/requests/ID/events streams what happens (Server-Sent Events; after a lost connection send Last-Event-ID to receive exactly the messages you missed), and POST /v1/requests/ID/approval, /answer and /cancel relay the person's answers. A page from another website cannot use it even with the token, and flags that grant authority (--yes, --allow-system-edit, --delegate) are refused. The bridge never decides a permission: the host asks and the person answers. Ctrl-C stops it. It is not for use over a network; there is no TLS.

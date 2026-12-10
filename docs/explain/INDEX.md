@@ -9,6 +9,7 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [acs-styles](acs-styles.md) | Named presets of the permission policy: standard, strict, read-only, edit, review, turbo, unattended. | nexdra acs | 268 |
 | [acs](acs.md) | The Autonomous Capability System: how you obtain capabilities, and how the person controls them. | nexdra acs | 194 |
 | [behavior](behavior.md) | Persistent rules about how you want Nexdra to work, kept for future conversations; they guide, they never grant permissions. | nexdra behavior | 325 |
+| [bridge](bridge.md) | An HTTP interface to the same Nexdra Core for a browser page or another program, on this machine only, behind a private token. | nexdra bridge | 251 |
 | [compression](compression.md) | Long tool results are kept whole and command output is shortened without losing any error line. | nexdra compression | 254 |
 | [create](create.md) | Drafting a skill package safely: scaffold a valid skeleton, edit it, check it; the person installs it. | nexdra create | 200 |
 | [credentials](credentials.md) | Stored provider keys can be kept encrypted instead of in a plaintext file. | nexdra config | 138 |
@@ -33,4 +34,4 @@ Sizes are estimates (about four characters per token), not measurements of any m
 | [trust](trust.md) | Which GitHub repositories may be used as a source; the default is only the official one. | nexdra trust | 141 |
 | [workspace](workspace.md) | Which folder the agent works in, a stable identity for it, and who owns each file the agent touched. | nexdra workspace | 472 |
 
-All pages together: about 5288 tokens; this index: about 994 tokens.
+All pages together: about 5539 tokens; this index: about 1038 tokens.

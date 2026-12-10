@@ -6,6 +6,8 @@ permissions without rewriting any of it, because the host is a separate process 
 - **The contract:** [`protocols/serve-protocol.v2.md`](../protocols/serve-protocol.v2.md): requests, answers, approvals, questions, the typed messages the host sends and
   the five honest end states.
 - **The TypeScript client:** [`protocols/sdk/typescript/nexdra_client.ts`](../protocols/sdk/typescript/nexdra_client.ts) (Node.js only, no dependencies).
+- **The Python client:** [`protocols/sdk/python/nexdra_client.py`](../protocols/sdk/python/nexdra_client.py) (standard library only; the same shape: `connect`, `send`, `Run.messages()`, `Run.result()`, `approve`, `answer`, `cancel`).
+- **HTTP + Server-Sent Events:** `nexdra bridge` ([`nexdra_bridge.ts`](../protocols/sdk/typescript/nexdra_bridge.ts)) puts the same contract behind HTTP for a browser or any language: loopback only, a bearer token on every call, replay of missed messages with `Last-Event-ID`, authority flags refused.
 
 ```ts
 const nx = new NexdraClient({ stateDir });
@@ -22,7 +24,4 @@ it to the person and relays the answer with `run.approve(...)`; the host enforce
 Tested: `interfaces/cli_typescript/test/sdk.test.ts` drives the real host with a scripted model, streams messages, reads the result and the file it wrote, continues a
 conversation, and checks a failing request and a closed connection.
 
-**Not built (said plainly):** HTTP, WebSocket/SSE and in-process transports (only the host's standard input/output today, so no authentication is needed or provided);
-Python and Rust clients; replay of missed events after a reconnect and event sequence numbers; the friendly event names of the proposal (`task.created`, `step.started`, ...)
-as a separate layer (the host's own events are the vocabulary, see the contract); the optional UI component library. An interface for a network transport must add
-authentication before it exists.
+**Not built (said plainly):** WebSocket (Server-Sent Events plus POST cover the same need over plain HTTP and reconnect with `Last-Event-ID`) and an in-process transport; TLS and any use of the bridge beyond this machine; a Rust client (the project has no external dependencies, so a standalone client would need its own JSON reader; the practical route is a small crate over the kernel's JSON); the friendly event names of the proposal (`task.created`, `step.started`, ...) as a separate layer (the host's own events are the vocabulary, see the contract); a reusable UI component library (only the reference page and the `/web` interface exist). Replay holds the last 2,000 messages of a request for ten minutes after it ends, in memory: a restarted bridge forgets them (the saved session remains available through `nexdra inspect`).
