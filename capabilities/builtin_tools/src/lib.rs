@@ -34,7 +34,7 @@ use platform_other as platform_adapter;
 use platform_unix as platform_adapter;
 
 /// Parses a schema literal that is part of this crate's source. A failure is a programming error.
-pub(crate) fn schema(text: &str) -> Value {
+pub fn schema(text: &str) -> Value {
     json::parse(text).expect("built-in schema literal must be valid JSON")
 }
 
@@ -94,7 +94,7 @@ pub fn register_all_with_artifacts(exec: &Executor, target: output::ArtifactTarg
 }
 
 /// Platform entries shared by file tools. Only Linux is exercised by automated tests so far.
-pub(crate) fn file_tool_platforms() -> Vec<(&'static str, Support)> {
+pub fn file_tool_platforms() -> Vec<(&'static str, Support)> {
     vec![
         ("linux", Support::Supported),
         ("android", Support::SupportedWithLimitations("not yet tested on Termux")),

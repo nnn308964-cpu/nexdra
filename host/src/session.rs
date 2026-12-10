@@ -493,6 +493,15 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     if compression {
         nexdra_builtin_tools::register_retrieve_output(&exec)?;
     }
+    // The agent can answer questions about Nexdra itself and, with the person's yes, change the default model or compression.
+    let harness_tools = if !(crate::smalltalk::is_small_talk(&o.prompt) || o.summarize) {
+        let tool = crate::harness_tool::HarnessTool::new(engine.clone(), o.config_dir.clone(), state_dir.clone());
+        let list = tool.tools.clone();
+        exec.register(Arc::new(tool))?;
+        Some(list)
+    } else {
+        None
+    };
     nexdra_dev_tools::register_all(&exec, &state_dir.join("tasks"))?;
     nexdra_dev_tools::workflow::register(&exec)?;
     let mut memory_tool: Option<Arc<nexdra_memory_tools::MemoryTool>> = None;
@@ -554,6 +563,11 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     } else {
         ["read", "write", "shell", "verify_service", "retrieve_output"].iter().map(|s| s.to_string()).collect()
     };
+    if let Some(list) = &harness_tools {
+        if let Ok(mut g) = list.lock() {
+            *g = exec.tool_ids();
+        }
+    }
     let core_tools_for_prompt = !core_tools.is_empty();
     let system_prompt = {
         let mut tools = exec.tool_ids();

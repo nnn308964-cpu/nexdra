@@ -16,6 +16,7 @@ pub mod deps_admin;
 pub mod doctor;
 pub mod features_admin;
 pub mod github_install;
+pub mod harness_tool;
 pub mod helpfiles;
 pub mod hooks_admin;
 pub mod inspect;
