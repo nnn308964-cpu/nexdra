@@ -47,6 +47,7 @@ impl Serve {
             .args(extra)
             .env("NEXDRA_HOME", repo())
             .env("NEXDRA_CONFIG_DIR", base.join("cfg"))
+            .env("NEXDRA_AUTO_TITLE", "0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

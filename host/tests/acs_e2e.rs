@@ -68,6 +68,7 @@ fn run_with(f: &Fix, extra: &[&str], auto: &str) -> (Vec<Value>, i32) {
     .env("NEXDRA_HOME", repo())
     .env("NEXDRA_ACS_AUTO_ACQUIRE", auto)
     .env("NEXDRA_CONFIG_DIR", &f.cfg)
+    .env("NEXDRA_AUTO_TITLE", "0")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
@@ -349,6 +350,7 @@ fn the_mode_is_switched_from_outside_while_one_session_is_running_and_nothing_ca
     ])
     .env("NEXDRA_HOME", repo())
     .env("NEXDRA_CONFIG_DIR", &f.cfg)
+    .env("NEXDRA_AUTO_TITLE", "0")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());

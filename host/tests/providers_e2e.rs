@@ -55,6 +55,7 @@ impl Env {
         c.args(args)
             .env("NEXDRA_HOME", repo())
             .env("NEXDRA_CONFIG_DIR", &self.cfg)
+            .env("NEXDRA_AUTO_TITLE", "0")
             .env_remove("NEXDRA_PROVIDER")
             .env_remove("NEXDRA_API_KEY")
             .env_remove("NEXDRA_MODEL")

@@ -48,6 +48,7 @@ fn host(f: &Fix, args: &[&str], keep_stdin: bool) -> Proc {
         .args(["--state", f.state.to_str().unwrap()])
         .env("NEXDRA_HOME", repo())
         .env("NEXDRA_CONFIG_DIR", f.base.join("cfg"))
+        .env("NEXDRA_AUTO_TITLE", "0")
         .env("NEXDRA_CORE_TOOLS", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

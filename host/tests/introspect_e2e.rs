@@ -64,6 +64,7 @@ fn host_run(base: &Path, ws: &Path, cfg: &Path, state: &Path, session: &str, scr
         .env("NEXDRA_ACS_AUTO_ACQUIRE", "0")
         .env("NEXDRA_MEMORY_CURATOR", "off")
         .env("NEXDRA_CONFIG_DIR", cfg)
+        .env("NEXDRA_AUTO_TITLE", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -82,6 +83,7 @@ fn report(cmd: &str, state: &Path, extra: &[&str]) -> String {
         .args(["--state", state.to_str().unwrap()])
         .env("NEXDRA_HOME", "/nonexistent-nexdra-home")
         .env("NEXDRA_CONFIG_DIR", state.join("nocfg"))
+        .env("NEXDRA_AUTO_TITLE", "0")
         .output()
         .unwrap();
     assert!(o.status.success(), "{} {:?} failed: {}{}", cmd, extra, String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));

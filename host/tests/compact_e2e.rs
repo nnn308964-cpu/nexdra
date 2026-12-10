@@ -43,6 +43,7 @@ fn host(f: &Fix, args: &[&str], reply: &str) -> Vec<Value> {
         .env("NEXDRA_ACS_AUTO_ACQUIRE", "0")
         .env("NEXDRA_MEMORY_CURATOR", "off")
         .env("NEXDRA_CONFIG_DIR", &f.cfg)
+        .env("NEXDRA_AUTO_TITLE", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

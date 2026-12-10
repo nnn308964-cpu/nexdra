@@ -40,6 +40,7 @@ fn run(base: &Path, ws: &Path, state: &Path, session: &str, prompt: &str) -> Vec
         .env("NEXDRA_ACS_AUTO_ACQUIRE", "0")
         .env("NEXDRA_MEMORY_CURATOR", "off")
         .env("NEXDRA_CONFIG_DIR", base.join("cfg"))
+        .env("NEXDRA_AUTO_TITLE", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
