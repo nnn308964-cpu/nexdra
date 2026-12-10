@@ -25,7 +25,7 @@ function drive(steps: unknown[], env: Record<string, string>, cwd: string) {
   const r = spawnSync("python3", [join(here, "pty_drive.py"), JSON.stringify(steps), "--", process.execPath, cli], {
     encoding: "utf8",
     cwd,
-    env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1", NEXDRA_ALL_TOOLS: "1", NEXDRA_MEMORY_CURATOR: "off", NEXDRA_UI: "0", ...env }, // scripted tool calls: discovery is tested elsewhere
+    env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1", NEXDRA_ALL_TOOLS: "1", NEXDRA_MEMORY_CURATOR: "off", NEXDRA_AUTO_TITLE: "0", NEXDRA_UI: "0", ...env }, // scripted tool calls: discovery is tested elsewhere
     timeout: 90_000,
   });
   return { out: r.stdout ?? "", err: r.stderr ?? "", status: r.status };
@@ -114,7 +114,7 @@ test("pty: a long multi-line paste reaches the model unchanged (bracketed and pl
   spawnSync("mkdir", ["-p", ws]);
   const m = await mock(log);
   try {
-    const env = { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(base, "cfg"), NEXDRA_PROVIDER: "gemini", NEXDRA_MEMORY_CURATOR: "off", NEXDRA_API_KEY: KEY, NEXDRA_MODEL: "talk", NEXDRA_BASE_URL: `http://127.0.0.1:${m.port}` };
+    const env = { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(base, "cfg"), NEXDRA_PROVIDER: "gemini", NEXDRA_MEMORY_CURATOR: "off", NEXDRA_AUTO_TITLE: "0", NEXDRA_API_KEY: KEY, NEXDRA_MODEL: "talk", NEXDRA_BASE_URL: `http://127.0.0.1:${m.port}` };
     const steps = [
       ["expect", "Nexdra. Type a request", 15],
       ["send", `\x1b[200~${TASK}\x1b[201~`], // bracketed paste

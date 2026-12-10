@@ -51,6 +51,7 @@ impl Fix {
             .args(["--state", self.state().to_str().unwrap()])
             .env("NEXDRA_HOME", repo())
             .env("NEXDRA_CONFIG_DIR", &self.cfg)
+            .env("NEXDRA_AUTO_TITLE", "0") // a title is one more model call; this test counts model calls exactly
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
