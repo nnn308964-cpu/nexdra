@@ -13,6 +13,7 @@ export const STRINGS = {
     tokens: "tokens", steps: "steps", connecting: "Connecting…", needToken: "Open this page from the link that Nexdra printed (it ends with #token=…).", unauthorized: "The access token is not valid. Open the link printed by Nexdra again.",
     hostDown: "The Nexdra host is not running.", errorPrefix: "Error", renameFailed: "Could not rename", loadFailed: "Could not load", empty: "Ask Nexdra anything about your project, or tell it what to build.",
     hintEnter: "Enter to send, Shift+Enter for a new line", settings: "Settings", close: "Close", titleAuto: "Title made automatically", titleUser: "Title set by you",
+    files: "Files", noFiles: "This project has no files yet", exportZip: "Download as ZIP", back: "Back", binaryFile: "Binary file: no preview", cutFile: "Shown only in part (the file is large)", preview: "Preview", source: "Source", filesTruncated: "Only the first 2000 files are listed",
   },
   ar: {
     appName: "نكسدرا", newChat: "محادثة جديدة", conversations: "المحادثات", search: "ابحث في المحادثات", noConversations: "لا توجد محادثات بعد",
@@ -27,6 +28,7 @@ export const STRINGS = {
     tokens: "رمز", steps: "خطوات", connecting: "جارٍ الاتصال…", needToken: "افتح هذه الصفحة من الرابط الذي طبعته نكسدرا (ينتهي بـ #token=…).", unauthorized: "رمز الدخول غير صالح. افتح الرابط الذي طبعته نكسدرا من جديد.",
     hostDown: "مضيف نكسدرا لا يعمل.", errorPrefix: "خطأ", renameFailed: "تعذّر تغيير الاسم", loadFailed: "تعذّر التحميل", empty: "اسأل نكسدرا عن مشروعك، أو قل لها ماذا تبني.",
     hintEnter: "Enter للإرسال، وShift+Enter لسطر جديد", settings: "الإعدادات", close: "إغلاق", titleAuto: "العنوان أُنشئ تلقائياً", titleUser: "العنوان من اختيارك",
+    files: "الملفات", noFiles: "لا توجد ملفات في هذا المشروع بعد", exportZip: "تنزيل كملف ZIP", back: "رجوع", binaryFile: "ملف ثنائي: لا توجد معاينة", cutFile: "يظهر جزء منه فقط (الملف كبير)", preview: "معاينة", source: "المصدر", filesTruncated: "تُعرض أول 2000 ملف فقط",
   },
 };
 

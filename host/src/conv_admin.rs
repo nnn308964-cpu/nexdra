@@ -580,3 +580,76 @@ mod tests {
         std::env::remove_var("NEXDRA_PROJECTS_DIR");
     }
 }
+
+/// The files of a conversation's project folder, for the interface's file list, preview and export: relative paths (forward slashes), sizes
+/// and a rough kind. Bounded (at most 2000 entries, 8 levels), skips version-control and dependency folders, never follows links out of the
+/// folder, and lists nothing when the conversation has no folder yet. The interface may only read paths that appear in this list.
+pub fn files(state: &Path, conv: &str) -> Value {
+    let meta = load(state, conv);
+    let root = PathBuf::from(&meta.project_path);
+    let mut out: Vec<Value> = Vec::new();
+    let mut truncated = false;
+    if !meta.project_path.is_empty() && root.is_dir() {
+        let mut stack = vec![(root.clone(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                let name = e.file_name().to_string_lossy().to_string();
+                let Ok(ft) = e.file_type() else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let path = e.path();
+                if ft.is_dir() {
+                    if !matches!(name.as_str(), ".git" | "node_modules" | "target" | "__pycache__" | ".venv") && depth < 8 {
+                        stack.push((path, depth + 1));
+                    }
+                } else if ft.is_file() {
+                    if out.len() >= 2000 {
+                        truncated = true;
+                        continue;
+                    }
+                    let rel = path.strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or(name.clone());
+                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    let ext = name.rsplit_once('.').map(|(_, x)| x.to_lowercase()).unwrap_or_default();
+                    let kind = match ext.as_str() {
+                        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => "image",
+                        "html" | "htm" => "html",
+                        "md" | "markdown" => "markdown",
+                        "zip" | "gz" | "tar" | "exe" | "bin" | "so" | "dll" | "pdf" => "binary",
+                        _ => "text",
+                    };
+                    out.push(Value::obj().with("path", Value::str(&rel)).with("size", Value::Num(size as f64)).with("kind", Value::str(kind)));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.get("path").and_then(|p| p.as_str()).cmp(&b.get("path").and_then(|p| p.as_str())));
+    Value::obj().with("type", Value::str("conversation_files")).with("project_path", Value::str(&meta.project_path)).with("files", Value::Arr(out)).with("truncated", Value::Bool(truncated))
+}
+
+#[cfg(test)]
+mod files_tests {
+    use super::*;
+
+    #[test]
+    fn the_file_list_is_bounded_relative_and_skips_dependency_folders() {
+        let base = std::env::temp_dir().join(format!("nx-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let state = base.join("state");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        std::fs::create_dir_all(proj.join("node_modules/x")).unwrap();
+        std::fs::write(proj.join("src/a.rs"), "fn main(){}").unwrap();
+        std::fs::write(proj.join("README.md"), "# hi").unwrap();
+        std::fs::write(proj.join("node_modules/x/skip.js"), "x").unwrap();
+        remember_project(&state, "c1", &proj).unwrap();
+        let v = files(&state, "c1");
+        let list: Vec<String> = v.get("files").and_then(|f| f.as_array()).unwrap().iter().map(|f| f.get("path").and_then(|p| p.as_str()).unwrap().to_string()).collect();
+        assert_eq!(list, vec!["README.md".to_string(), "src/a.rs".to_string()]);
+        assert!(files(&state, "none").get("files").and_then(|f| f.as_array()).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

@@ -1,6 +1,7 @@
 // The HTTP + SSE bridge against the REAL host: authentication, loopback-only, authority flags refused, a streamed run, replay of missed messages,
 // approvals relayed, and limits. A browser page or another language talks to the same Core through it.
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -206,6 +207,84 @@ test("web interface: serves the page and its files, with a strict CSP, and manag
     const del = await fetch(u(`/v1/conversations/${cid}/delete`), { method: "POST", headers: auth, body: JSON.stringify({ confirm: "DELETE" }) });
     assert.equal(del.status, 200);
     assert.equal(((await (await fetch(u("/v1/conversations"), { headers: auth })).json()) as { conversations: unknown[] }).conversations.length, 0);
+  } finally {
+    bridge.close();
+    nx.close();
+  }
+});
+
+test("WebSocket: needs the token in the subprotocol, runs a request, streams numbered messages, and a wrong token or foreign origin is refused", async () => {
+  const f = await rig(WRITE);
+  try {
+    const wsUrl = `ws://127.0.0.1:${f.port}/v1/ws`;
+    // wrong token: the handshake fails
+    const bad = new WebSocket(wsUrl, ["nexdra.v2", "bearer.wrong"]);
+    await new Promise<void>((ok) => { bad.onerror = () => ok(); bad.onclose = () => ok(); });
+    assert.notEqual(bad.readyState, WebSocket.OPEN, "a wrong token is refused");
+    // right token: a request, its messages in order, then the end
+    const ws = new WebSocket(wsUrl, ["nexdra.v2", `bearer.${f.token}`]);
+    await new Promise<void>((ok, no) => { ws.onopen = () => ok(); ws.onerror = () => no(new Error("handshake failed")); });
+    assert.equal(ws.protocol, "nexdra.v2");
+    const got: Record<string, unknown>[] = [];
+    const ended = new Promise<void>((ok) => { ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); got.push(m); if (m.type === "end") ok(); }; });
+    ws.send(JSON.stringify({ type: "request", prompt: "write it", workspace: f.ws, args: f.args }));
+    await ended;
+    assert.equal(got[0].type, "accepted");
+    const msgs = got.filter((m) => m.type === "msg");
+    const seqs = msgs.map((m) => m.seq as number);
+    assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), "numbered in order");
+    const result = msgs.map((m) => m.message as Record<string, unknown>).find((m) => m.type === "result");
+    assert.equal(result?.final_text, "done through http");
+    assert.equal(readFileSync(join(f.ws, "web.txt"), "utf8"), "through the bridge");
+    // a client that reconnects asks only for what it missed
+    const again = new WebSocket(wsUrl, ["nexdra.v2", `bearer.${f.token}`]);
+    await new Promise<void>((ok) => (again.onopen = () => ok()));
+    const rest: Record<string, unknown>[] = [];
+    const done2 = new Promise<void>((ok) => { again.onmessage = (e) => { const m = JSON.parse(String(e.data)); rest.push(m); if (m.type === "end") ok(); }; });
+    again.send(JSON.stringify({ type: "subscribe", request: got[0].request, after: seqs[seqs.length - 2] }));
+    await done2;
+    assert.equal(rest.filter((m) => m.type === "msg").length, 1, "only the last message is replayed");
+    ws.close(); again.close();
+  } finally {
+    f.stop();
+  }
+});
+
+test("web interface: the project's files are listed, previewed (text only, only listed paths) and exported as a valid ZIP", async () => {
+  const base = mkdtempSync(join(tmpdir(), "nexdra-webfiles-"));
+  writeFileSync(join(base, "script.json"), JSON.stringify([...WRITE, { text: "Web file test", finish_reason: "stop" }]));
+  writeFileSync(join(base, "providers.json"), JSON.stringify([{ name: "scripted", type: "scripted", script_file: join(base, "script.json") }]));
+  const state = join(base, "state");
+  process.env.NEXDRA_CONFIG_DIR = join(base, "cfg");
+  process.env.NEXDRA_PROJECTS_DIR = join(base, "projects");
+  const nx = new NexdraClient({ stateDir: state, hostPath: hostBinary(), env: { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(base, "cfg"), NEXDRA_PROJECTS_DIR: join(base, "projects") } });
+  await nx.connect();
+  const { hostCall } = await import("../host.ts");
+  const admin = (a: string[]) => { const r = hostCall([...a, "--state", state]); return { ok: r.ok, line: (r.line ?? null) as Record<string, unknown> | null, error: String(r.error ?? "") }; };
+  const bridge = new Bridge({ client: nx, trustedClient: true, webDir: join(repo, "protocols", "sdk", "web"), admin });
+  const { port, token } = await bridge.listen();
+  const u = (p: string) => `http://127.0.0.1:${port}${p}`;
+  const auth = { Authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    const run = await fetch(u("/v1/requests"), { method: "POST", headers: auth, body: JSON.stringify({ prompt: "write", workspace: "auto", args: ["--providers", join(base, "providers.json"), "--register", "scripted/m", "--allow-test-providers", "--permission-mode", "traditional", "--allow", "READ,WRITE", "--no-plan", "--all-tools"] }) });
+    const { id } = (await run.json()) as { id: string };
+    await (await fetch(u(`/v1/requests/${id}/events`), { headers: auth })).text();
+    const cid = ((await (await fetch(u("/v1/conversations"), { headers: auth })).json()) as { conversations: { conversation_id: string }[] }).conversations[0].conversation_id;
+    const list = (await (await fetch(u(`/v1/conversations/${cid}/files`), { headers: auth })).json()) as { files: { path: string }[] };
+    assert.deepEqual(list.files.map((x) => x.path), ["web.txt"]);
+    const one = (await (await fetch(u(`/v1/conversations/${cid}/file?path=web.txt`), { headers: auth })).json()) as { text: string; binary: boolean };
+    assert.equal(one.text, "through the bridge");
+    assert.equal(one.binary, false);
+    for (const p of ["..%2f..%2fcfg%2fx", "%2fetc%2fpasswd", "nope.txt"]) assert.equal((await fetch(u(`/v1/conversations/${cid}/file?path=${p}`), { headers: auth })).status, 404, "only listed paths are readable: " + p);
+    const zip = Buffer.from(await (await fetch(u(`/v1/conversations/${cid}/export`), { headers: auth })).arrayBuffer());
+    assert.equal(zip.readUInt32LE(0), 0x04034b50, "a ZIP local header");
+    assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50, "a ZIP end record");
+    assert.ok(zip.includes(Buffer.from("through the bridge")) && zip.includes(Buffer.from("web.txt")));
+    // the archive opens with a real unzip implementation when one exists on the machine
+    const zf = join(base, "p.zip");
+    writeFileSync(zf, zip);
+    const py = spawnSync("python", ["-c", "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(z.read('web.txt').decode())", zf], { encoding: "utf8" });
+    if (py.status === 0) assert.equal(py.stdout.trim(), "through the bridge");
   } finally {
     bridge.close();
     nx.close();

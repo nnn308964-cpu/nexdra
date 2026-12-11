@@ -7,6 +7,12 @@ development and are kept as history; statements in them describe the state at th
 
 ## Unreleased
 
+## 0.20.0
+- **Rust client** (`protocols/sdk/rust`, crate `nexdra-client`, depends only on the kernel's JSON): `Client::connect`, `request`/`send`, `Run::messages`/`result`/`cancel`/`approve`/`answer`, `close` (bounded wait); tested against the real host in `host/tests/rust_client_e2e.rs`.
+- **WebSocket** on the bridge (`/v1/ws`, RFC 6455 text frames, token in the subprotocol, origin check, masked client frames required, no fragmentation) with replay (`subscribe` + `after`); request startup shared with the HTTP path.
+- **Project files in the web interface:** `nexdra-host conversations --files ID`, `/v1/conversations/ID/files|file|export`; list, preview (text, Markdown, HTML in a script-free sandboxed frame; binary files say so) and ZIP export (stored, CRC-32); only paths the host listed are readable, 64 MB export cap.
+- `docs/DEVELOPMENT_REQUEST_STATUS.md` updated: what is Done, Partial and Open, with the tests.
+
 ## 0.19.1
 - `/web` and `nexdra web` open the browser automatically (`/web no-open`, `--no-open` only print the address); on Termux it uses `termux-open-url`.
 - **Update hand-over to the Bootloader:** after `/update apply` the session closes the web interface and gives the full-screen terminal back *before* it starts the package launcher, so the Bootloader (which rebuilds a stale runtime with its own progress board and then starts the new version) owns an ordinary terminal instead of a raw-mode alternate screen. (The hand-over itself, with `after_update.start` in `update.json` to turn it off, already existed; Windows has no Bootloader and starts the terminal interface directly.)

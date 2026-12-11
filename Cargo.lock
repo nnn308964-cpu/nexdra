@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "nexdra-agent-loop"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-builtin-tools",
  "nexdra-kernel",
@@ -14,15 +14,22 @@ dependencies = [
 
 [[package]]
 name = "nexdra-builtin-tools"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
  "nexdra-tool-runtime",
 ]
 
 [[package]]
+name = "nexdra-client"
+version = "0.20.0"
+dependencies = [
+ "nexdra-kernel",
+]
+
+[[package]]
 name = "nexdra-dev-tools"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-builtin-tools",
  "nexdra-kernel",
@@ -31,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "nexdra-extensions"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-builtin-tools",
  "nexdra-kernel",
@@ -40,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "nexdra-features"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-builtin-tools",
  "nexdra-extensions",
@@ -51,10 +58,11 @@ dependencies = [
 
 [[package]]
 name = "nexdra-host"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-agent-loop",
  "nexdra-builtin-tools",
+ "nexdra-client",
  "nexdra-dev-tools",
  "nexdra-extensions",
  "nexdra-features",
@@ -71,11 +79,11 @@ dependencies = [
 
 [[package]]
 name = "nexdra-kernel"
-version = "0.19.1"
+version = "0.20.0"
 
 [[package]]
 name = "nexdra-memory"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
  "nexdra-state",
@@ -84,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "nexdra-memory-tools"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
  "nexdra-memory",
@@ -93,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "nexdra-orchestration"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-agent-loop",
  "nexdra-builtin-tools",
@@ -103,14 +111,14 @@ dependencies = [
 
 [[package]]
 name = "nexdra-request-runtime"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
 ]
 
 [[package]]
 name = "nexdra-resources"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
  "nexdra-tool-runtime",
@@ -119,21 +127,21 @@ dependencies = [
 
 [[package]]
 name = "nexdra-state"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
 ]
 
 [[package]]
 name = "nexdra-tool-runtime"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
 ]
 
 [[package]]
 name = "nexdra-uire"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
 ]

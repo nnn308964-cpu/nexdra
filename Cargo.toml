@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["kernel", "runtime/tool_registry", "runtime/request_manager",
-    "capabilities/dev_tools", "capabilities/builtin_tools", "state", "runtime/agent_loop", "orchestration", "capabilities/extensions", "capabilities/features", "host", "memory", "capabilities/memory_tools", "runtime/uire", "runtime/resources"]
+    "capabilities/dev_tools", "capabilities/builtin_tools", "state", "runtime/agent_loop", "orchestration", "capabilities/extensions", "capabilities/features", "host", "memory", "capabilities/memory_tools", "runtime/uire", "runtime/resources", "protocols/sdk/rust"]
 
 # The one place Cargo reads the version from; derived from release.conf by scripts/set_version.sh (edit release.conf, never this line).
 [workspace.package]
-version = "0.19.1"
+version = "0.20.0"

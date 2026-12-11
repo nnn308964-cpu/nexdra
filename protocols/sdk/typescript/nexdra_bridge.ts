@@ -12,6 +12,8 @@
 // It does NOT decide permissions: the host asks (approval_request) and the person's answer is relayed by POST .../approval.
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import type { Duplex } from "node:stream";
+import { createHash } from "node:crypto";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
@@ -40,6 +42,43 @@ export type BridgeOptions = {
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json" };
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
+const PREVIEW_MAX = 256 * 1024;
+const EXPORT_MAX = 64 * 1024 * 1024;
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(b: Buffer): number {
+  let c = 0xffffffff;
+  for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A ZIP archive without compression ("stored"), enough for opening anywhere; file names are UTF-8. */
+export function zipStored(files: { name: string; data: Buffer }[]): Buffer {
+  const parts: Buffer[] = [], central: Buffer[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name, "utf8"), crc = crc32(f.data);
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(0, 8); h.writeUInt16LE(0, 10); h.writeUInt16LE(0x21, 12);
+    h.writeUInt32LE(crc, 14); h.writeUInt32LE(f.data.length, 18); h.writeUInt32LE(f.data.length, 22); h.writeUInt16LE(name.length, 26); h.writeUInt16LE(0, 28);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8); c.writeUInt16LE(0, 10); c.writeUInt16LE(0, 12); c.writeUInt16LE(0x21, 14);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(f.data.length, 20); c.writeUInt32LE(f.data.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(offset, 42);
+    parts.push(h, name, f.data); central.push(c, name);
+    offset += 30 + name.length + f.data.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
 
 const FORBIDDEN_FLAGS = ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers", "--approve"];
 const MAX_BODY = 1 << 20;
@@ -67,6 +106,7 @@ export class Bridge {
       this.server!.once("error", reject);
       this.server!.listen(this.o.port ?? 0, "127.0.0.1", () => resolve());
     });
+    this.server.on("upgrade", (req, socket) => this.upgrade(req, socket as Duplex));
     this.port = (this.server.address() as { port: number }).port;
     this.sweeper = setInterval(() => this.sweep(), 30_000);
     this.sweeper.unref?.();
@@ -188,6 +228,7 @@ export class Bridge {
     const id = parts[2];
     if (!id || !ID.test(id)) return this.send(res, 400, { error: "invalid conversation id" });
     if (parts.length === 3 && req.method === "GET") return reply(admin(["conversations", "--open", id]));
+    if (parts.length === 4 && req.method === "GET" && ["files", "file", "export"].includes(parts[3])) return this.projectFiles(id, parts[3], new URL(req.url ?? "/", "http://x").searchParams.get("path") ?? "", res);
     if (parts.length === 4 && req.method === "POST" && parts[3] === "rename") {
       const b = await this.body(req);
       if (typeof b.title !== "string" || b.title.trim().length < 2 || b.title.length > 200) return this.send(res, 400, { error: "send {title} of 2 to 200 characters" });
@@ -202,20 +243,124 @@ export class Bridge {
     return this.send(res, 404, { error: "not found" });
   }
 
-  private start(b: Record<string, unknown>, res: ServerResponse): void {
+  /** The project folder of a conversation: list, preview of one text file, export as a ZIP. Only paths the host itself listed are readable. */
+  private projectFiles(id: string, what: string, path: string, res: ServerResponse): void {
+    const r = this.o.admin!(["conversations", "--files", id]);
+    if (!r.ok || !r.line) return this.send(res, 400, { error: r.error || "the host refused" });
+    if (what === "files") return this.send(res, 200, r.line);
+    const root = String(r.line.project_path ?? "");
+    const listed = (Array.isArray(r.line.files) ? r.line.files : []) as { path: string; size: number; kind: string }[];
+    const abs = (rel: string) => join(root, ...rel.split("/"));
+    if (!root) return this.send(res, 404, { error: "this conversation has no project folder yet" });
+    if (what === "file") {
+      const f = listed.find((x) => x.path === path);
+      if (!f || !existsSync(abs(f.path))) return this.send(res, 404, { error: "no such file in this conversation's project" });
+      const data = readFileSync(abs(f.path));
+      const binary = data.subarray(0, 8000).includes(0);
+      if (binary) return this.send(res, 200, { path: f.path, size: f.size, binary: true, text: "" });
+      const cut = data.length > PREVIEW_MAX;
+      return this.send(res, 200, { path: f.path, size: f.size, binary: false, truncated: cut, kind: f.kind, text: data.subarray(0, PREVIEW_MAX).toString("utf8") });
+    }
+    let total = 0;
+    const files: { name: string; data: Buffer }[] = [];
+    for (const f of listed) {
+      if (!existsSync(abs(f.path))) continue;
+      total += f.size;
+      if (total > EXPORT_MAX) return this.send(res, 413, { error: "the project is larger than 64 MB: copy the folder instead" });
+      files.push({ name: f.path, data: readFileSync(abs(f.path)) });
+    }
+    const zip = zipStored(files);
+    res.writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="nexdra-project-${id.slice(0, 12)}.zip"`, "content-length": zip.length, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    res.end(zip);
+  }
+
+  /**
+   * WebSocket at /v1/ws (RFC 6455, text frames). The token goes in the subprotocol header `Sec-WebSocket-Protocol: nexdra.v2, bearer.TOKEN`
+   * (a browser cannot set an Authorization header on a WebSocket). Client -> server, JSON: {type:"request", ...body of POST /v1/requests},
+   * {type:"approval", request, id, approve, scope?}, {type:"answer", request, id, answers}, {type:"cancel", request}, {type:"subscribe", request, after?}.
+   * Server -> client: {type:"accepted", request}, {type:"msg", request, seq, message}, {type:"end", request}, {type:"error", error}.
+   */
+  private upgrade(req: IncomingMessage, socket: Duplex): void {
+    const refuse = (code: number, why: string) => (socket.write(`HTTP/1.1 ${code} ${why}\r\nconnection: close\r\n\r\n`), socket.destroy());
+    const url = new URL(req.url ?? "/", "http://x");
+    const key = req.headers["sec-websocket-key"];
+    if (url.pathname !== "/v1/ws" || typeof key !== "string" || String(req.headers.upgrade).toLowerCase() !== "websocket") return refuse(404, "Not Found");
+    if (!this.localOrigin(req)) return refuse(403, "Forbidden");
+    const protos = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((s) => s.trim());
+    const given = Buffer.from((protos.find((p) => p.startsWith("bearer.")) ?? "").slice(7)), want = Buffer.from(this.token);
+    if (given.length !== want.length || !timingSafeEqual(given, want)) return refuse(401, "Unauthorized");
+    const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\nsec-websocket-protocol: nexdra.v2\r\n\r\n`);
+    const out = (o: unknown) => {
+      if (socket.destroyed) return;
+      const b = Buffer.from(JSON.stringify(o), "utf8");
+      const head = b.length < 126 ? Buffer.from([0x81, b.length]) : b.length < 65536 ? Buffer.from([0x81, 126, b.length >> 8, b.length & 255]) : (() => { const h = Buffer.alloc(10); h[0] = 0x81; h[1] = 127; h.writeBigUInt64BE(BigInt(b.length), 2); return h; })();
+      socket.write(Buffer.concat([head, b]));
+    };
+    const follow = (id: string, after: number) => {
+      const e = this.runs.get(id);
+      if (!e) return out({ type: "error", error: "unknown request id" });
+      let sent = after;
+      const flush = () => { for (const [seq, m] of e.msgs) if (seq > sent) (sent = seq, out({ type: "msg", request: id, seq, message: m })); };
+      flush();
+      if (e.done) return out({ type: "end", request: id });
+      const on = (m: Message) => (m.type === "__end" ? (flush(), e.listeners.delete(on), out({ type: "end", request: id })) : flush());
+      e.listeners.add(on);
+      socket.on("close", () => e.listeners.delete(on));
+    };
+    const onMessage = (text: string) => {
+      let b: Record<string, unknown>;
+      try { b = JSON.parse(text); } catch { return out({ type: "error", error: "not JSON" }); }
+      const e = typeof b.request === "string" ? this.runs.get(b.request) : undefined;
+      if (b.type === "request") {
+        const r = this.begin(b);
+        if ("error" in r) return out({ type: "error", error: r.error });
+        out({ type: "accepted", request: r.id });
+        return follow(r.id, 0);
+      }
+      if (!e) return out({ type: "error", error: "unknown request id" });
+      if (b.type === "subscribe") return follow(b.request as string, Number.isInteger(b.after) ? (b.after as number) : 0);
+      if (b.type === "cancel") return e.run.cancel();
+      if (b.type === "approval" && Number.isInteger(b.id) && typeof b.approve === "boolean") return e.run.approve(b.id as number, b.approve, b.scope === "session" ? "session" : undefined);
+      if (b.type === "answer" && Number.isInteger(b.id) && Array.isArray(b.answers) && b.answers.every((a) => typeof a === "string")) return e.run.answer(b.id as number, b.answers as string[]);
+      out({ type: "error", error: "unknown or malformed message" });
+    };
+    let buf = Buffer.alloc(0);
+    socket.on("data", (d: Buffer) => {
+      buf = Buffer.concat([buf, d]);
+      for (;;) {
+        if (buf.length < 2) return;
+        const op = buf[0] & 15, fin = (buf[0] & 128) !== 0, masked = (buf[1] & 128) !== 0;
+        let len = buf[1] & 127, off = 2;
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+        else if (len === 127) { if (buf.length < 10) return; const big = buf.readBigUInt64BE(2); if (big > BigInt(MAX_BODY)) return socket.destroy(); len = Number(big); off = 10; }
+        if (!masked || !fin || len > MAX_BODY) return socket.destroy(); // clients must mask; fragmented messages are not supported
+        if (buf.length < off + 4 + len) return;
+        const mask = buf.subarray(off, off + 4), data = Buffer.from(buf.subarray(off + 4, off + 4 + len));
+        for (let i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
+        buf = buf.subarray(off + 4 + len);
+        if (op === 8) return (socket.write(Buffer.from([0x88, 0])), socket.end());
+        if (op === 9) socket.write(Buffer.concat([Buffer.from([0x8a, data.length]), data.subarray(0, 125)]));
+        else if (op === 1) onMessage(data.toString("utf8"));
+      }
+    });
+    socket.on("error", () => socket.destroy());
+  }
+
+  private begin(b: Record<string, unknown>): { id: string } | { code: number; error: string } {
     let args: string[];
     if (Array.isArray(b.args) && b.args.every((a) => typeof a === "string") && b.prompt === undefined) args = b.args as string[];
     else {
-      if (typeof b.prompt !== "string" || !b.prompt || typeof b.workspace !== "string" || !b.workspace) return this.send(res, 400, { error: "send {prompt, workspace} (and optionally resume, attachments, args) or {args}" });
+      if (typeof b.prompt !== "string" || !b.prompt || typeof b.workspace !== "string" || !b.workspace) return { code: 400, error: "send {prompt, workspace} (and optionally resume, attachments, args) or {args}" };
       const extra = Array.isArray(b.args) && b.args.every((a) => typeof a === "string") ? (b.args as string[]) : [];
       args = ["--prompt", b.prompt, "--workspace", b.workspace, ...(typeof b.resume === "string" && b.resume ? ["--resume", b.resume] : []), ...(Array.isArray(b.attachments) && b.attachments.length ? ["--attachments", (b.attachments as string[]).join(",")] : []), ...extra];
     }
-    if (args.length > 64) return this.send(res, 400, { error: "too many arguments" });
+    if (args.length > 64) return { code: 400, error: "too many arguments" };
     if (!this.o.trustedClient) {
       const bad = args.find((a) => FORBIDDEN_FLAGS.includes(a));
-      if (bad) return this.send(res, 403, { error: `${bad} grants authority and is refused over the bridge (only the person at the host decides that)` });
+      if (bad) return { code: 403, error: `${bad} grants authority and is refused over the bridge (only the person at the host decides that)` };
     }
-    if (!this.o.client.connected) return this.send(res, 503, { error: "the nexdra host is not running" });
+    if (!this.o.client.connected) return { code: 503, error: "the nexdra host is not running" };
     const run = this.o.client.request(args);
     const entry: Entry = { run, msgs: [], next: 1, done: false, listeners: new Set(), doneAt: 0 };
     this.runs.set(run.id, entry);
@@ -230,7 +375,13 @@ export class Bridge {
       entry.doneAt = Date.now();
       for (const l of entry.listeners) l({ type: "__end" });
     })();
-    this.send(res, 202, { id: run.id });
+    return { id: run.id };
+  }
+
+  private start(b: Record<string, unknown>, res: ServerResponse): void {
+    const r = this.begin(b);
+    if ("error" in r) return this.send(res, r.code, { error: r.error });
+    this.send(res, 202, { id: r.id });
   }
 
   private events(e: Entry, req: IncomingMessage, url: URL, res: ServerResponse): void {

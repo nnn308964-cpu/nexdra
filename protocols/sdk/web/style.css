@@ -97,6 +97,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
 .dialog label.chk { display: flex; gap: 8px; align-items: center; color: var(--text); }
 .toast { position: fixed; inset-inline: 0; bottom: 84px; margin-inline: auto; width: max-content; max-width: 90vw; background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px; z-index: 40; }
+.files-box { max-width: 720px !important; max-height: 88dvh; display: flex; flex-direction: column; }
+.flist { overflow: auto; max-height: 56dvh; margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; }
+.frow { display: flex; justify-content: space-between; gap: 10px; padding: 7px 12px; cursor: pointer; border: 0; background: none; width: 100%; text-align: start; border-bottom: 1px solid var(--line); direction: ltr; }
+.frow:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.frow .sz { color: var(--muted); font-size: 12px; flex: none; }
+.fview { overflow: auto; max-height: 56dvh; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: var(--bg); }
+.fview pre { margin: 0; white-space: pre-wrap; direction: ltr; text-align: start; font: 13px ui-monospace, Menlo, Consolas, monospace; }
+.fview iframe { width: 100%; height: 50dvh; border: 0; background: #fff; }
 .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 19; }
 
 /* Phones and narrow windows: the sidebar becomes a drawer. */

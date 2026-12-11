@@ -2,8 +2,7 @@
 
 The owner's development request (Agent Workspace, touch scrolling, execution and network capabilities, live execution, permission control, paste and
 attachments, the Gemini signature bug, natural-language management and the core evolution, the SDK, and NACL) is answered here item by item. A row is
-**Done** only when a test named in it shows it; **Partial** says what is missing; **Open** is not started. Updated with every release; written against 0.18.0
-plus what followed.
+**Done** only when a test named in it shows it; **Partial** says what is missing; **Open** is not started. Updated with every release; written against 0.20.0.
 
 ## Bugs
 
@@ -23,7 +22,7 @@ plus what followed.
 | System files protected from the agent, authorised only by the person | **Done** (permission engine write guard, `--allow-system-edit`); not covered: a shell command that writes through a script the analysis cannot see |
 | `/workspace` status, list, files, explain, clean, switch | **Done** (`clean` removes only the agent's own files in `.nexdra/scratch`) |
 | Conversation reopens its workspace | **Done** (`/resume`) |
-| Separate conversation workspaces with `files/artifacts/temp` folders | **Open**: the state folder is protected from every tool, so a workspace there needs a decision about where it may live |
+| Separate conversation workspaces with `files/artifacts/temp` folders | **Partial**: every conversation has its own project folder outside the state folder (`~/nexdra-projects`, restored on reopening, deleted with the conversation only when Nexdra made it); no fixed `files/artifacts/temp` subfolders inside it |
 | Subagents with explicit workspace assignment, concurrent-write conflict handling | **Open** |
 
 ## Execution and network capabilities
@@ -64,7 +63,7 @@ plus what followed.
 | Model capability adaptation | **Partial, earlier**: declared tool calling and a prompt-based fallback for models without it exist; capability discovery and automatic adaptation do not |
 | Environment resilience | **Partial, earlier**: retries, network tuning, checkpoints and resume, honest failure reports |
 | Script-based execution | **Partial**: the model chooses scripts when they fit (prompt guidance) and runs them through the same shell tool, with the same permissions, journal and output handling; no separate runner or parallel execution |
-| Artifact manager | **Partial**: created files are tracked with owner, listed (`workspace files`), diffed (`/diff`) and undone (`rollback`); no previews, versions as such, or export command |
+| Artifact manager | **Partial**: created files are tracked with owner, listed (`workspace files`), diffed (`/diff`) and undone (`rollback`); the web interface lists a conversation's project files, previews text, Markdown and HTML (HTML in a script-free sandboxed frame) and exports a ZIP (`bridge.test.ts`). No images preview, and no versions as such |
 | User adaptation | **Partial**: behavioral rules, preferences (view, narration) and attachments settings; no learning from repeated behaviour (deliberately: nothing is inferred as a permanent rule) |
 | Independent critical reasoning | **Done earlier in the prompt** (calibration, disagreement once with reasons, no sycophancy); it is the model's behaviour and cannot be enforced |
 
@@ -74,7 +73,11 @@ plus what followed.
 |---|---|
 | Written, versioned contract | **Done** (`protocols/serve-protocol.v2.md`) |
 | TypeScript client, a second interface on the same Core | **Done** (`nexdra_client.ts`, `sdk.test.ts` against the real host) |
-| Python and Rust clients; HTTP, WebSocket/SSE and in-process transports; authentication; event replay; UI component library | **Open** |
+| Python client | **Done** (`protocols/sdk/python/nexdra_client.py`, tested against the real host) |
+| Rust client | **Done** (`protocols/sdk/rust`, crate `nexdra-client`, `host/tests/rust_client_e2e.rs` against the real host) |
+| HTTP + Server-Sent Events, WebSocket, authentication (bearer token, loopback only), event replay | **Done** (`nexdra_bridge.ts`; `bridge.test.ts`: token, origin, replay with `Last-Event-ID`, WebSocket with the token in the subprotocol and replay with `subscribe`) |
+| In-process transport | **Open** (a client in the same process as the Core would need the Core as a library; the host is a separate program by design) |
+| UI component library | **Partial**: the web interface (`protocols/sdk/web`) has its small pieces (safe Markdown, i18n, dialogs, approvals) as plain modules, but no separately published component set |
 
 ## NACL (compression)
 

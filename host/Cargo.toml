@@ -29,3 +29,6 @@ path = "src/bin/nexdra-host.rs"
 [[bin]]
 name = "nexdra-recover"
 path = "src/bin/nexdra-recover.rs"
+
+[dev-dependencies]
+nexdra-client = { path = "../protocols/sdk/rust" }

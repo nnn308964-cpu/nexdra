@@ -821,6 +821,11 @@ fn real_main() -> Result<(), String> {
                 out(&Value::obj().with("type", Value::str("conversation_renamed")).with("conversation_id", Value::str(&conv)).with("title", Value::str(&t)));
                 return Ok(());
             }
+            if let Some(id) = args.get("files") {
+                let conv = resolve(id)?;
+                out(&nexdra_host::conv_admin::files(&state, &conv));
+                return Ok(());
+            }
             if let Some(id) = args.get("delete") {
                 if lock_live(&state) {
                     return Err("a request is running in this state folder; stop it before deleting a conversation".into());

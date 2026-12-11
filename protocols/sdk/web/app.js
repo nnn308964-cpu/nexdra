@@ -59,7 +59,7 @@ function renderHeader() {
   const c = S.conv;
   $("chatTitle").textContent = c ? c.title || L("untitled") : L("appName");
   $("chatTitle").dir = "auto";
-  $("renameBtn").hidden = !c; $("deleteBtn").hidden = !c;
+  $("renameBtn").hidden = !c; $("deleteBtn").hidden = !c; $("filesBtn").hidden = !c;
   const f = $("folderBtn"); f.hidden = !(c && c.project_path); f.textContent = c && c.project_path ? "📁 " + c.project_path : "";
   f.title = L("copy");
 }
@@ -221,6 +221,56 @@ function deleteDialog() {
   });
 }
 
+// ---------- project files: list, preview, ZIP export ----------
+const fmtSize = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB");
+function filesDialog() {
+  if (!S.conv) return;
+  const id = encodeURIComponent(S.conv.conversation_id);
+  dialog(async (box, close) => {
+    box.classList.add("files-box");
+    const head = document.createElement("h2"); head.textContent = L("files"); box.append(head);
+    const body = document.createElement("div"); box.append(body);
+    const row = document.createElement("div"); row.className = "row";
+    const zip = document.createElement("button"); zip.className = "btn"; zip.textContent = L("exportZip");
+    const x = document.createElement("button"); x.className = "btn primary"; x.textContent = L("close"); x.onclick = close; row.append(zip, x); box.append(row);
+    zip.onclick = async () => {
+      try {
+        const r = await fetch("/v1/conversations/" + id + "/export", { headers: { Authorization: "Bearer " + token } });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
+        const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = "nexdra-project.zip"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      } catch (e) { toast(e.message); }
+    };
+    const showList = async () => {
+      body.textContent = "";
+      let j; try { j = await api("/v1/conversations/" + id + "/files"); } catch (e) { body.textContent = e.message; return; }
+      if (!j.files.length) { const p = document.createElement("p"); p.textContent = L("noFiles"); body.append(p); return; }
+      const list = document.createElement("div"); list.className = "flist";
+      for (const f of j.files) {
+        const b = document.createElement("button"); b.className = "frow";
+        const n = document.createElement("span"); n.textContent = f.path; const s = document.createElement("span"); s.className = "sz"; s.textContent = fmtSize(f.size);
+        b.append(n, s); b.onclick = () => showFile(f); list.append(b);
+      }
+      body.append(list);
+      if (j.truncated) { const p = document.createElement("p"); p.textContent = L("filesTruncated"); body.append(p); }
+    };
+    const showFile = async (f) => {
+      body.textContent = "";
+      const back = document.createElement("button"); back.className = "btn"; back.textContent = "← " + L("back"); back.onclick = showList; body.append(back);
+      const title = document.createElement("p"); title.dir = "ltr"; title.textContent = f.path + " · " + fmtSize(f.size); body.append(title);
+      let j; try { j = await api("/v1/conversations/" + id + "/file?path=" + encodeURIComponent(f.path)); } catch (e) { title.textContent = e.message; return; }
+      const v = document.createElement("div"); v.className = "fview"; body.append(v);
+      if (j.binary) { v.textContent = L("binaryFile"); return; }
+      if (j.kind === "markdown") v.innerHTML = renderMarkdown(j.text);
+      else if (j.kind === "html") {
+        // a sandboxed frame without scripts: the page's own markup and styles, nothing it contains can run
+        const fr = document.createElement("iframe"); fr.setAttribute("sandbox", ""); fr.srcdoc = j.text; v.append(fr);
+      } else { const pre = document.createElement("pre"); pre.textContent = j.text; v.append(pre); }
+      if (j.truncated) { const p = document.createElement("p"); p.className = "status"; p.textContent = L("cutFile"); body.append(p); }
+    };
+    showList();
+  });
+}
+
 // ---------- drawer, composer, startup ----------
 const openDrawer = () => { $("sidebar").classList.add("open"); $("scrim").hidden = false; };
 function closeDrawer() { $("sidebar").classList.remove("open"); $("scrim").hidden = true; }
@@ -230,7 +280,7 @@ $("composer").onsubmit = (e) => { e.preventDefault(); const v = $("input").value
 $("input").addEventListener("input", grow);
 $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); } });
 $("stopBtn").onclick = () => S.run && api("/v1/requests/" + S.run + "/cancel", {}).catch((e) => toast(e.message));
-$("newChat").onclick = newChat; $("renameBtn").onclick = renameDialog; $("deleteBtn").onclick = deleteDialog;
+$("filesBtn").onclick = filesDialog; $("newChat").onclick = newChat; $("renameBtn").onclick = renameDialog; $("deleteBtn").onclick = deleteDialog;
 $("openSide").onclick = openDrawer; $("closeSide").onclick = closeDrawer; $("scrim").onclick = closeDrawer;
 $("search").addEventListener("input", renderList);
 $("lang").onchange = (e) => applyLanguage(e.target.value); $("theme").onchange = (e) => applyTheme(e.target.value);
