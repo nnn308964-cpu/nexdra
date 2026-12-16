@@ -1,8 +1,11 @@
 // The local web interface: `nexdra web` and `/web`. It starts the SDK bridge (loopback only, random token) and serves the plain
 // HTML/CSS/JavaScript page in protocols/sdk/web. The page has no logic of its own: it uses the same Core as the terminal.
+import { saveAttachment } from "./attachments.ts";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { hostBinary, hostCall, repoRoot } from "./host.ts";
+import { argItems } from "./complete.ts";
+import { runManager } from "./extmgr.ts";
 
 export type WebHandle = { url: string; port: number; stop: () => void };
 
@@ -19,11 +22,15 @@ export async function startWeb(o: { state?: string; config?: string; port?: numb
   const client = new NexdraClient({ stateDir: state, hostPath: hostBinary(), hostArgs: o.config ? ["--config", o.config] : [] });
   await client.connect();
   // Conversation management goes through the host's own `conversations` command; the bridge only passes fixed argument lists.
-  const admin = (args: string[]) => {
-    const r = hostCall([...args, "--state", state, ...(o.config ? ["--config", o.config] : [])]);
+  const admin = (args: string[], stdin?: string) => {
+    const r = hostCall([...args, "--state", state, ...(o.config ? ["--config", o.config] : [])], stdin);
     return { ok: r.ok, line: (r.line ?? null) as Record<string, unknown> | null, error: String(r.error ?? "") };
   };
-  const bridge = new Bridge({ client, webDir: join(repoRoot, "protocols", "sdk", "web"), admin, port: o.port ?? 0 });
+  // Argument suggestions come from the same registries as the terminal's menu (complete.ts); the bridge only lists them.
+  const completion = (command: string, words: string[]) => argItems({ host: (a) => hostCall(a) as never, manager: runManager, config: o.config }, command, words);
+  // Files attached in the browser become the same state-folder attachments the terminal makes for long pastes (text only, never converted).
+  const saveAttachmentText = (text: string, source: string) => saveAttachment(state, text, source);
+  const bridge = new Bridge({ client, webDir: join(repoRoot, "protocols", "sdk", "web"), admin, completion, saveAttachment: saveAttachmentText, port: o.port ?? 0 });
   const { port, token } = await bridge.listen();
   return { url: `http://127.0.0.1:${port}/#token=${token}`, port, stop: () => (bridge.close(), client.close()) };
 }

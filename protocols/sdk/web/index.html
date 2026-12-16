@@ -2,53 +2,73 @@
 <html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
 <title>Nexdra</title>
+<link rel="icon" type="image/png" href="/static/nexdra-icon.png">
+<link rel="apple-touch-icon" href="/static/nexdra-logo.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div id="app" class="app">
-  <aside id="sidebar" class="sidebar" aria-label="Conversations">
+<div id="app" class="app" data-inspector="closed" data-collapsed="false">
+  <aside id="sidebar" class="sidebar" aria-label="Navigation">
     <div class="side-head">
-      <button id="newChat" class="btn primary wide" data-i18n="newChat">New chat</button>
-      <button id="closeSide" class="icon only-mobile" data-i18n-title="closeSidebar" aria-label="Close">✕</button>
+      <div class="brand"><span class="mark" aria-hidden="true"></span><span class="brand-t"><span class="word">NEXDRA</span><span class="tag" id="tagline"></span></span></div>
+      <button id="collapseBtn" class="icon-btn only-desktop" type="button" aria-expanded="true"></button>
+      <button id="closeSide" class="icon-btn only-mobile" type="button" data-i18n-aria="closeSidebar"></button>
     </div>
-    <input id="search" class="search" type="search" data-i18n-ph="search" placeholder="Search conversations" autocomplete="off">
-    <nav id="convList" class="conv-list"></nav>
+    <button id="newChat" class="btn primary wide new" type="button"></button>
+    <div class="search-wrap"><span id="searchIcon"></span><input id="search" class="field search" type="search" data-i18n-ph="search" data-i18n-aria="search" autocomplete="off"></div>
+    <nav class="nav" id="nav" aria-label="Workspace"></nav>
+    <div class="side-label" id="recentLabel"></div>
+    <nav id="convList" class="conv-list" aria-label="Conversations"></nav>
     <div class="side-foot">
-      <label><span data-i18n="language">Language</span>
-        <select id="lang"><option value="en">English</option><option value="ar">العربية</option></select></label>
-      <label><span data-i18n="theme">Theme</span>
-        <select id="theme"><option value="auto" data-i18n="auto">Automatic</option><option value="light" data-i18n="light">Light</option><option value="dark" data-i18n="dark">Dark</option></select></label>
+      <div id="sysStatus" class="sys" role="status"></div>
     </div>
   </aside>
   <div id="scrim" class="scrim" hidden></div>
   <main class="main">
     <header class="top">
-      <button id="openSide" class="icon only-mobile" data-i18n-title="openSidebar" aria-label="Conversations">☰</button>
+      <button id="openSide" class="icon-btn only-mobile" type="button" data-i18n-aria="openSidebar"></button>
       <div class="title-wrap">
         <h1 id="chatTitle" class="chat-title">Nexdra</h1>
-        <button id="folderBtn" class="folder" hidden></button>
+        <div class="subline"><button id="folderBtn" class="folder" type="button" hidden></button><button id="modelChip" class="chip" type="button" hidden></button></div>
       </div>
+      <span id="livePill" class="live-pill" hidden></span>
       <div class="top-actions">
-        <button id="filesBtn" class="btn" hidden data-i18n="files">Files</button>
-        <button id="renameBtn" class="btn" hidden data-i18n="rename">Rename</button>
-        <button id="deleteBtn" class="btn danger" hidden data-i18n="delete">Delete</button>
+        <button id="filesBtn" class="btn ghost" type="button" hidden></button>
+        <button id="renameBtn" class="btn ghost" type="button" hidden></button>
+        <button id="deleteBtn" class="btn ghost danger" type="button" hidden></button>
+        <button id="paletteBtn" class="btn ghost" type="button"></button>
+        <button id="inspectorBtn" class="btn ghost" type="button" aria-controls="inspector" aria-expanded="false"></button>
       </div>
     </header>
-    <section id="chat" class="chat" aria-live="polite"><div id="messages" class="messages"></div></section>
-    <div id="asks" class="asks"></div>
-    <form id="composer" class="composer">
-      <textarea id="input" rows="1" data-i18n-ph="placeholder" placeholder="Message Nexdra…" enterkeyhint="send"></textarea>
-      <button id="sendBtn" class="btn primary send" type="submit" data-i18n="send">Send</button>
-      <button id="stopBtn" class="btn danger send" type="button" hidden data-i18n="stop">Stop</button>
-    </form>
-    <p id="hint" class="hint" data-i18n="hintEnter"></p>
+    <div id="netBanner" class="net-banner" role="status" hidden></div>
+    <section id="chat" class="chat" aria-label="Conversation"><div id="messages" class="messages"></div></section>
+    <div id="asks" class="asks" role="region" aria-label="Questions for you"></div>
+    <div class="composer-wrap">
+      <button id="activityStrip" class="strip" type="button" hidden></button>
+      <div id="palette" class="palette" hidden></div>
+      <div id="attachRow" class="att-row" hidden></div>
+      <form id="composer" class="composer" autocomplete="off">
+        <button id="attachBtn" class="icon-btn attach" type="button"></button>
+        <input id="fileInput" type="file" multiple hidden accept="text/*,.md,.json,.csv,.tsv,.js,.mjs,.ts,.tsx,.jsx,.py,.rs,.toml,.yaml,.yml,.html,.css,.xml,.log,.txt,.sh,.sql,.ini,.cfg,.c,.h,.cpp,.java,.go,.rb,.php">
+        <textarea id="input" rows="1" enterkeyhint="send" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="paletteList" data-i18n-ph="placeholder" data-i18n-aria="placeholder"></textarea>
+        <button id="sendBtn" class="btn primary send" type="submit"></button>
+        <button id="stopBtn" class="btn danger-solid send" type="button" hidden></button>
+      </form>
+      <p id="hint" class="hint"></p>
+    </div>
   </main>
+  <aside id="inspector" class="inspector" aria-label="Inspector" hidden>
+    <div id="inspResize" class="resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
+    <div class="insp-head">
+      <div id="inspTabs" class="tabs" role="tablist"></div>
+      <button id="closeInspector" class="icon-btn" type="button" data-i18n-aria="closeInspector"></button>
+    </div>
+    <div id="inspBody" class="insp-body" role="tabpanel" tabindex="0"></div>
+  </aside>
 </div>
-<div id="dialog" class="dialog" hidden role="dialog" aria-modal="true"></div>
-<div id="toast" class="toast" hidden></div>
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>

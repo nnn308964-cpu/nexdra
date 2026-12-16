@@ -11,13 +11,16 @@
 //
 // It does NOT decide permissions: the host asks (approval_request) and the person's answer is relayed by POST .../approval.
 
+import { settingsCall, SETTINGS_ROUTES, MEMORY_FILE } from "./nexdra_settings.ts";
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { createHash } from "node:crypto";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, normalize, sep } from "node:path";
 import type { Message, NexdraClient, Run } from "./nexdra_client.ts";
+import { findCommand, publicCatalog, redactSecrets, webReadCall } from "./nexdra_commands.ts";
 
 export type BridgeOptions = {
   client: NexdraClient;
@@ -31,16 +34,26 @@ export type BridgeOptions = {
   keepMs?: number;
   /** HTML served at GET / (no secrets in it). */
   page?: string;
-  /** A folder of static files served at /static/NAME (only plain file names, only .js .css .html .svg .json; no secrets in them). */
+  /** A folder of static files served at /static/NAME (only plain file names, only .js .css .html .svg .json .png .jpg .woff2; no secrets in them). */
   webDir?: string;
   /**
    * Conversation management for the web interface: runs one fixed `nexdra-host conversations ...` command and returns its reply. The bridge
    * only ever builds the argument lists below (listing, opening, renaming, deleting by a validated id); it never passes client text as an option.
    */
-  admin?: (args: string[]) => { ok: boolean; line: Record<string, unknown> | null; error: string };
+  admin?: (args: string[], stdin?: string) => { ok: boolean; line: Record<string, unknown> | null; error: string };
+  /**
+   * Argument suggestions for a slash command (subcommands, tool names, ...), from the same registries the terminal's menu uses. Read-only:
+   * it only lists. When it is not given, GET /v1/commands/completion answers 404.
+   */
+  /**
+   * Saves text uploaded from the web interface as an attachment in the state folder (the same files the terminal makes for long pastes) and returns
+   * its name. When it is not given, POST /v1/attachments answers 404.
+   */
+  saveAttachment?: (text: string, source: string) => { name: string; chars: number; bytes: number };
+  completion?: (command: string, words: string[]) => Array<{ name: string; kind: string; description: string; blocked?: string }> | null;
 };
 
-const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json" };
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2" };
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PREVIEW_MAX = 256 * 1024;
 const EXPORT_MAX = 64 * 1024 * 1024;
@@ -78,6 +91,14 @@ export function zipStored(files: { name: string; data: Buffer }[]): Buffer {
   const cd = Buffer.concat(central), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, cd, end]);
+}
+
+/** A copy of a JSON value with secret-like text in every string removed. */
+function redactDeep(v: unknown): unknown {
+  if (typeof v === "string") return redactSecrets(v);
+  if (Array.isArray(v)) return v.map(redactDeep);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, redactDeep(x)]));
+  return v;
 }
 
 const FORBIDDEN_FLAGS = ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers", "--approve"];
@@ -152,12 +173,12 @@ export class Bridge {
     }
   }
 
-  private async body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  private async body(req: IncomingMessage, max: number = MAX_BODY): Promise<Record<string, unknown>> {
     const chunks: Buffer[] = [];
     let n = 0;
     for await (const c of req) {
       n += (c as Buffer).length;
-      if (n > MAX_BODY) throw Object.assign(new Error("body too large"), { code: 413 });
+      if (n > max) throw Object.assign(new Error("body too large"), { code: 413 });
       chunks.push(c as Buffer);
     }
     try {
@@ -193,6 +214,9 @@ export class Bridge {
       if (req.method === "GET" && url.pathname === "/v1/health") return this.send(res, 200, { ok: true, contract: 2, connected: this.o.client.connected });
       if (req.method === "POST" && url.pathname === "/v1/requests") return this.start(await this.body(req), res);
       if (parts[1] === "conversations") return this.conversations(req, parts, res);
+      if (parts[1] === "commands") return this.commands(req, parts, url, res);
+      if (parts[1] === "settings") return this.settings(req, parts, res);
+      if (parts[1] === "attachments" && parts.length === 2 && req.method === "POST") return this.attach(await this.body(req, Infinity), res); // an attachment has no size limit
       if (parts[1] === "requests" && parts.length >= 4) {
         const e = this.runs.get(parts[2]);
         if (!e) return this.send(res, 404, { error: "unknown request id" });
@@ -217,6 +241,79 @@ export class Bridge {
       const code = (err as { code?: number }).code;
       return this.send(res, typeof code === "number" ? code : 400, { error: (err as Error).message });
     }
+  }
+
+  /**
+   * The slash-command catalog for the web interface.
+   *   GET  /v1/commands                         the catalog (metadata and per-interface support; nothing executable is implied by a command being listed)
+   *   GET  /v1/commands/completion?command=/x&words=a%20b    argument suggestions from the real registries (read-only)
+   *   POST /v1/commands/execute {id, args?}     runs ONE fixed, read-only host call, and only when the catalog's `webRead` table lists exactly this
+   *                                             id and argument list. Anything else (unknown, state-changing, terminal-only, extra arguments) is refused.
+   * No client text ever becomes a host option: the bridge looks the call up, it does not build it.
+   */
+  private async commands(req: IncomingMessage, parts: string[], url: URL, res: ServerResponse): Promise<void> {
+    if (parts.length === 2 && req.method === "GET") return this.send(res, 200, publicCatalog());
+    if (parts.length === 3 && parts[2] === "completion" && req.method === "GET") {
+      const cmd = url.searchParams.get("command") ?? "";
+      const words = (url.searchParams.get("words") ?? "").split(" ").filter(Boolean);
+      if (!findCommand(cmd)) return this.send(res, 404, { error: "unknown command" });
+      if (words.length > 8 || words.some((w) => w.length > 80)) return this.send(res, 400, { error: "too many or too long words" });
+      if (!this.o.completion) return this.send(res, 404, { error: "completion is not enabled on this bridge" });
+      const items = this.o.completion(cmd.toLowerCase(), words) ?? [];
+      return this.send(res, 200, { command: cmd.toLowerCase(), items: items.slice(0, 200).map((i) => ({ ...i, description: redactSecrets(String(i.description ?? "")).slice(0, 400) })) });
+    }
+    if (parts.length === 3 && parts[2] === "execute" && req.method === "POST") {
+      const b = await this.body(req);
+      if (typeof b.id !== "string") return this.send(res, 400, { error: "send {id, args?}" });
+      const args = b.args === undefined ? [] : b.args;
+      if (!Array.isArray(args) || !args.every((a) => typeof a === "string")) return this.send(res, 400, { error: "args must be a list of strings" });
+      const def = findCommand(b.id);
+      if (!def) return this.send(res, 404, { error: "unknown command" });
+      const call = webReadCall(b.id, args as string[]);
+      if (!call) return this.send(res, 403, { error: `${def.name}${args.length ? " " + (args as string[]).join(" ") : ""} cannot be run from the web interface (${def.web.state}). ${def.web.note ?? ""}`.trim() });
+      if (!this.o.admin) return this.send(res, 404, { error: "host commands are not enabled on this bridge" });
+      const r = this.o.admin(call);
+      if (!r.ok || !r.line) return this.send(res, 502, { error: redactSecrets(r.error || "the host did not answer") });
+      return this.send(res, 200, { id: def.id, args, ran: "host-read", output: redactDeep(r.line) });
+    }
+    return this.send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * /v1/settings/{providers,secrets} (GET, names only) and POST /v1/settings/{model,provider,provider/remove,secret,secret/revoke}.
+   * Each is one fixed host call built by nexdra_settings.ts from validated fields; every change needs {"confirm": true}. Secret values go to the host's
+   * standard input and are never returned or logged; replies are passed through the secret redactor.
+   */
+  private async settings(req: IncomingMessage, parts: string[], res: ServerResponse): Promise<void> {
+    const route = parts.slice(2).join("/");
+    if (!SETTINGS_ROUTES.includes(route)) return this.send(res, 404, { error: "unknown setting" });
+    if (!this.o.admin) return this.send(res, 404, { error: "host commands are not enabled on this bridge" });
+    const getOnly = ["providers", "secrets", "memory/status"].includes(route);
+    if (getOnly !== (req.method === "GET")) return this.send(res, 405, { error: getOnly ? "use GET" : "use POST" });
+    const call = settingsCall(route, getOnly ? {} : await this.body(req, route === "memory/import" ? Infinity : MAX_BODY));
+    if ("error" in call) return this.send(res, 400, { error: call.error });
+    let args = call.args, dir = "";
+    if (call.file !== undefined) { // a memory import: the host reads a file, so give it a private temporary one for the duration of the call
+      dir = mkdtempSync(join(tmpdir(), "nexdra-import-"));
+      const f = join(dir, "memory.json"); writeFileSync(f, call.file, { mode: 0o600 });
+      args = args.map((a) => (a === MEMORY_FILE ? f : a));
+    }
+    let r: ReturnType<NonNullable<BridgeOptions["admin"]>>;
+    try { r = this.o.admin(args, call.stdin); } finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
+    if (!r.ok || !r.line) return this.send(res, 502, { error: redactSecrets(r.error || "the host did not answer") });
+    return this.send(res, 200, { route, output: redactDeep(r.line) });
+  }
+
+  /** POST /v1/attachments {filename?, text}: saves uploaded TEXT exactly as sent (never converted or truncated) and returns the name to send with a request. */
+  private attach(b: Record<string, unknown>, res: ServerResponse): void {
+    if (!this.o.saveAttachment) return this.send(res, 404, { error: "attachments are not enabled on this bridge" });
+    if (typeof b.text !== "string" || !b.text) return this.send(res, 400, { error: "send {text} (a text file's contents)" });
+    if (b.text.includes("\u0000")) return this.send(res, 400, { error: "binary files cannot be attached; only text" });
+    const fname = typeof b.filename === "string" ? b.filename.replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 80) : "";
+    try {
+      const a = this.o.saveAttachment(b.text, fname ? `web_upload:${fname}` : "web_upload");
+      return this.send(res, 201, { name: a.name, chars: a.chars, bytes: a.bytes, reference: `[Attachment ${a.name}: ${a.chars.toLocaleString("en-US")} characters, not read yet. Read it with the read_attachment tool.]` });
+    } catch (e) { return this.send(res, 500, { error: redactSecrets((e as Error).message) }); }
   }
 
   /** /v1/conversations, /v1/conversations/ID, /v1/conversations/ID/rename, /v1/conversations/ID/delete: the web interface's conversation management. */
@@ -355,6 +452,7 @@ export class Bridge {
       const extra = Array.isArray(b.args) && b.args.every((a) => typeof a === "string") ? (b.args as string[]) : [];
       args = ["--prompt", b.prompt, "--workspace", b.workspace, ...(typeof b.resume === "string" && b.resume ? ["--resume", b.resume] : []), ...(Array.isArray(b.attachments) && b.attachments.length ? ["--attachments", (b.attachments as string[]).join(",")] : []), ...extra];
     }
+    if (Array.isArray(b.attachments) && !b.attachments.every((a) => typeof a === "string" && ID.test(a) && !a.includes(","))) return { code: 400, error: "attachments must be names returned by POST /v1/attachments" };
     if (args.length > 64) return { code: 400, error: "too many arguments" };
     if (!this.o.trustedClient) {
       const bad = args.find((a) => FORBIDDEN_FLAGS.includes(a));

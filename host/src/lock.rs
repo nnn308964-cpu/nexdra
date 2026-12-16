@@ -51,6 +51,19 @@ fn read_owner(path: &Path) -> Option<u32> {
     text.split_whitespace().next()?.parse().ok()
 }
 
+/// Whether some process holds the lock of `state_dir` right now. It asks the lock itself (the file is never written), not the PID the
+/// file names: that PID is only the last owner's and stays alive when a long-running host such as `serve` finishes a request and
+/// releases the lock. Without file locking (the fallback mode) it falls back to that PID, and never says "held" for a dead one.
+pub fn is_held(state_dir: &Path) -> bool {
+    let path = state_dir.join("LOCK");
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { return false };
+    match file.try_lock() {
+        Ok(()) => false, // dropping `file` releases it again
+        Err(TryLockError::WouldBlock) => true,
+        Err(_) => read_owner(&path).is_some_and(|pid| pid_alive(pid) != Some(false)),
+    }
+}
+
 impl StateLock {
     pub fn acquire(state_dir: &Path) -> Result<StateLock, String> {
         std::fs::create_dir_all(state_dir).map_err(|e| format!("state dir: {}", e))?;
@@ -300,6 +313,17 @@ mod tests {
             }
             assert_eq!(winners.lock().unwrap().len(), 1, "{}: exactly one process may own the directory", mode);
         }
+    }
+
+    #[test]
+    fn is_held_follows_the_lock_not_the_pid_in_the_file() {
+        let d = dir("is_held");
+        assert!(!is_held(&d), "no lock file: not held");
+        let l = StateLock::acquire(&d).unwrap();
+        assert!(is_held(&d), "held while the lock lives");
+        drop(l);
+        // the file still names this (alive) process, but nobody holds the lock any more
+        assert!(!is_held(&d), "released: not held, even though the PID in the file is alive");
     }
 
     #[test]

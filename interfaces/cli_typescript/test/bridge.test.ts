@@ -178,6 +178,8 @@ test("web interface: serves the page and its files, with a strict CSP, and manag
     assert.ok(html.includes("/static/app.js") && html.includes('id="composer"'), "the plain HTML page is served");
     const csp = page.headers.get("content-security-policy") ?? "";
     assert.ok(csp.includes("script-src 'self'") && !csp.includes("unsafe-eval"), "scripts only from the page's own origin");
+    for (const f of ["nexdra-logo.png", "nexdra-icon.png", "nexdra-banner.jpg"]) assert.match((await fetch(u("/static/" + f))).headers.get("content-type") || "", /^image\//, f);
+    for (const f of ["ibm-plex-sans-latin-400-normal.woff2", "ibm-plex-mono-latin-400-normal.woff2", "ibm-plex-sans-arabic-arabic-400-normal.woff2"]) assert.equal((await fetch(u("/static/" + f))).headers.get("content-type"), "font/woff2", f);
     for (const f of ["app.js", "i18n.js", "md.js", "style.css"]) assert.equal((await fetch(u("/static/" + f))).status, 200, f);
     assert.equal((await fetch(u("/static/..%2f..%2fREADME.md"))).status, 404, "no path traversal");
     assert.equal((await fetch(u("/static/index.html.bak"))).status, 404, "only known file types");
@@ -289,4 +291,111 @@ test("web interface: the project's files are listed, previewed (text only, only 
     bridge.close();
     nx.close();
   }
+});
+
+test("web command catalog: listed with support states, completion from the real registries, and ONLY fixed read-only host calls run (refused otherwise)", async () => {
+  const r = await rig([]);
+  r.stop();
+  const calls: string[][] = [];
+  const nx = new NexdraClient({ stateDir: join(r.base, "state2"), hostPath: hostBinary(), env: { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } });
+  await nx.connect();
+  const admin = (a: string[]) => (calls.push(a), { ok: true, line: { type: "version", note: "api_key=sk-abcdefghijklmnop12345678" } as Record<string, unknown>, error: "" });
+  const completion = (c: string, w: string[]) => (c === "/tools" ? [{ name: "read", kind: "tool", description: "reads", ...(w.length ? {} : {}) }] : null);
+  const bridge = new Bridge({ client: nx, trustedClient: true, admin, completion });
+  const { port, token } = await bridge.listen();
+  const u = (p: string) => `http://127.0.0.1:${port}${p}`, auth = { Authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    assert.equal((await fetch(u("/v1/commands"))).status, 401);
+    const cat = await (await fetch(u("/v1/commands"), { headers: auth })).json() as { commands: Array<{ name: string; web: { state: string }; webRead?: unknown }> };
+    assert.ok(cat.commands.length > 50 && cat.commands.every((c) => !("webRead" in c)), "host argument lists are not published");
+    assert.equal(cat.commands.find((c) => c.name === "/rollback")!.web.state, "not-exposed");
+    assert.equal((await (await fetch(u("/v1/commands/completion?command=/tools"), { headers: auth })).json() as { items: unknown[] }).items.length, 1);
+    assert.equal((await fetch(u("/v1/commands/completion?command=/nope"), { headers: auth })).status, 404);
+    const ex = (b: unknown) => fetch(u("/v1/commands/execute"), { method: "POST", headers: auth, body: JSON.stringify(b) });
+    const ok = await ex({ id: "version" });
+    assert.equal(ok.status, 200);
+    const out = JSON.stringify((await ok.json() as { output: unknown }).output);
+    assert.ok(!out.includes("sk-abcdefghijklmnop") && out.includes("[redacted]"), "secret-like text in output is redacted");
+    assert.deepEqual(calls, [["version"]]);
+    for (const b of [{ id: "network", args: ["set", "a", "1"] }, { id: "rollback" }, { id: "web" }, { id: "doctor", args: ["--state", "/x"] }, { id: "pending", args: ["approve", "x"] }]) assert.equal((await ex(b)).status, 403, JSON.stringify(b));
+    assert.equal((await ex({ id: "nope" })).status, 404);
+    assert.equal((await ex({ id: "doctor", args: "x" })).status, 400);
+    assert.deepEqual(calls, [["version"]], "nothing refused ever reached the host");
+  } finally { bridge.close(); nx.close(); }
+});
+
+test("web settings and attachments: typed calls only, every change confirmed, secrets only on stdin and never returned, attachments are text saved as sent", async () => {
+  const r = await rig([]);
+  r.stop();
+  const calls: Array<{ args: string[]; stdin?: string }> = [];
+  const saved: Array<{ text: string; source: string }> = [];
+  const nx = new NexdraClient({ stateDir: join(r.base, "state3"), hostPath: hostBinary(), env: { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } });
+  await nx.connect();
+  const admin = (args: string[], stdin?: string) => (calls.push({ args, stdin }), { ok: true, line: { type: "ok", text: "stored `A` encrypted", key: "stored" } as Record<string, unknown>, error: "" });
+  const saveAttachment = (text: string, source: string) => (saved.push({ text, source }), { name: "pasted-content-001.txt", chars: text.length, bytes: Buffer.byteLength(text) });
+  const bridge = new Bridge({ client: nx, trustedClient: true, admin, saveAttachment });
+  const { port, token } = await bridge.listen();
+  const u = (p: string) => `http://127.0.0.1:${port}${p}`, auth = { Authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const post = (p: string, b: unknown) => fetch(u(p), { method: "POST", headers: auth, body: JSON.stringify(b) });
+  try {
+    assert.equal((await post("/v1/settings/model", { provider: "p", model: "m" })).status, 400, "a change without confirm is refused");
+    assert.equal((await post("/v1/settings/model", { confirm: true, provider: "--yes", model: "m" })).status, 400, "an option-like value is refused");
+    assert.equal((await post("/v1/settings/model", { confirm: true, provider: "p", model: "a b" })).status, 400);
+    assert.equal((await post("/v1/settings/trust", { confirm: true })).status, 404, "no authority-granting route exists");
+    assert.deepEqual(calls, [], "nothing refused reached the host");
+    assert.equal((await post("/v1/settings/model", { confirm: true, provider: "openrouter", model: "vendor/m-1:free" })).status, 200);
+    assert.deepEqual(calls.pop(), { args: ["model", "select", "--provider", "openrouter", "--model", "vendor/m-1:free"], stdin: undefined });
+    const key = "sk-abcdefghijklmnopqrstuvwxyz0123";
+    const add = await post("/v1/settings/provider", { confirm: true, kind: "openai", name: "mine", key });
+    assert.equal(add.status, 200);
+    const sent = calls.pop()!;
+    assert.deepEqual(sent.args, ["provider", "add", "--name", "mine", "--kind", "openai", "--key-stdin"]);
+    assert.equal(sent.stdin, key + "\n");
+    assert.ok(!sent.args.join(" ").includes(key) && !JSON.stringify(await add.json()).includes(key), "the key is on stdin only and never returned");
+    assert.equal((await post("/v1/settings/provider", { confirm: true, kind: "openai", keyEnv: "sk-abcdefghijklmnopqrstuvwxyz0123-not a name" })).status, 400, "an env var field must be a name");
+    assert.equal((await post("/v1/settings/provider", { confirm: true, kind: "custom", key })).status, 400, "custom needs a url");
+    assert.equal((await post("/v1/settings/secret", { confirm: true, alias: "TOKEN_1", value: "v@lue\n" })).status, 200);
+    assert.deepEqual(calls.pop(), { args: ["secrets", "set", "TOKEN_1"], stdin: "v@lue" });
+    assert.equal((await post("/v1/settings/secret/revoke", { confirm: true, alias: "TOKEN_1" })).status, 200);
+    assert.equal((await fetch(u("/v1/settings/secrets"), { headers: auth })).status, 200);
+    assert.equal((await fetch(u("/v1/settings/secret"), { headers: auth })).status, 405);
+    // the generic command route still refuses the commands that need these dialogs
+    for (const id of ["provider", "secrets"]) assert.equal((await post("/v1/commands/execute", { id })).status, 403);
+    // memory manager: reads are free, every change is confirmed, options and odd ids are refused, an import goes through a private temporary file
+    calls.length = 0;
+    const mem = (route: string, b: unknown) => post("/v1/settings/memory/" + route, b);
+    assert.equal((await mem("add", { text: "x" })).status, 400); assert.equal((await mem("forget", { id: "../x", confirm: true })).status, 400);
+    assert.equal((await mem("clear", { confirm: true })).status, 400, "clear needs the word CLEAR, not just true");
+    assert.equal((await mem("report", { sub: "search", q: "--state /x" })).status, 400); assert.equal((await mem("report", { sub: "rm" })).status, 400);
+    assert.equal((await mem("list", { scope: "all" })).status, 400);
+    assert.deepEqual(calls, [], "nothing refused reached the host");
+    assert.equal((await mem("add", { confirm: true, text: "  prefers tabs " })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "add", "--text", "prefers tabs"]);
+    assert.equal((await mem("update", { confirm: true, id: "m1_a", text: "new" })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "update", "--id", "m1_a", "--text", "new"]);
+    assert.equal((await mem("forget", { confirm: true, id: "m1_a" })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "forget", "--id", "m1_a"]);
+    assert.equal((await mem("clear", { confirm: "CLEAR" })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "clear", "--confirm"]);
+    assert.equal((await mem("enable", { confirm: true, on: false })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "off"]);
+    assert.equal((await mem("list", { scope: "user" })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "list", "--scope", "user"]);
+    assert.equal((await mem("report", { sub: "search", q: "tabs vs spaces" })).status, 200); assert.deepEqual(calls.pop()!.args, ["memory", "search", "tabs", "vs", "spaces"]);
+    assert.equal((await fetch(u("/v1/settings/memory/status"), { headers: auth })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "status"]);
+    assert.equal((await mem("export", {})).status, 200); calls.pop();
+    const { existsSync, readFileSync } = await import("node:fs");
+    let seen = "";
+    const admin2 = bridge as unknown as { o: { admin: (a: string[], s?: string) => unknown } };
+    const orig = admin2.o.admin;
+    admin2.o.admin = (args: string[], stdin?: string) => { const f = args[args.indexOf("--file") + 1]; seen = existsSync(f) ? readFileSync(f, "utf8") : "missing"; const r = orig(args, stdin) as unknown; const last = calls[calls.length - 1]; last.args = last.args.map((x) => (x === f ? "<file>" : x)); return r; };
+    assert.equal((await mem("import", { confirm: true, data: '{"facts":[]}', overwrite: true })).status, 200);
+    assert.equal(seen, '{"facts":[]}', "the host reads the uploaded data from a temporary file");
+    assert.deepEqual(calls.pop()!.args, ["usermem", "import", "--file", "<file>", "--confirm"]);
+    // attachments
+    assert.equal((await post("/v1/attachments", { text: "" })).status, 400);
+    assert.equal((await post("/v1/attachments", { text: "a\u0000b" })).status, 400, "binary is refused");
+    const a = await post("/v1/attachments", { filename: "../notes.md", text: "hello" });
+    assert.equal(a.status, 201);
+    const aj = await a.json() as { name: string; reference: string };
+    assert.deepEqual(saved, [{ text: "hello", source: "web_upload:.._notes.md" }], "the text is saved exactly as sent, the file name is sanitised");
+    assert.match(aj.reference, /pasted-content-001\.txt/);
+    assert.equal((await post("/v1/attachments", { text: "x".repeat(3_000_000) })).status, 201, "an attachment has no size limit (a JSON body is otherwise capped at 1 MB)");
+    assert.equal(saved.pop()!.text.length, 3_000_000);
+    assert.equal((await post("/v1/requests", { prompt: "x", workspace: "auto", attachments: ["a,b"] })).status, 400, "attachment names are validated");
+  } finally { bridge.close(); nx.close(); }
 });

@@ -576,8 +576,10 @@ impl Args {
     }
 }
 
+/// A request is running in this state folder when someone holds its lock (the PID in the file is only the last owner's and may belong to
+/// a host that is alive but idle, such as `serve` between requests).
 fn lock_live(state: &Path) -> bool {
-    std::fs::read_to_string(state.join("LOCK")).ok().and_then(|t| t.trim().parse::<u32>().ok()).is_some_and(|pid| Path::new(&format!("/proc/{}", pid)).exists())
+    nexdra_host::lock::is_held(state)
 }
 
 fn run_options(args: &Args, state: PathBuf) -> Result<RunOptions, String> {

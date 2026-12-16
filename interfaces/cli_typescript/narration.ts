@@ -3,9 +3,11 @@
 
 import type { Change } from "./activity.ts";
 import type { View } from "./prefs.ts";
+import { redactSecrets } from "../../protocols/sdk/typescript/nexdra_commands.ts";
 
 const SECRET = /\b(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|Bearer\s+[A-Za-z0-9._-]{8,}|(?:api[_-]?key|token|password|secret)\s*[=:]\s*\S+)/gi;
-export const redact = (s: string): string => s.replace(SECRET, "[redacted]");
+// One redaction for every interface: this terminal pattern plus the shared SDK patterns (tokens, keys, private keys) the web interface uses.
+export const redact = (s: string): string => redactSecrets(s.replace(SECRET, "[redacted]"));
 
 export type Lang = "en" | "ar";
 export const langFromEnv = (env: NodeJS.ProcessEnv = process.env): Lang => (/^ar/i.test(env.NEXDRA_LANG ?? env.LC_ALL ?? env.LANG ?? "") ? "ar" : "en");

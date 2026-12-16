@@ -127,6 +127,24 @@ test("every slash command registers a completion source or declares, with a reas
   assert.deepEqual(missing, [], `these commands have no completion source and no noCompletion declaration: ${missing.join(", ")}`);
 });
 
+test("the shared command catalog (used by the web palette) and the terminal's COMMANDS list agree, and web read-only calls are fixed", async () => {
+  const { COMMANDS } = await import("../repl.ts");
+  const { COMMAND_CATALOG, CATEGORIES, webReadCall, findCommand } = await import("../../../protocols/sdk/typescript/nexdra_commands.ts");
+  const cli = COMMANDS.map((c: { name: string }) => c.name).sort(), cat = COMMAND_CATALOG.map((c) => c.name).sort();
+  assert.deepEqual(cat.filter((n) => !cli.includes(n)), [], "in the catalog but not in the terminal");
+  assert.deepEqual(cli.filter((n: string) => !cat.includes(n)), [], "in the terminal but not in the catalog (add it to protocols/sdk/typescript/nexdra_commands.ts)");
+  assert.equal(new Set(cat).size, cat.length);
+  for (const c of COMMAND_CATALOG) {
+    assert.ok(CATEGORIES.includes(c.category), c.name);
+    if (c.web.state === "host-read") for (const [k, call] of Object.entries(c.webRead!)) assert.ok(/^(|show|list)$/.test(k) && !call.some((w) => /^(set|add|remove|clear|reset|approve|reject|apply|grant|revoke|prune|on|off)$/.test(w)), `${c.name} ${k} is not a read-only call`);
+    else assert.equal(c.webRead, undefined, c.name);
+  }
+  assert.deepEqual(webReadCall("/doctor", []), ["doctor"]);
+  assert.deepEqual(webReadCall("network", ["show"]), ["network", "show"]);
+  for (const [id, a] of [["network", ["set", "x", "1"]], ["network", ["show", "--apply"]], ["rollback", []], ["web", []], ["nope", []], ["doctor", ["x"]]] as [string, string[]][]) assert.equal(webReadCall(id, a), null, id + " " + a);
+  assert.equal(findCommand("/Doctor")?.id, "doctor");
+});
+
 test("the new fixed-value lists complete by prefix and /secrets offers names only", async () => {
   const { argItems } = await import("../complete.ts");
   const env = { host: () => ({ ok: true, line: null, error: "" }), manager: () => ({ ok: true, data: {} }) };
