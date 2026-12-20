@@ -3,6 +3,15 @@
 ## Direct dependencies
 None. The Rust kernel uses only the standard library. The Python SDK uses only the Python standard library (json, sys). The TypeScript SDK uses only Node built-ins (node:readline).
 
+## Bundled assets (not code dependencies)
+| Asset | Files | Licence | Notes |
+|---|---|---|---|
+| IBM Plex Sans (Latin 400/500/600) | `protocols/sdk/web/ibm-plex-sans-latin-*.woff2` | SIL OFL 1.1 | web interface type, unmodified |
+| IBM Plex Sans Arabic (400/600) | `protocols/sdk/web/ibm-plex-sans-arabic-arabic-*.woff2` | SIL OFL 1.1 | web interface type, unmodified |
+| IBM Plex Mono (Latin 400/500) | `protocols/sdk/web/ibm-plex-mono-latin-*.woff2` | SIL OFL 1.1 | identifiers and code, unmodified |
+
+They are data files served from the same origin. No package manager, build step or code from them is used, and the licence texts ship next to them.
+
 ## Toolchain
 - Rust 1.97 (edition 2021)
 - Python 3.13 (SDK and fixtures), Node 22 with native TypeScript type stripping (SDK and fixtures)

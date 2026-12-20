@@ -4,7 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostBinary } from "./host.ts";
-import { approvalLine, cancelLine, questionLine, requestLine } from "./protocolv2.ts";
+import { approvalLine, cancelLine, questionLine, replyLine, requestLine } from "./protocolv2.ts";
 
 /** What runSession talks to: the host's lines for one request, and the ways to answer it. */
 export interface Link {
@@ -12,6 +12,8 @@ export interface Link {
   cancel(): void;
   approval(id: number, approve: boolean, session: boolean): void;
   question(id: number, answers: string[]): void;
+  /** Sends the person's typed words to the host, which decides whether they approve the waiting question. */
+  reply(text: string, id?: number): void;
   /** Forceful stop (second Ctrl-C). */
   kill(): void;
   /** Exit status once `lines` has ended: 0 unless the host itself died. */
@@ -105,6 +107,7 @@ export class ServeConnection {
       cancel: () => this.write(cancelLine(id)),
       approval: (n, ok, session) => this.write(approvalLine(id, n, ok, session)),
       question: (n, a) => this.write(questionLine(id, n, a)),
+      reply: (text, n) => this.write(replyLine(id, text, n)),
       kill: () => this.child.kill("SIGKILL"),
       exitCode: async () => (this.dead && this.open.has(id) ? 1 : this.dead && this.child.exitCode ? this.child.exitCode : 0),
     };
@@ -134,6 +137,7 @@ export function runLink(args: string[]): Link {
     cancel: () => w({ type: "cancel" }),
     approval: (id, approve, session) => w({ type: "approval_response", id, approve, ...(session ? { scope: "session" } : {}) }),
     question: (id, answers) => w({ type: "question_response", id, answers }),
+    reply: (text, id) => w({ type: "approval_reply", text, ...(id === undefined ? {} : { id }) }),
     kill: () => child.kill("SIGKILL"),
     exitCode: () => new Promise((res) => (child.exitCode !== null ? res(child.exitCode) : child.on("close", (c) => res(c ?? 1)))),
   };

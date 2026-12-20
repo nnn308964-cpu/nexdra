@@ -417,6 +417,9 @@ pub fn valid_scope(s: &str) -> bool {
     s == "global" || ["project:", "conversation:", "user:"].iter().any(|p| s.strip_prefix(p).map(|r| !r.is_empty() && r.len() <= 120 && !r.contains(['*', '\n'])).unwrap_or(false))
 }
 
+/// Most records of one scope that `list` will read (a scope larger than this must be split, never silently truncated).
+pub const MAX_LISTED: usize = 20_000;
+
 pub fn view_of(r: &Record) -> MemoryView {
     MemoryView {
         id: r.id.clone(),
@@ -875,6 +878,23 @@ impl Lifecycle {
         self.memory_record(id, scopes)?;
         self.engine.delete(id, None)?;
         Ok(())
+    }
+
+    /// The live memories of ONE scope the caller may read, oldest first, `limit` at a time starting after `after` (a paging cursor = the
+    /// last id of the previous page). Proposals, archived memories and bookkeeping records are not memories and never appear.
+    pub fn list(&self, scope: &str, scopes: &[String], after: Option<&str>, limit: usize) -> Result<Vec<MemoryView>, EngineError> {
+        if !scope_allows(scopes, scope) {
+            return Err(EngineError::NotFound(format!("scope {}", scope))); // never reveal other scopes
+        }
+        // The catalog's own cursor is an internal key, not a record id, so the scope is read once (bounded) and paged here by id.
+        // Records come back in key order, which is id order inside one scope, so "after this id" is well defined.
+        let all = self.engine.in_namespace(scope, None, MAX_LISTED + 1)?;
+        if all.len() > MAX_LISTED {
+            return Err(EngineError::Invalid(format!("scope {} holds more than {} records; list it in smaller scopes", scope, MAX_LISTED)));
+        }
+        let mut live: Vec<MemoryView> = all.iter().filter(|r| r.kind == "memory").map(view_of).collect();
+        live.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(live.into_iter().filter(|v| after.map(|a| v.id.as_str() > a).unwrap_or(true)).take(limit).collect())
     }
 
     /// Provenance: every version, its sources, and the memories it derives from (bounded depth).

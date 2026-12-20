@@ -228,3 +228,99 @@ fn autonomous_model_commits_its_own_memories_resolves_conflicts_and_expires_with
     assert!(call(&e, &format!(r#"{{"action":"forget","id":"{}"}}"#, id_a)).is_err());
     assert!(call(&e, &format!(r#"{{"action":"erase","id":"{}"}}"#, id_a)).is_err());
 }
+
+// ---- memory manager: list, delete selected, clear scope (CHC spec 21.2) ---------------------------------------------------------------------
+
+fn save(e: &Env, scope: &str, text: &str) -> String {
+    let r = call(e, &format!(r#"{{"action":"propose","text":"{}","scope":"{}","user_explicit":true,"source_refs":["c1:msg:0000000001"]}}"#, text, scope)).unwrap();
+    assert_eq!(s(&r, "outcome"), "committed", "{}", json::to_string(&r));
+    s(&r, "memory_id")
+}
+fn ids_of(v: &Value) -> Vec<String> {
+    v.get("memories").and_then(|m| m.as_array()).unwrap().iter().map(|m| s(m, "id")).collect()
+}
+
+#[test]
+fn list_is_scoped_paged_and_reveals_nothing_about_other_scopes() {
+    let e = setup("list");
+    let a = save(&e, "project:p1", "Alpha build uses the release profile");
+    let b = save(&e, "project:p1", "Beta tests run with the quick flag");
+    let _c = save(&e, "global", "The user prefers short answers");
+    let l = call(&e, r#"{"action":"list","scope":"project:p1"}"#).unwrap();
+    let mut got = ids_of(&l);
+    got.sort();
+    let mut want = vec![a.clone(), b.clone()];
+    want.sort();
+    assert_eq!(got, want, "only this scope, only live memories");
+    let p1 = call(&e, r#"{"action":"list","scope":"project:p1","limit":1}"#).unwrap();
+    assert_eq!(ids_of(&p1).len(), 1);
+    let cursor = s(&p1, "next_after");
+    assert!(!cursor.is_empty(), "a full page offers the next cursor");
+    let p2 = call(&e, &format!(r#"{{"action":"list","scope":"project:p1","limit":1,"after":"{}"}}"#, cursor)).unwrap();
+    assert_eq!(ids_of(&p2).len(), 1);
+    assert_ne!(ids_of(&p1), ids_of(&p2));
+    assert!(call(&e, r#"{"action":"list","scope":"project:other"}"#).is_err(), "a scope outside this session is refused");
+    assert!(call(&e, r#"{"action":"list"}"#).is_err(), "a scope must be named");
+}
+
+#[test]
+fn delete_selected_removes_exactly_the_named_memories_verified_and_nothing_else() {
+    let e = setup("delsel");
+    let a = save(&e, "project:p1", "Alpha build uses the release profile");
+    let b = save(&e, "project:p1", "Beta tests run with the quick flag");
+    let c = save(&e, "project:p1", "Gamma deploys go through the staging host");
+    // not authorized: the permission engine refuses and nothing changes
+    e.allow_delete.store(false, Ordering::SeqCst);
+    assert!(call(&e, &format!(r#"{{"action":"delete_selected","ids":["{}","{}"],"confirm_count":2}}"#, a, b)).is_err());
+    assert_eq!(ids_of(&call(&e, r#"{"action":"list","scope":"project:p1"}"#).unwrap()).len(), 3);
+    e.allow_delete.store(true, Ordering::SeqCst);
+    // the call must repeat the count that was shown to the person
+    assert!(call(&e, &format!(r#"{{"action":"delete_selected","ids":["{}","{}"],"confirm_count":3}}"#, a, b)).is_err());
+    assert!(call(&e, &format!(r#"{{"action":"delete_selected","ids":["{}","{}"]}}"#, a, b)).is_err());
+    // one id the session cannot see: the whole batch is refused before anything is deleted
+    assert!(call(&e, &format!(r#"{{"action":"delete_selected","ids":["{}","mem_nonexistent"],"confirm_count":2}}"#, a)).is_err());
+    assert!(call(&e, &format!(r#"{{"action":"get","id":"{}"}}"#, a)).is_ok(), "no half-done batch");
+    // a duplicated id is refused
+    assert!(call(&e, &format!(r#"{{"action":"delete_selected","ids":["{}","{}"],"confirm_count":2}}"#, a, a)).is_err());
+    let d = call(&e, &format!(r#"{{"action":"delete_selected","ids":["{}","{}"],"confirm_count":2}}"#, a, b)).unwrap();
+    assert_eq!(s(&d, "outcome"), "deleted");
+    assert_eq!(d.get("verified").and_then(|v| v.as_bool()), Some(true));
+    assert!(call(&e, &format!(r#"{{"action":"get","id":"{}"}}"#, a)).is_err());
+    assert!(call(&e, &format!(r#"{{"action":"get","id":"{}"}}"#, b)).is_err());
+    assert!(call(&e, &format!(r#"{{"action":"get","id":"{}"}}"#, c)).is_ok(), "the one that was not selected remains");
+    assert_eq!(ids_of(&call(&e, r#"{"action":"list","scope":"project:p1"}"#).unwrap()), vec![c]);
+}
+
+#[test]
+fn clear_scope_needs_an_explicit_scope_exports_first_empties_it_and_leaves_other_scopes_alone() {
+    let e = setup("clear");
+    save(&e, "project:p1", "Alpha build uses the release profile");
+    save(&e, "project:p1", "Beta tests run with the quick flag");
+    let keep = save(&e, "global", "The user prefers short answers");
+    e.allow_delete.store(true, Ordering::SeqCst);
+    for bad in [
+        r#"{"action":"clear_scope","scope":"*","confirm_scope":"*"}"#,
+        r#"{"action":"clear_scope","scope":"all","confirm_scope":"all"}"#,
+        r#"{"action":"clear_scope","scope":"project:*","confirm_scope":"project:*"}"#,
+        r#"{"action":"clear_scope","scope":"project:p1"}"#,
+        r#"{"action":"clear_scope","scope":"project:p1","confirm_scope":"global"}"#,
+        r#"{"action":"clear_scope","confirm_scope":"project:p1"}"#,
+        r#"{"action":"clear_scope","scope":"project:other","confirm_scope":"project:other"}"#,
+    ] {
+        assert!(call(&e, bad).is_err(), "{}", bad);
+    }
+    assert_eq!(ids_of(&call(&e, r#"{"action":"list","scope":"project:p1"}"#).unwrap()).len(), 2, "refused calls changed nothing");
+    // without the person's authorization nothing is cleared
+    e.allow_delete.store(false, Ordering::SeqCst);
+    assert!(call(&e, r#"{"action":"clear_scope","scope":"project:p1","confirm_scope":"project:p1"}"#).is_err());
+    assert_eq!(ids_of(&call(&e, r#"{"action":"list","scope":"project:p1"}"#).unwrap()).len(), 2);
+    e.allow_delete.store(true, Ordering::SeqCst);
+    let r = call(&e, r#"{"action":"clear_scope","scope":"project:p1","confirm_scope":"project:p1"}"#).unwrap();
+    assert_eq!(s(&r, "outcome"), "cleared");
+    assert_eq!(r.get("deleted_count").and_then(|v| v.as_i64()), Some(2));
+    assert_eq!(r.get("verified_empty").and_then(|v| v.as_bool()), Some(true));
+    let export = std::fs::read_to_string(s(&r, "export_file")).unwrap();
+    assert!(export.contains("Alpha build") && export.contains("Beta tests"), "the originals were exported before deletion");
+    assert!(ids_of(&call(&e, r#"{"action":"list","scope":"project:p1"}"#).unwrap()).is_empty());
+    assert!(call(&e, &format!(r#"{{"action":"get","id":"{}"}}"#, keep)).is_ok(), "another scope was not touched");
+}

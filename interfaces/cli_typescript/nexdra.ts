@@ -3,6 +3,7 @@
 // host, renders its JSON Lines, asks the user about approvals and forwards Ctrl-C as a cancel request.
 // It has no policy of its own: every permission decision is made by the kernel.
 
+import { OutputCoordinator, through } from "./output.ts";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { readFileSync, readlinkSync } from "node:fs";
@@ -302,7 +303,9 @@ async function main(): Promise<number> {
         } catch {
           /* the host is not available yet: nothing to announce */
         }
-        const rs = { term, out: process.stdout, err: process.stderr, workspace: process.cwd(), allow: ["READ"], history: historyFile ? loadHistory(historyFile) : [], historyFile, prefsFile: dir ? `${dir}/ui.json` : undefined, onBusy: link ? (b: boolean) => link.busyChanged(b) : undefined, accepting: link ? () => link.accepting() : undefined };
+        // Every write of the interactive session goes through one coordinator (output.ts): prompt-safe, and status lines never cut an answer.
+        const co = new OutputCoordinator({ write: (t) => void process.stdout.write(t), get columns() { return process.stdout.columns; }, color: term.color, get promptHooks() { return term.promptHooks; } });
+        const rs = { term, out: through(process.stdout, co), err: through(process.stderr, co), coordinator: co, workspace: process.cwd(), allow: ["READ"], history: historyFile ? loadHistory(historyFile) : [], historyFile, prefsFile: dir ? `${dir}/ui.json` : undefined, onBusy: link ? (b: boolean) => link.busyChanged(b) : undefined, accepting: link ? () => link.accepting() : undefined };
         // The full-screen workspace is the default on a terminal that can run it. It has been tested on an emulated terminal
         // only (Termux, ARM32, Windows are UNVERIFIED), so the classic interface stays one switch away: `nexdra classic`,
         // `--classic`, NEXDRA_UI=0 or NEXDRA_CLASSIC=1. A terminal it cannot use falls back to the classic interface by itself.

@@ -88,10 +88,16 @@ export function ingest(run, m, seq, now = 0) {
       return event(run, m, now);
     case "approval_request": {
       const id = m.id;
-      run.approvals.set(id, { id, category: str(m.category), principal: str(m.principal), target: str(m.target), reason: str(m.reason), risk: str(m.risk), state: "waiting" });
+      run.approvals.set(id, { id, category: str(m.category), principal: str(m.principal), target: str(m.target), reason: str(m.reason), risk: str(m.risk), question: str(m.question), state: "waiting" });
       // the approval names no call; the newest operation that has not started yet is the one that is waiting (shown as "waiting", never as running)
       for (let i = run.ops.length - 1; i >= 0; i--) if (run.ops[i].state === "REQUESTED") { run.ops[i].waiting = true; break; }
       mark(run, now, "approval", { category: str(m.category) });
+      return true;
+    }
+    case "approval_notice": {
+      // the host did not take the typed words as an answer; the question is still open
+      for (const a of run.approvals.values()) if (a.state === "answering") a.state = "waiting";
+      note(run, "notice", m.message);
       return true;
     }
     case "approval_expired": {

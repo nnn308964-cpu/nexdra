@@ -192,6 +192,165 @@
    "scope": "required",
    "type": "library",
    "version": "0.20.0"
+  },
+  {
+   "name": "nexdra-workspace",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "this repository"
+    }
+   ],
+   "scope": "required",
+   "type": "library",
+   "version": "0.20.0"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-mono-latin-400-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-mono-latin-500-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-sans-arabic-arabic-400-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-sans-arabic-arabic-600-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-sans-latin-400-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-sans-latin-500-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
+  },
+  {
+   "licenses": [
+    {
+     "license": {
+      "id": "OFL-1.1"
+     }
+    }
+   ],
+   "name": "ibm-plex-sans-latin-600-normal.woff2",
+   "properties": [
+    {
+     "name": "origin",
+     "value": "bundled font file (not code), see NOTICE"
+    }
+   ],
+   "scope": "required",
+   "supplier": {
+    "name": "IBM Corp."
+   },
+   "type": "data"
   }
  ],
  "metadata": {
@@ -203,7 +362,7 @@
   "properties": [
    {
     "name": "third-party-dependencies",
-    "value": "none (verified by scripts/sbom.py --check)"
+    "value": "no code dependencies (verified by scripts/sbom.py --check); bundled font files are listed as data components"
    },
    {
     "name": "not-covered",

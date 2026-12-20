@@ -33,7 +33,7 @@ Nexdra Bootloader (POSIX sh)
   --scope quick|full   test scope (default quick)
   --yes                approve the confirmation of the chosen command (non-interactive recovery actions)
   --target ID          instance id for stop / maintenance commands
-Commands (--command):  start (default)  menu  doctor  status  build  rebuild  repair  test  instances  stop  drain  resume  maintenance  maintenance-exit  attach  recovery  restore  lkg  version
+Commands (--command):  start (default)  menu  doctor  status  build  rebuild  repair  test  instances  stop  drain  resume  maintenance  maintenance-exit  attach  recovery  restore  lkg  startup-report  version
   (drain/resume/maintenance/maintenance-exit/attach/stop take --target ID; with exactly one live instance it may be omitted)
 EOT
 }
@@ -325,10 +325,25 @@ bl_cmd_start() {
         bl_attempt_failure environment "requirements missing for start"
         return $BL_EXIT_NOTREADY
     fi
+    bl_t_env=$(bl_ms)
     if [ "${NEXDRA_RUNTIME:-}" = "" ]; then
         bl_attempt_stage build_plan
-        bl_build || { bl_attempt_failure build "build failed"; return 1; }
+        bl_fpc_begin
+        bl_build_state >/dev/null
+        bl_t_state=$(bl_ms)
+        # A normal launch never compiles when a host that runs, matches this platform and version, and is the recorded
+        # file already exists. Only a missing/corrupted/incompatible/stale host (or NEXDRA_AUTOBUILD=1) builds at launch.
+        case "$BL_BUILD_STATE:${NEXDRA_AUTOBUILD:-0}" in
+            ok:0|unverified:0|changed:0)
+                [ "$BL_BUILD_STATE" != changed ] || nx_note "sources changed since the last build; starting the existing build. Run: build (or set NEXDRA_AUTOBUILD=1 to rebuild at launch)"
+                [ "$BL_BUILD_STATE" != unverified ] || nx_note "starting a host that runs but has no build record ($BL_BUILD_WHY)" ;;
+            *) bl_build || { bl_fpc_end; bl_attempt_failure build "build failed"; return 1; } ;;
+        esac
+        bl_fpc_end
+    else
+        bl_t_state=$(bl_ms)
     fi
+    bl_timing_record "$bl_t_env" "$bl_t_state" "$(bl_ms)"
     bl_attempt_stage launch
     BL_INSTANCE=i$(bl_now)$$
     BL_ICTL="$(bl_inst_root)/$BL_INSTANCE"
@@ -366,10 +381,11 @@ bl_dispatch() { # runs BL_CMD
         version) nx_say "Nexdra $BL_VERSION (Bootloader protocol $BL_PROTOCOL, state format $BL_STATE_VERSION, posix-sh)"; return 0 ;;
         doctor) bl_doctor all; return $? ;;
         status) bl_cmd_status; return $? ;;
-        build) bl_doctor build >/dev/null || { bl_doctor build; return $BL_EXIT_NOTREADY; }; bl_build; return $? ;;
+        build) bl_doctor build >/dev/null || { bl_doctor build; return $BL_EXIT_NOTREADY; }; bl_fpc_begin; bl_build; bl_br=$?; bl_fpc_end; return $bl_br ;;
+        startup-report) bl_cmd_startup_report; return $? ;;
         rebuild|repair) bl_doctor build >/dev/null || { bl_doctor build; return $BL_EXIT_NOTREADY; }
             rm -f "$(bl_fp_file rust)" "$(bl_meta_file)" 2>/dev/null   # forget the old record: the next build is not skipped
-            bl_build; bl_rr=$?
+            bl_fpc_begin; bl_build; bl_rr=$?; bl_fpc_end
             [ "$bl_rr" != 0 ] || { bl_build_state >/dev/null; nx_say "build state: $BL_BUILD_STATE ($BL_BUILD_WHY)"; }
             return $bl_rr ;;
         test) bl_test "$BL_SCOPE"; return $? ;;

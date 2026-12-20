@@ -1,6 +1,6 @@
 // Long pasted text becomes an attachment instead of filling the message.
 //
-// When a paste is longer than the threshold (default 8,000 characters, NEXDRA_ATTACH_THRESHOLD changes it, "off" disables it) the
+// When a paste is longer than the threshold (default 1,000 characters, NEXDRA_ATTACH_THRESHOLD changes it, "off" disables it) the
 // interface saves it, exactly as pasted, as a file in the state folder (`<state>/attachments/`, outside the installation and the
 // project) and puts a short label in the input line. Nothing is sent by pasting. When the person sends the message the label is
 // replaced by a line that names the attachment, and the run is told about it (`--attachments`); the agent then reads it on demand with
@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const DEFAULT_THRESHOLD = 8000;
+export const DEFAULT_THRESHOLD = 1000;
 
 /** The paste length (in characters) above which a paste becomes an attachment; 0 means never. */
 export function attachThreshold(env: Record<string, string | undefined> = process.env): number {

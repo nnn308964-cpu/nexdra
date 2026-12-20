@@ -166,6 +166,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `/permission [acs\|traditional\|hybrid -- why]` | Show or change the permission mode; the reason after `--` is required |
 | `/rules` | `list`, `allow\|prompt\|deny CATEGORY PATTERN [priority=N] -- reason`, `edit`, `delete`, `enable`, `disable`, `validate`, `reload`, `audit` |
 | `/capabilities <task>` | Predict the capabilities a task needs and how each would be handled (grants nothing) |
+| `!<command>`, `!&<command>`, `/terminal …` | (terminal only) Run a command yourself. A line is a command only when it starts with `!`: it runs now (30 s limit, Ctrl-C cancels) through the same Shell tool and permission checks as the agent's commands, and asks for approval the same way. `!&` starts it as a background session. A pasted block of several lines is never run. `!!text` sends `!text` to the agent as an ordinary message. `/terminal sessions\|open <command>\|focus <id>\|logs <id>\|wait <id> [pattern] [seconds]\|stop <id>\|status`: list sessions with their state; `open` starts an interactive session on a pseudo-terminal and switches your keys to it (Ctrl-] returns, the session keeps running); `status` shows what this machine can do, with the evidence. Details: `docs/MANAGED_TERMINAL.md` |
 | `/scroll test` / `mouse on\|off` | (workspace screen) `test` listens for 8 seconds and shows what the terminal sends when you swipe, with a verdict; `mouse on\|off` switches mouse reporting for this session |
 | `/delegation [status\|revoke]` | What you allowed the agent to do without asking for this session. Say it in your own words ("you may edit files in this project for the whole session, don't ask me") and you are shown exactly what it covers before it starts; a new session starts without it |
 | `/compression [show\|stats\|on\|off]` | See `nexdra compression` |
@@ -216,7 +217,7 @@ Workspace extras: mouse wheel (`NEXDRA_MOUSE=1`), plan preview before each reque
 
 The machine interface; output is JSON Lines. `nexdra-host run --prompt TEXT --workspace DIR [options]` is what `nexdra run`
 calls. Other commands: `version`, `sessions`, `conversations [--open ID]`, `inspect`, `provider`, `models`, `model`, `rules`,
-`config`, `features`, `hooks`, `acs`, `adapters`, `complete --kind tools|workflows|hooks|adapters` (the items argument completion offers, as JSON), `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`, `usermem`, `toolmem`, `redact-saved`, `storage`, `sandbox`, `access`, `trust`, `preset`, `help-files`, `pending`, `install-github`, `create`, `doctor`,
+`config`, `features`, `hooks`, `acs`, `adapters`, `complete --kind tools|workflows|hooks|adapters` (the items argument completion offers, as JSON), `deps`, `diff --session ID`, `memory`, `thinking`, `resource`, `secrets`, `intent`, `wos` (the Workspace OS: one JSON request on stdin, run as the person), `wos-serve --bind HOST:PORT` (let another device of yours sync; encrypted), `wos-join --address HOST:PORT` (first sync of a new device; the secret comes from NEXDRA_SYNC_SECRET or one line of stdin, never an argument), `usermem`, `toolmem`, `redact-saved`, `storage`, `sandbox`, `access`, `trust`, `preset`, `help-files`, `pending`, `install-github`, `create`, `doctor`,
 `context`, `suspended`, and `compact --resume SESSION [--keep N] [--summarize] [--if-over TOKENS | --percent P [--fallback TOKENS]] [--state DIR] [--config DIR]`
 (shrinks the saved conversation that `--resume` continues; with `--summarize` the summary is written by the model in a separate request and the reply names the new session to continue from, `method` is `model` or `mechanical`; without it the mechanical summary is used and no model is called).
 `nexdra-recover report|sessions|session <state>` needs only the state folder. The contract is in
@@ -238,3 +239,9 @@ offers `repair` and `rebuild`. The menu lists every command with its description
 - Interactive commands need a terminal; without one questions are declined (`--yes` approves everything).
 - Changing permission mode, policy or rules is possible only through these commands; the model cannot do it.
 - `nexdra diff` is not a top-level command; use `/diff` or `nexdra-host diff --session ID`.
+
+## lockdown and recommend
+
+`nexdra-host lockdown on|off|status --state DIR` switches Emergency Lockdown (only reading is allowed while it is on). Person-only.
+
+`nexdra-host recommend --file catalog.json --query "work with issues"` lists suggestions from a catalogue document. It reads the file only; it installs nothing and uses no network.

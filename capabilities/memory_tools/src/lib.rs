@@ -50,6 +50,9 @@ const ACTIONS: &[&str] = &[
     "reject",
     "correct",
     "forget",
+    "delete_selected",
+    "clear_scope",
+    "list",
     "erase",
     "context",
     "summary_gaps",
@@ -92,7 +95,7 @@ impl MemoryTool {
             description: "Search, inspect and manage durable memory and assemble budgeted context. You choose whether memory/context is needed at all.".into(),
             version: "1.0.0".into(),
             input_schema: schema(&format!(
-                r#"{{"type":"object","required":["action"],"additionalProperties":false,"properties":{{"action":{{"type":"string","enum":[{}]}},"query":{{"type":"string","maxLength":4000}},"to":{{"type":"string","maxLength":200}},"ids":{{"type":"array","maxItems":50,"items":{{"type":"string","maxLength":200}}}},"claims":{{"type":"array","maxItems":40,"items":{{"type":"string","maxLength":500}}}},"from_msg":{{"type":"integer","minimum":1}},"to_msg":{{"type":"integer","minimum":1}},"relation":{{"type":"string","maxLength":64}},"model":{{"type":"string","maxLength":100}},"id":{{"type":"string","maxLength":200}},"text":{{"type":"string","maxLength":20000}},"scope":{{"type":"string","maxLength":200}},"category":{{"type":"string"}},"limit":{{"type":"integer","minimum":1,"maximum":50}},"user_explicit":{{"type":"boolean"}},"source_refs":{{"type":"array","maxItems":20,"items":{{"type":"string","maxLength":300}}}},"resolution":{{"type":"string","maxLength":200}},"decision":{{"type":"string","enum":["NONE","CONTEXT_ONLY","MEMORY_ONLY","BOTH","CLARIFY"]}},"reason":{{"type":"string","maxLength":600}},"importance":{{"type":"number","minimum":0,"maximum":1}},"confidence":{{"type":"number","minimum":0,"maximum":1}},"expires_in_days":{{"type":"integer","minimum":1,"maximum":3650}},"tags":{{"type":"array","maxItems":10,"items":{{"type":"string","maxLength":50}}}}}}}}"#,
+                r#"{{"type":"object","required":["action"],"additionalProperties":false,"properties":{{"action":{{"type":"string","enum":[{}]}},"query":{{"type":"string","maxLength":4000}},"to":{{"type":"string","maxLength":200}},"ids":{{"type":"array","maxItems":50,"items":{{"type":"string","maxLength":200}}}},"claims":{{"type":"array","maxItems":40,"items":{{"type":"string","maxLength":500}}}},"from_msg":{{"type":"integer","minimum":1}},"to_msg":{{"type":"integer","minimum":1}},"relation":{{"type":"string","maxLength":64}},"model":{{"type":"string","maxLength":100}},"id":{{"type":"string","maxLength":200}},"text":{{"type":"string","maxLength":20000}},"scope":{{"type":"string","maxLength":200}},"category":{{"type":"string"}},"limit":{{"type":"integer","minimum":1,"maximum":50}},"after":{{"type":"string","maxLength":200}},"confirm_count":{{"type":"integer","minimum":1,"maximum":50}},"confirm_scope":{{"type":"string","maxLength":200}},"user_explicit":{{"type":"boolean"}},"source_refs":{{"type":"array","maxItems":20,"items":{{"type":"string","maxLength":300}}}},"resolution":{{"type":"string","maxLength":200}},"decision":{{"type":"string","enum":["NONE","CONTEXT_ONLY","MEMORY_ONLY","BOTH","CLARIFY"]}},"reason":{{"type":"string","maxLength":600}},"importance":{{"type":"number","minimum":0,"maximum":1}},"confidence":{{"type":"number","minimum":0,"maximum":1}},"expires_in_days":{{"type":"integer","minimum":1,"maximum":3650}},"tags":{{"type":"array","maxItems":10,"items":{{"type":"string","maxLength":50}}}}}}}}"#,
                 ACTIONS.iter().map(|a| format!("\"{}\"", a)).collect::<Vec<_>>().join(",")
             )),
             output_schema: schema(r#"{"type":"object"}"#),
@@ -187,6 +190,33 @@ impl Tool for MemoryTool {
         let a = s(input, "action");
         let need = |c| vec![Need { category: c, target: Target::Path(self.dir.clone()), cwd: None }];
         match a {
+            "list" => {
+                if s(input, "scope").is_empty() {
+                    return Err("scope is required: name the scope to list".into());
+                }
+                Ok(vec![])
+            }
+            "delete_selected" => {
+                let n = input.get("ids").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                if n == 0 {
+                    return Err("ids is required: name each memory to delete".into());
+                }
+                // The question the person answered listed exactly this many; the call must say so, or it is not the thing they approved.
+                if input.get("confirm_count").and_then(|x| x.as_i64()) != Some(n as i64) {
+                    return Err("confirm_count must equal the number of ids shown to the person".into());
+                }
+                Ok(need(Category::Delete))
+            }
+            "clear_scope" => {
+                let sc = s(input, "scope");
+                if sc.is_empty() || sc.contains('*') || sc == "all" {
+                    return Err("clear_scope needs one explicit scope, never a wildcard or 'all'".into());
+                }
+                if s(input, "confirm_scope") != sc {
+                    return Err("confirm_scope must repeat the scope that was named to the person".into());
+                }
+                Ok(need(Category::Delete))
+            }
             "search" | "get" | "trace" | "related" | "pending" | "stats" | "verify" | "context" => {
                 if matches!(a, "search" | "context") && s(input, "query").trim().is_empty() {
                     return Err("query is required".into());
@@ -332,6 +362,97 @@ impl Tool for MemoryTool {
                     return bad("the memory is still readable after deletion");
                 }
                 Ok(Value::obj().with("outcome", Value::str("deleted")).with("verified", Value::Bool(true)).with("note", Value::str("logical deletion: older versions remain in the journal for audit")))
+            }
+            "list" => {
+                if !self.scope_ok(&scope) {
+                    return bad(format!("scope '{}' is not available in this session; allowed: {}", scope, allowed.join(", ")));
+                }
+                let items = self.life.list(&scope, &allowed, if s(input, "after").is_empty() { None } else { Some(s(input, "after")) }, limit).map_err(err)?;
+                let next = if items.len() >= limit { items.last().map(|v| Value::str(&v.id)).unwrap_or(Value::Null) } else { Value::Null };
+                Ok(Value::obj().with("scope", Value::str(&scope)).with("count", Value::Num(items.len() as f64)).with("memories", Value::Arr(items.iter().map(|v| self.view(v)).collect())).with("next_after", next))
+            }
+            "delete_selected" => {
+                if !grants.iter().any(|g| g.category() == Category::Delete) {
+                    return bad("deleting memory was not authorized");
+                }
+                let ids: Vec<String> = input.get("ids").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                if ids.is_empty() || ids.len() > 50 {
+                    return bad("between 1 and 50 ids are required");
+                }
+                // Every id must be readable in this session's scopes BEFORE anything is deleted, so one bad id never leaves a half-done batch.
+                let mut seen = std::collections::BTreeSet::new();
+                for id in &ids {
+                    if !seen.insert(id.clone()) {
+                        return bad(format!("{} is listed twice", id));
+                    }
+                    self.life.get(id, &allowed).map_err(|_| ToolError::Failed(format!("{} is not a memory this session can delete; nothing was deleted", id)))?;
+                }
+                let mut deleted = vec![];
+                let mut failed = vec![];
+                for id in &ids {
+                    match self.life.forget(id, &allowed, true) {
+                        Ok(()) => deleted.push(id.clone()),
+                        Err(e) => failed.push(format!("{}: {}", id, e)),
+                    }
+                }
+                // Verify by asking again: each deleted id must be gone.
+                let still: Vec<&String> = deleted.iter().filter(|id| self.life.get(id, &allowed).is_ok()).collect();
+                for id in &deleted {
+                    self.audit("delete_selected", id, if still.contains(&id) { "FAILED" } else { "deleted" });
+                }
+                if !still.is_empty() || !failed.is_empty() {
+                    return bad(format!("not every memory was deleted: still readable: {:?}; failed: {:?}", still, failed));
+                }
+                Ok(Value::obj().with("outcome", Value::str("deleted")).with("deleted", Value::Arr(deleted.iter().map(|x| Value::str(x)).collect())).with("verified", Value::Bool(true)).with("note", Value::str("logical deletion: older versions remain in the journal for audit")))
+            }
+            "clear_scope" => {
+                if !grants.iter().any(|g| g.category() == Category::Delete) {
+                    return bad("clearing memory was not authorized");
+                }
+                if !self.scope_ok(&scope) {
+                    return bad(format!("scope '{}' is not available in this session; allowed: {}", scope, allowed.join(", ")));
+                }
+                // Collect first (all pages), write an export BEFORE deleting, and refuse if the export cannot be written.
+                let mut all: Vec<lifecycle::MemoryView> = vec![];
+                let mut after: Option<String> = None;
+                loop {
+                    let page = self.life.list(&scope, &allowed, after.as_deref(), 500).map_err(err)?;
+                    let n = page.len();
+                    after = page.last().map(|v| v.id.clone());
+                    all.extend(page);
+                    if n < 500 || all.len() > 20_000 {
+                        break;
+                    }
+                }
+                if all.len() > 20_000 {
+                    return bad("this scope holds more than 20000 memories; delete them in smaller selections");
+                }
+                let export_dir = self.dir.parent().unwrap_or(&self.dir).join("exports");
+                let export_path = export_dir.join(format!("memory-{}-{}.jsonl", scope.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_"), nexdra_memory::util::now_ms()));
+                let mut body = String::new();
+                for v in &all {
+                    body.push_str(&json::to_string(&self.view(v)));
+                    body.push('\n');
+                }
+                std::fs::create_dir_all(&export_dir).and_then(|_| std::fs::write(&export_path, &body)).map_err(|e| ToolError::Failed(format!("the export could not be written, so nothing was deleted: {}", e)))?;
+                let mut failed = vec![];
+                for v in &all {
+                    if let Err(e) = self.life.forget(&v.id, &allowed, true) {
+                        failed.push(format!("{}: {}", v.id, e));
+                    }
+                }
+                let left = self.life.list(&scope, &allowed, None, 1).map_err(err)?;
+                self.audit("clear_scope", &scope, if left.is_empty() && failed.is_empty() { "cleared" } else { "FAILED" });
+                if !left.is_empty() || !failed.is_empty() {
+                    return bad(format!("the scope is not empty after clearing: {} failed {:?}; an export of the original contents is at {}", left.len(), failed, export_path.display()));
+                }
+                Ok(Value::obj()
+                    .with("outcome", Value::str("cleared"))
+                    .with("scope", Value::str(&scope))
+                    .with("deleted_count", Value::Num(all.len() as f64))
+                    .with("verified_empty", Value::Bool(true))
+                    .with("export_file", Value::str(&export_path.display().to_string()))
+                    .with("note", Value::str("other scopes were not touched; logical deletion: older versions remain in the journal for audit")))
             }
             "erase" => {
                 // Physical, irreversible removal from every file. Same authorization as `forget`, nothing weaker.

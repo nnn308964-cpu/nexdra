@@ -394,3 +394,72 @@ listed with the reason instead of being hidden.
 effects, shows it or the field-by-field difference first, and saves only with a confirmation and a reason (audited). There is no runtime for
 declared adapters yet, so a declaration can never reach ACTIVE; executing one needs netguard-enforced networking and a connection test,
 which do not exist yet.
+## D-160 The Managed Terminal is a host mode, not a second execution system
+`nexdra-host terminal` runs the normal session set-up and then serves a JSON Lines protocol instead of the agent loop. Every operation goes
+through the Executor and the Permission Engine as principal `agent` (same rules, approvals and events), and can reach only an allowlist of tools
+(`host/src/terminal.rs::tool_for`). It has its own state folder so sessions outlive individual chat requests. Sessions are the existing
+background commands; nothing new owns processes. A command is run by the person only through the explicit `!` prefix; a multi-line paste
+is refused. A running command is never replayed after a restart.
+## D-161 Interactive sessions use a Python standard-library helper, behind a start-up check
+Rust's standard library cannot create a pseudo-terminal, and this project forbids `unsafe` and third-party crates, so `pty_helper.py` (Python
+standard library) owns the terminal and relays bytes; the host keeps permission, buffers, limits and process accounting by reusing the
+background-command registry. The `pty_*` tools are registered only in terminal mode and only after `pty::probe` has really created a
+terminal, run a command on it and read its output and exit code. Reported as PARTIAL (experimental, tested on Linux only), never AVAILABLE.
+Since then the chain is Python helper → `script` program → not available (each after a real check), and the helper finds the shell on `PREFIX`/`PATH` for Termux.
+Alternative rejected: `unsafe` FFI to `posix_openpt`/`forkpty` (adds the project's first unsafe code and per-platform bindings).
+## D-162 Capability records carry evidence; enforcement has states
+`kernel/src/capability.rs` (PCC) and `kernel/src/enforcement.rs` (ESM) hold the contract; probes live next to what they check and are run on
+request (`nexdra-host capabilities`). A declaration cannot make a capability AVAILABLE, an old answer reads UNKNOWN, and an enforcement
+state reaches VERIFIED only through APPLYING with evidence and scope. The sandbox is verified by attempting a forbidden write; if it was
+requested and does not isolate, the command is refused. The stale fixed declarations in `platform.rs` were corrected.
+## D-163 Permission questions can be answered in conversation; the host, not the model, judges the answer
+The question is an ordinary chat message (`question` on `approval_request`); the person's typed answer (`approval_reply`) is judged by deterministic code
+(`kernel/src/pending.rs`: exact yes/no words, nothing else counts), bound to a durable pending record (principal, session, conversation, operation,
+target, expiry, one-time nonce, turn order) and revalidated before anything runs. The old card/picker stays as a second route settling the same
+record, so the two cannot disagree. Operations are declared in `kernel/src/operations.rs` with typed metadata; irreversible or bulk ones ask every time
+and cannot be granted for a session; the layer that checks approvals (ACS, audit log, credentials) is closed to conversation. Alternative rejected:
+letting the model read "yes" from the transcript and call the tool (it would make the model the authority and is what prompt injection attacks).
+## D-164 Workspace OS is a domain layer over the existing memory engine, with the model behind validated calls
+`nexdra-workspace` keeps projects, folders, notes, ideas, decisions, resources and user-defined types as versioned records in the existing memory engine
+(own directory `<state>/workspace-os/`), so there is no second database, task system, permission system or event store (audit in
+`docs/WORKSPACE_OS_AUDIT.md`). Each mutation is one atomic batch (change + audit event + idempotency record), read back before success is reported.
+Projects are never created because a request said "new": the Intent and Context Resolver (deterministic) decides reuse versus create; structure size is capped
+by declared complexity; an agent's work is labelled proposed/inferred, never user_confirmed. Alternative rejected: a template catalog (the spec forbids it) and
+letting the model write records directly (no validation, no isolation). A bug was fixed in the engine on the way: deleting a relationship left its edge visible.
+## D-165 Workspace OS: one write path, state-based replication, the person approves, nothing is deleted by a side effect
+Every replicated write goes through `Workspace::commit`, which numbers it per device, stamps a version vector and records a change entry in the same atomic batch;
+sync exchanges "changes since a cursor" and applies the *current state* of each named record by comparing vectors (older: ignore, newer: apply, concurrent: keep
+both and open a conflict with a winner every device computes identically). Files are content-addressed blobs plus revision records, so a conflict never loses bytes.
+File operations by agents are plans stored and previewed before anything runs; the approval is the person's and is bound to the plan hash (through the tool it is the
+DELETE permission prompt; the model has no action that approves, enables a rule, resolves a conflict, starts a sync or deletes for good). Grants, not the model, decide
+which folders are readable or writable. The transport is plain HTTP with signed requests because the project allows no third-party dependencies and has no TLS
+implementation; the limitation is stated in the product (Sync screen, docs) rather than hidden. Alternatives rejected: operation-based replication (needs reliable causal
+delivery and a log that never compacts), last-writer-wins without a conflict record (silent data loss), a second database for files.
+
+## D-166 Workspace OS: encrypt the sync transport ourselves, mode and restore belong to the person
+The sync transport is now encrypted, not only signed: ChaCha20-Poly1305 (RFC 8439) implemented in `nexdra_kernel::aead`, because the project allows no third-party code and has no TLS. The
+key is derived from the shared secret by HMAC; every message has a fresh random nonce and binds method, path, timestamp and request nonce as associated data; the HMAC signature is then
+computed over the encrypted bytes; plaintext is refused (no downgrade). Not provided: forward secrecy, hiding sizes or addresses. The implementation is small and checked against the RFC
+vectors, tamper tests on every byte, and a recording-relay test; a reviewed TLS library would still be preferable if the dependency rule ever changes. The autonomy mode (`suggest`, `ask`,
+`auto_safe`) and restore are person-only actions: the model's schema has no such action, so the model cannot raise its own freedom. `auto_safe` only removes the prompt for ordinary
+in-workspace edits. Pairing uses two host commands (`wos-serve`, `wos-join`) rather than a daemon, so no false claim of background sync is made; the secret is read from the environment or
+stdin, never an argument. Alternatives rejected: keeping signatures only (readable data on the network), a Diffie-Hellman handshake written by us (more unreviewed crypto, and the shared secret
+already exists), a background sync service (not requested, would need lifecycle and failure handling we cannot test here).
+
+## D-167 Permission questions are asked in the chat only
+The person asked for no picker, menu or card: the assistant asks in the conversation and the person answers in their own words. The first-party interfaces (CLI, web, terminal screen) now show the host's question as a chat message and send the typed words with `approval_reply`; the host still judges them (a plain yes or no, widened to common English and Arabic phrasings; any added condition approves nothing). The environment switch added earlier was removed so nothing can bring a menu back. End of input answers no. Cost: "allow for the rest of the session" is no longer a one-click choice. The `approval_response` button path remains in the host protocol for third-party clients and settles the same record.
+
+## D-168 A normal start does not compile
+Startup was dominated by hashing every source file with one process each, several times per start, and by compiling whenever sources differed. The Bootloader now launches an existing host that runs, matches platform and version and is the recorded file, and only says when sources changed; recovery states still build or recover and a bad binary is never launched. Fingerprints use one batched hash with identical output. Alternative rejected: skipping the checksum/version checks (they are what keeps a corrupted host from running). The under-3-seconds target is not claimed: only this x86 sandbox was measured.
+
+## D-169 The model reads typed permission answers
+Typed answers to a permission question are read by a short model call (question + reply in, one word out: YES, NO or UNCLEAR) instead of matching fixed phrases. It is a reader, not a decider: it sees only those two texts, cannot grant or run anything, and anything but exactly YES or NO keeps the question open ("yes, but only a.txt" is UNCLEAR). The call runs outside the store's lock, replies over 400 characters are never sent, and it is skipped when several questions are open (the judge would read the wrong one) and for the card buttons (already exact). If the model cannot answer (offline, timeout, unusable output) the old exact yes/no lists apply, so a failure never approves more than a plain "yes" would; those lists remain only as that fallback. Cost: one small call per typed answer, sent to the same provider as the run; `NEXDRA_REPLY_JUDGE=0` (or `NEXDRA_MODEL_ASSIST=0`) turns it off. Not tested here against a real provider: the tests use a scripted model.
+
+## D-170 Catalogue sources are keyed by kind and source id; operations get aliases
+`Catalog::add_source` replaced any source of the same kind, so two MCP servers or catalogues could not coexist. `CapabilitySource::source_id()` (default: the kind) now scopes replacement, so every existing source behaves as before. Inspect and load go to the source that lists the id. Operations gained English/Arabic aliases and a read-only `discover()` plus `validate()`; authorization still comes only from `REGISTRY`. Alternative rejected: a second registry for discovery (it would drift from the one that authorizes).
+
+## D-171 Emergency Lockdown, redeem, knowledge, recommendations
+Lockdown is a file the person creates with a command, checked at the start of every authorization, so it works across running processes at once and cannot be lifted by the model (lifting is a forbidden-from-chat operation). `redeem` binds an approval to the exact operation and parameters and to one use. The knowledge store records what sources list, keyed by source, with a fingerprint and a lifecycle, and the catalogue verifies on a successful load. Catalogue documents are offered as recommendations that load as text only. Rejected: a new permission engine (the existing one already has grants, durations, profiles and deny precedence) and a network fetcher inside the kernel crates (zero-dependency rule; the host already shells out for HTTPS).
+
+## D-172 Workflow and execution handler are separate registry fields
+An operation's documentation named workflow steps (plan_create, plan_approve) and guessed tool actions as "where it runs". Each documented operation now carries `workflow` (how approval happens) and `handler` (the function that does the work, or `NOT_IMPLEMENTED`). A test checks that every named function exists in its file, that nothing marked implemented is NOT_IMPLEMENTED, and that no workflow step is named as a handler. This exposed that `workspace.delete` removes records, not stored bytes (that is `gc_blobs`, person-only), and that the registry has no executor that dispatches by operation id.

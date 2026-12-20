@@ -66,14 +66,30 @@ const K256: [u32; 64] = [
 /// protection) and to chain audit records so edits to the log are detectable. Implemented here to keep zero
 /// third-party dependencies; checked against the standard test vectors.
 pub fn sha256_hex(data: &[u8]) -> String {
-    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize_hex()
+}
+
+/// Streaming SHA-256: feed any number of chunks, so a large file is hashed without being held in memory.
+#[derive(Clone)]
+pub struct Sha256 {
+    h: [u32; 8],
+    buf: Vec<u8>,
+    len: u64,
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
     }
-    msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for chunk in msg.chunks(64) {
+}
+
+impl Sha256 {
+    pub fn new() -> Sha256 {
+        Sha256 { h: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19], buf: Vec::with_capacity(64), len: 0 }
+    }
+    fn block(h: &mut [u32; 8], chunk: &[u8]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
@@ -83,7 +99,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
-        let mut v = h;
+        let mut v = *h;
         for i in 0..64 {
             let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
             let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
@@ -97,7 +113,73 @@ pub fn sha256_hex(data: &[u8]) -> String {
             h[i] = h[i].wrapping_add(v[i]);
         }
     }
-    h.iter().map(|x| format!("{:08x}", x)).collect()
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.len += data.len() as u64;
+        if !self.buf.is_empty() {
+            let need = 64 - self.buf.len();
+            let take = need.min(data.len());
+            self.buf.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            if self.buf.len() == 64 {
+                let b = std::mem::take(&mut self.buf);
+                Self::block(&mut self.h, &b);
+                self.buf = Vec::with_capacity(64);
+            }
+        }
+        while data.len() >= 64 {
+            Self::block(&mut self.h, &data[..64]);
+            data = &data[64..];
+        }
+        self.buf.extend_from_slice(data);
+    }
+    pub fn finalize(mut self) -> [u8; 32] {
+        let bits = self.len * 8;
+        let mut tail = std::mem::take(&mut self.buf);
+        tail.push(0x80);
+        while tail.len() % 64 != 56 {
+            tail.push(0);
+        }
+        tail.extend_from_slice(&bits.to_be_bytes());
+        for c in tail.chunks(64) {
+            Self::block(&mut self.h, c);
+        }
+        let mut out = [0u8; 32];
+        for (i, x) in self.h.iter().enumerate() {
+            out[4 * i..4 * i + 4].copy_from_slice(&x.to_be_bytes());
+        }
+        out
+    }
+    pub fn finalize_hex(self) -> String {
+        self.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+    }
+}
+
+fn sha256_raw(data: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize()
+}
+
+/// HMAC-SHA256 (RFC 2104) as lowercase hex. Signs sync requests so the shared secret never travels.
+pub fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
+    let mut k = if key.len() > 64 { sha256_raw(key).to_vec() } else { key.to_vec() };
+    k.resize(64, 0);
+    let mut inner = Sha256::new();
+    inner.update(&k.iter().map(|b| b ^ 0x36).collect::<Vec<u8>>());
+    inner.update(msg);
+    let ih = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(&k.iter().map(|b| b ^ 0x5c).collect::<Vec<u8>>());
+    outer.update(&ih);
+    outer.finalize_hex()
+}
+
+/// Comparison whose time does not depend on where the inputs first differ.
+pub fn constant_time_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]
@@ -110,6 +192,29 @@ mod sha_tests {
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
         assert_eq!(sha256_hex(&vec![b'a'; 1000]), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+    }
+
+    #[test]
+    fn streaming_in_odd_chunks_equals_one_shot_for_every_length_around_the_block_size() {
+        let data: Vec<u8> = (0..300u32).map(|i| (i * 7 + 3) as u8).collect();
+        for n in [0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 128, 300] {
+            let one = sha256_hex(&data[..n]);
+            for step in [1, 3, 17, 64, 100] {
+                let mut h = super::Sha256::new();
+                for c in data[..n].chunks(step) {
+                    h.update(c);
+                }
+                assert_eq!(h.finalize_hex(), one, "len {} step {}", n, step);
+            }
+        }
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231_vectors() {
+        assert_eq!(super::hmac_sha256_hex(&[0x0b; 20], b"Hi There"), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+        assert_eq!(super::hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(super::hmac_sha256_hex(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First"), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+        assert!(super::constant_time_eq("abc", "abc") && !super::constant_time_eq("abc", "abd") && !super::constant_time_eq("abc", "ab"));
     }
 }
 

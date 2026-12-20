@@ -255,3 +255,4 @@ registerCompletion("/rename", {});
 registerCompletion("/delete", { names: conversationItems });
 registerCompletion("/projects", { subcommands: sub([["show", "where conversation projects are kept"]]) });
 registerCompletion("/web", { subcommands: sub([["stop", "close the web interface"], ["no-open", "start it without opening the browser"]]) });
+registerCompletion("/terminal", { subcommands: sub([["sessions", "list terminal sessions and their state"], ["open", "start an interactive session and switch to it"], ["focus", "switch your keys to an interactive session (Ctrl-] returns)"], ["logs", "show a session's output"], ["wait", "wait for a pattern or for the end of a session"], ["stop", "stop a session and what it started"], ["status", "what this machine can do, with the evidence"]]) });

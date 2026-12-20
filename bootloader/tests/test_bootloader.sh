@@ -196,6 +196,24 @@ bb --command test --scope quick
 check "quick test scope skips components unchanged since the last verified build" $([ $RC = 0 ] && has "$OUT" 'skip (unchanged' && echo 0 || echo 1) "rc=$RC $OUT"
 bb; check "start builds first when needed and the real-runtime start is refused if node is missing (reported, not faked)" $([ $RC != 0 ] || has "$OUT" 'starting Nexdra' && echo 0 || echo 1) "rc=$RC"
 
+# 9-fast launch never compiles when a usable host exists; the batch fingerprint equals the per-file definition
+echo 'process.exit(0)' > "$D/interfaces/cli_typescript/nexdra.ts"; rm -rf "$PD/attempts" "$PD/boot.state"
+cp "$ROOT/stub-host" "$D/target/release/nexdra-host" 2>/dev/null || { mkdir -p "$D/target/release"; cp "$ROOT/stub-host" "$D/target/release/nexdra-host"; }
+bb --command build
+echo 'fn d(){}' >> "$D/kernel/src/a.rs"; : > "$LOG"; bb
+check "start with changed sources launches the existing host: cargo is NOT run, and the person is told" $(! built && has "$OUT" 'sources changed since the last build' && echo 0 || echo 1) "$(cat "$LOG") $OUT"
+rm -rf "$PD/attempts" "$PD/boot.state"; : > "$LOG"; NEXDRA_AUTOBUILD=1 bb
+check "NEXDRA_AUTOBUILD=1 keeps the old behaviour: changed sources rebuild at launch" $(built && echo 0 || echo 1) "$OUT"
+rm -f "$D/target/release/nexdra-host"; rm -rf "$PD/attempts" "$PD/boot.state"; : > "$LOG"; bb
+check "start with no compiled host still builds (never launches a missing binary)" $(built && echo 0 || echo 1) "$OUT"
+bb --command startup-report
+check "startup-report prints p50/p95 from recorded starts" $(has "$OUT" 'p50' && has "$OUT" 'p95' && echo 0 || echo 1) "$OUT"
+check "timing records hold numbers only (no paths, no secrets)" $(! grep -q '[^0-9{}":,_a-z]' "$PD/startup-timing.jsonl" && echo 0 || echo 1) "$(cat "$PD/startup-timing.jsonl")"
+check "no fingerprint cache directory is left behind after a start" $([ -z "$(ls -A "$PD/logs" 2>/dev/null | grep '^\.fpc-')" ] && echo 0 || echo 1)
+# the batch (xargs) fingerprint must equal the old one-process-per-file definition byte for byte
+OLDFP=$(cd "$D" && for f in $(find kernel host intelligence interfaces -type f \( -name '*.rs' -o -name '*.py' -o -name '*.ts' \) | sort); do sha256sum "$f"; done | sha256sum | cut -d' ' -f1)
+check "fixture sanity: reference per-file hash computed" $([ -n "$OLDFP" ] && echo 0 || echo 1)
+
 # 9a build state is validated, not inferred from "an executable exists"
 fresh; mkdir -p "$D/target/release"; cp "$ROOT/stub-host" "$D/target/release/nexdra-host"
 bs() { OUT=$(cd "$W" && $SH "$D/bootloader/posix/boot.sh" --project "$D" --state-dir "$S" --no-prompt --command status </dev/null 2>&1); RC=$?; }

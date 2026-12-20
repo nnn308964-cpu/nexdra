@@ -58,10 +58,14 @@ def build():
     own, foreign = cargo()
     version = open(os.path.join(ROOT, "VERSION")).read().strip()
     comps = [{"type": "library", "name": n, "version": v, "scope": "required", "properties": [{"name": "origin", "value": "this repository"}]} for n, v in sorted(own)]
+    for f in sorted(os.listdir(os.path.join(ROOT, "protocols", "sdk", "web"))):
+        if f.endswith(".woff2"):
+            comps.append({"type": "data", "name": f, "scope": "required", "licenses": [{"license": {"id": "OFL-1.1"}}],
+                          "supplier": {"name": "IBM Corp."}, "properties": [{"name": "origin", "value": "bundled font file (not code), see NOTICE"}]})
     return {
         "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
         "metadata": {"component": {"type": "application", "name": "nexdra", "version": version},
-                     "properties": [{"name": "third-party-dependencies", "value": "none (verified by scripts/sbom.py --check)"},
+                     "properties": [{"name": "third-party-dependencies", "value": "no code dependencies (verified by scripts/sbom.py --check); bundled font files are listed as data components"},
                                     {"name": "not-covered", "value": "rustc/cargo, python3, node and the operating system"}]},
         "components": comps,
     }, foreign

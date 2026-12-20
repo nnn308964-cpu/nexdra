@@ -797,3 +797,26 @@ test("on Termux the arrow keys a swipe sends scroll the conversation and the key
   assert.ok(input(n).includes("first question"), "Up is history: " + input(n));
   assert.equal(await stop(n), 0);
 });
+
+test("!command in the workspace runs through the explicit shell route (real host terminal), never starts a chat request, and the screen is handed back", async () => {
+  const t = rig({ stateDir: mkdtempSync(join(tmpdir(), "nexdra-wsterm-")) });
+  await t.type("!echo from-workspace-route");
+  await t.type("\r");
+  for (let i = 0; i < 100 && !t.grid.raw.includes("Press Enter to return"); i++) await wait(100);
+  assert.ok(t.grid.raw.includes("from-workspace-route"), "the command's output was shown");
+  assert.equal(t.sessions.length, 0, "no chat request was started for a ! line");
+  await t.type("\r"); // back to the workspace
+  await wait(60);
+  t.state.terminal?.close();
+  assert.equal(await stop(t), 0);
+});
+
+test("!!text in the workspace is an ordinary message to the agent, without the first !", async () => {
+  const t = rig();
+  await t.type("!!hello there");
+  await t.type("\r");
+  await wait(80);
+  assert.equal(t.sessions.length, 1);
+  assert.ok(t.sessions[0].hostArgs.join(" ").includes("!hello there"));
+  assert.equal(await stop(t), 0);
+});

@@ -1,6 +1,9 @@
 // Nexdra web workspace: plain JavaScript (ES modules), no framework, no build step. It only talks to the bridge API (/v1/...); it has no model,
 // tool or permission logic of its own. Everything shown about a run comes from messages the host sent (see run.js); nothing is simulated.
 // The access token comes from the page address (#token=...) and stays in memory / sessionStorage for the tab only.
+import { createWM } from "./wm.js";
+import { openArtifacts, openText } from "./artifacts.js";
+import { createAbout } from "./about.js";
 import { t, pickLanguage, isRtl, LANGS } from "./i18n.js";
 import { renderMarkdown, escapeHtml } from "./md.js";
 import { icon } from "./icons.js";
@@ -8,8 +11,9 @@ import { el, iconButton, openDialog, confirmDialog, createSelect, toast, badge, 
 import { newRun, ingest, outcomeKind, setConnection, narrate, MAX_OPS } from "./run.js";
 import { paletteActive, filterCommands, groupByCategory, parseSlash, argContext, filterArgs, runnable } from "./palette.js";
 import { redact } from "./redact.js";
-import { createConnect, createAttachments, splitModel } from "./connect.js";
+import { createConnect, createAttachments, splitModel, isLongText } from "./connect.js";
 import { createMemory } from "./memory.js";
+import { createWorkspace } from "./workspace.js";
 
 const $ = (id) => document.getElementById(id);
 const hash = new URLSearchParams(location.hash.slice(1));
@@ -41,7 +45,7 @@ async function api(path, body, method) {
 // ---------- language, theme, static labels ----------
 function paintStatic() {
   const set = (id, key, ic) => { const n = $(id); n.textContent = ""; if (ic) n.append(icon(ic, 16)); n.append(el("span", { class: "lbl", text: L(key) })); n.setAttribute("aria-label", L(key)); n.title = L(key); };
-  set("newChat", "newChat", "plus"); set("filesBtn", "files", "folder"); set("renameBtn", "rename", "edit"); set("deleteBtn", "delete", "trash"); set("inspectorBtn", "inspector", "panel"); set("paletteBtn", "paletteTitle", "command");
+  set("newChat", "newChat", "plus"); { const n = $("aboutBtn"); n.textContent = L("aboutBtn"); } set("filesBtn", "files", "folder"); set("renameBtn", "rename", "edit"); set("deleteBtn", "delete", "trash"); set("inspectorBtn", "inspector", "panel"); set("paletteBtn", "paletteTitle", "command");
   { const ab = $("attachBtn"); ab.textContent = ""; ab.append(icon("files", 18)); ab.setAttribute("aria-label", L("attach")); ab.title = L("attach") + " — " + L("attachHint"); }
   $("sendBtn").textContent = ""; $("sendBtn").append(icon("send", 18), el("span", { class: "lbl", text: L("send") }));
   $("stopBtn").textContent = ""; $("stopBtn").append(icon("stop", 16), el("span", { class: "lbl", text: L("stop") }));
@@ -50,7 +54,7 @@ function paintStatic() {
   $("tagline").textContent = L("tagline"); $("recentLabel").textContent = L("recent");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
   const items = [["workspace", "folder", () => (S.conv ? filesDialog() : toast(L("needConversation"), "error")), null], ["agents", "agents", () => setInspector(true, "execution"), null], ["tools", "tools", () => setInspector(true, "tools"), null],
-    ["memory", "memory", () => mem.open(), null], ["commands", "command", () => openPalette("modal"), mac ? "⌘K" : "Ctrl K"], ["settings", "settings", () => settingsDialog(), null]];
+    ["artifacts", "files", () => openArtifacts({ wm, L, toast, root: $("messages") }), null], ["wos", "folder", () => wos.open(), null], ["memory", "memory", () => mem.open(), null], ["commands", "command", () => openPalette("modal"), mac ? "⌘K" : "Ctrl K"], ["settings", "settings", () => settingsDialog(), null]];
   const nav = $("nav"); nav.textContent = "";
   for (const [k, ic, fn, kbd] of items) nav.append(el("button", { type: "button", class: "nav-btn", title: L("nav_" + k), onclick: () => { closeDrawer(); fn(); } }, icon(ic, 18), el("span", { text: L("nav_" + k) }), kbd ? el("span", { class: "kbd", text: kbd }) : null));
   const cb = $("collapseBtn"); cb.textContent = ""; cb.append(icon("chevron", 16)); cb.setAttribute("aria-label", L(S.collapsed ? "expand" : "collapse")); cb.title = L(S.collapsed ? "expand" : "collapse"); cb.setAttribute("aria-expanded", String(!S.collapsed));
@@ -105,7 +109,9 @@ function renderHeader() {
 }
 function renderWelcome() {
   const m = $("messages"); m.textContent = "";
-  m.append(el("div", { class: "welcome" }, el("span", { class: "mark-lg", "aria-hidden": "true" }), el("h2", { text: L("appName") }), el("p", { text: L("empty") }),
+  const starters = ["st1", "st2", "st3", "st4"].map((k) => el("button", { type: "button", class: "starter", onclick: () => { const i = $("input"); i.value = L(k); i.dispatchEvent(new Event("input", { bubbles: true })); i.focus(); } }, L(k)));
+  m.append(el("div", { class: "welcome" }, el("span", { class: "mark-lg", "aria-hidden": "true" }), el("h2", { text: L("appName") }), el("p", { text: L("empty") }), el("p", { class: "cap", text: L("capLine") }),
+    el("div", { class: "starters", role: "group", "aria-label": L("starterH") }, ...starters),
     el("div", { class: "tips" }, el("button", { type: "button", class: "btn", onclick: () => openPalette("modal") }, icon("command", 16), L("paletteTitle")), el("button", { type: "button", class: "btn", onclick: () => setInspector(true, "tools") }, icon("list", 16), L("controlTitle")))));
 }
 function addMessage(role, text) {
@@ -399,20 +405,21 @@ function resultBlock(run) {
 // ---------- approvals and questions: the page only relays the answer; the host enforces it ----------
 function askApproval(run, a) {
   if (!a) return;
-  const box = el("div", { class: "ask", role: "alertdialog", "aria-label": L("approvalTitle"), dataset: { id: String(a.id) } });
-  const status = el("span", { class: "status-line", text: L("approvalWaiting") });
-  const row = el("div", { class: "row" });
-  const answer = (approve, scope) => async () => {
-    for (const b of row.querySelectorAll("button")) b.disabled = true;
-    try { await api("/v1/requests/" + run.id + "/approval", { id: a.id, approve, ...(scope ? { scope } : {}) }); a.state = approve ? "allowed" : "denied"; box.remove(); }
-    catch (e) { toast(e.message, "error"); for (const b of row.querySelectorAll("button")) b.disabled = false; }
-    scheduleRender();
-  };
-  for (const [label, approve, scope, cls] of [["allowOnce", true, null, "primary"], ["allowSession", true, "session", ""], ["deny", false, null, "danger"]]) row.append(el("button", { type: "button", class: "btn " + cls, onclick: answer(approve, scope) }, L(label)));
-  box.append(el("div", { class: "ask-h" }, icon("shield", 18), L("approvalTitle"), a.risk ? badge(/RED|CRITICAL/.test(a.risk) ? "bad" : /YELLOW/.test(a.risk) ? "warn" : "mute", L("risk") + " " + a.risk) : null),
-    el("div", { class: "status-line", text: L("category") + ": " + a.category }), a.target ? el("div", { class: "what", text: redact(a.target) }) : null, a.reason ? el("div", { class: "why", dir: "auto", text: redact(a.reason) }) : null, status, row, el("p", { class: "note", text: L("approvalNote") }));
-  $("asks").append(box); box.scrollIntoView({ block: "nearest" });
-  row.querySelector("button.danger").focus(); // the safe answer has focus; allowing always takes a deliberate move
+  // The permission question is a chat message from the assistant; the person answers by typing in the normal message box (host judges the words).
+  const text = a.question || (L("approvalTitle") + ": " + (a.target ? redact(a.target) : a.category));
+  addMessage("assistant", text);
+  $("input").placeholder = L("approvalReplyHint");
+  $("sendBtn").hidden = false; // answering is sending: the box stays usable while the host waits
+  $("input").focus();
+}
+const waitingApproval = (run) => (run ? [...run.approvals.values()].find((a) => a.state === "waiting") : undefined);
+async function replyToApproval(run, a, text) {
+  addMessage("user", text);
+  a.state = "answering";
+  try { await api("/v1/requests/" + run.id + "/approval", { id: a.id, text }); }
+  catch (e) { a.state = "waiting"; toast(e.message, "error"); }
+  if (!waitingApproval(run)) { $("input").placeholder = L("placeholder"); if (S.busy) $("sendBtn").hidden = true; }
+  scheduleRender();
 }
 function askQuestion(run, q) {
   if (!q) return;
@@ -579,7 +586,7 @@ async function openPalette(mode) {
   if (mode === "modal") renderPalette(""); else updatePalette();
   if (mode === "modal") $("palette").querySelector("input")?.focus();
 }
-function closePalette() { S.pal.open = false; S.pal.args = []; const p = $("palette"); p.hidden = true; p.textContent = ""; p.className = "palette"; $("input").setAttribute("aria-expanded", "false"); $("input").removeAttribute("aria-activedescendant"); syncScrim(); }
+function closePalette() { S.pal.open = false; S.pal.args = []; const p = $("palette"); p.hidden = true; p.textContent = ""; p.className = "palette"; $("input").setAttribute("data-palette-open", "false"); $("input").removeAttribute("aria-activedescendant"); syncScrim(); }
 function updatePalette() {
   const v = $("input").value;
   if (!S.catalog) { if (paletteActive(v)) openPalette("inline"); return; }
@@ -626,7 +633,7 @@ function renderPalette(typed) {
   const detail = el("div", { class: "pal-detail" }); fillDetail(detail, sel);
   p.classList.toggle("has-detail", !!sel);
   p.append(list, detail, el("div", { class: "pal-foot", text: L("paletteHint") }));
-  $("input").setAttribute("aria-expanded", "true"); if (!modal) $("input").setAttribute("aria-activedescendant", "pal-o" + S.pal.sel);
+  $("input").setAttribute("data-palette-open", "true"); if (!modal) $("input").setAttribute("aria-activedescendant", "pal-o" + S.pal.sel);
   if (modal) { $("scrim").hidden = false; }
   list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
 }
@@ -803,6 +810,7 @@ function filesDialog() {
     else if (j.kind === "html") { const fr = el("iframe", { sandbox: "", title: f.path }); fr.srcdoc = j.text; v.append(fr); } // sandboxed, no scripts: nothing in the page can run
     else v.append(el("pre", { text: j.text }));
     if (j.truncated) body.append(el("p", { class: "status-line", text: L("cutFile") }));
+    if (!j.binary) body.insertBefore(el("button", { type: "button", class: "btn", onclick: () => openText({ wm, L, toast, id: "file-" + f.path, name: f.path.split("/").pop(), kind: j.kind === "html" ? "page" : j.kind === "markdown" ? "document" : "code", text: j.text }) }, L("openWindow")), v);
   };
   showList();
 }
@@ -815,19 +823,27 @@ function settingsDialog() {
   const conns = el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("connTitle") }), el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
     el("button", { type: "button", class: "btn", onclick: () => { sd.close(); conn.providersDialog(); } }, L("connProviders")), el("button", { type: "button", class: "btn", onclick: () => { sd.close(); conn.secretsDialog(); } }, L("connSecrets"))));
   const sd = openDialog({ title: L("settingsTitle"), body: [conns, el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("language") }), lang), el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("theme") }), theme),
-    el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("detail") }), detail, el("p", { class: "note", text: L("detailNote") })), el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("shortcuts") }), sc)],
+    el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("detail") }), detail, el("p", { class: "note", text: L("detailNote") })), el("div", { class: "dlg-section" }, el("span", { class: "lbl", text: L("shortcuts") }), sc), el("div", { class: "dlg-section" }, el("button", { type: "button", class: "btn", onclick: () => { sd.close(); about.open(); } }, L("aboutBtn")))],
     actions: [{ label: L("close"), kind: "primary", onclick: (d) => d.close() }] });
 }
 
 // ---------- providers, models, secrets, attachments (connect.js) ----------
 const conn = createConnect({ api, L, redact, onChange: () => loadModel() });
+const wm = createWM({ host: $("wm"), bar: $("taskbar"), L });
+$("taskbar").setAttribute("aria-label", L("wmBar"));
+const about = createAbout({ L, version: () => S.version });
 const mem = createMemory({ api, L, redact });
+const wos = createWorkspace({ api, L, redact });
 const att = createAttachments({ api, L, onChange: () => renderAttach() });
 function renderAttach() { const r = $("attachRow"); r.textContent = ""; r.append(...att.chips()); r.hidden = att.count === 0; }
 $("attachBtn").onclick = () => $("fileInput").click();
 $("fileInput").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) att.add(f); };
 $("modelChip").onclick = () => conn.modelDialog("");
-$("input").addEventListener("paste", (e) => { const f = e.clipboardData && [...e.clipboardData.files]; if (f && f.length) { e.preventDefault(); att.add(f); } });
+$("input").addEventListener("paste", (e) => {
+  const f = e.clipboardData && [...e.clipboardData.files]; if (f && f.length) { e.preventDefault(); att.add(f); return; }
+  const t = e.clipboardData && e.clipboardData.getData("text/plain");
+  if (t && isLongText(t)) { e.preventDefault(); att.addText(t).then((n) => { if (n) toast(L("longAttached", { n: t.length.toLocaleString() })); }); }
+});
 const cw = document.querySelector(".composer-wrap");
 cw.addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); cw.classList.add("drop"); } });
 cw.addEventListener("dragleave", () => cw.classList.remove("drop"));
@@ -840,10 +856,18 @@ function grow() { const i = $("input"); i.style.height = "auto"; i.style.height 
 
 $("composer").onsubmit = (e) => {
   e.preventDefault();
-  const v = $("input").value; if (!v.trim() || S.busy) return;
+  const v = $("input").value;
+  const wa = waitingApproval(S.run);
+  if (v.trim() && S.busy && wa && S.run && !v.trim().startsWith("/")) { $("input").value = ""; grow(); replyToApproval(S.run, wa, v.trim()); return; }
+  if (!v.trim() || S.busy) return;
   if (!v.trim().startsWith("/") && navigator.onLine === false) return void toast(L("netOffline"), "error");
-  closePalette(); $("input").value = ""; grow();
-  if (v.trim().startsWith("/")) runSlash(v.trim()); else { const a = att.take(v); send(a.prompt, a.names); }
+  closePalette();
+  if (v.trim().startsWith("/")) { $("input").value = ""; grow(); runSlash(v.trim()); return; }
+  if (isLongText(v)) { // long text travels as a file, like a pasted one
+    if (S.longPending) return; S.longPending = true; att.addText(v, "message").then((n) => { S.longPending = false; if (!n) return; $("input").value = ""; grow(); const a = att.take(L("longPrompt")); send(a.prompt, a.names); });
+    return;
+  }
+  $("input").value = ""; grow(); const a = att.take(v); send(a.prompt, a.names);
 };
 $("input").addEventListener("input", () => { grow(); updatePalette(); });
 $("input").addEventListener("keydown", (e) => {
@@ -852,7 +876,7 @@ $("input").addEventListener("keydown", (e) => {
 });
 $("input").addEventListener("blur", () => setTimeout(() => { if (S.pal.open && S.pal.mode === "inline" && document.activeElement && !$("palette").contains(document.activeElement)) closePalette(); }, 150));
 $("stopBtn").onclick = async () => { if (!S.run || !S.run.id || S.run.id === "pending") return; $("stopBtn").disabled = true; try { await api("/v1/requests/" + S.run.id + "/cancel", {}); toast(L("stopping")); } catch (e) { toast(e.message, "error"); $("stopBtn").disabled = false; } };
-$("filesBtn").onclick = filesDialog; $("newChat").onclick = newChat; $("renameBtn").onclick = renameDialog; $("deleteBtn").onclick = deleteDialog;
+$("aboutBtn").onclick = () => about.open(); $("filesBtn").onclick = filesDialog; $("newChat").onclick = newChat; $("renameBtn").onclick = renameDialog; $("deleteBtn").onclick = deleteDialog;
 $("openSide").onclick = openDrawer; $("closeSide").onclick = closeDrawer;
 $("scrim").onclick = () => { closeDrawer(); if (S.pal.open && S.pal.mode === "modal") closePalette(); if (window.matchMedia("(max-width:1180px)").matches && S.inspectorOpen) setInspector(false); syncScrim(); };
 $("search").addEventListener("input", renderList);
@@ -877,3 +901,18 @@ applyLanguage(pickLanguage(safeGet(localStorage, "nexdra_lang"), navigator.langu
 renderWelcome(); grow();
 if (!token) $("messages").append(el("p", { class: "status-line bad", text: L("needToken") })); else { loadList(); loadCatalog(); loadTools(); loadModel(); loadVersion(); }
 void LANGS; void escapeHtml;
+
+// copy button on code blocks; jump-to-latest when the reader has scrolled up (the view is never yanked while reading)
+{
+  const decorate = (root) => { for (const pre of root.querySelectorAll ? root.querySelectorAll("pre:not([data-cb])") : []) {
+    if (pre.closest(".fview, .mem-report, .cmdcard-b")) { pre.dataset.cb = "0"; continue; } pre.dataset.cb = "1";
+    const b = el("button", { type: "button", class: "copy-code", contenteditable: "false" }, L("copyCode"));
+    b.onclick = async () => { try { await navigator.clipboard.writeText((pre.querySelector("code") || pre).textContent || ""); b.textContent = L("copied"); setTimeout(() => { b.textContent = L("copyCode"); }, 1600); } catch { toast(L("copyFail") || "Could not copy", "error"); } };
+    pre.append(b); } };
+  new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches && n.matches("pre")) n.removeAttribute("data-cb"); decorate(n.parentNode || n); } }).observe($("messages"), { childList: true, subtree: true });
+  const jump = el("button", { type: "button", class: "jump", hidden: true }, icon("chevron", 14), L("jumpLatest"));
+  jump.onclick = () => { const c = $("chat"); c.scrollTop = c.scrollHeight; };
+  $("chat").parentNode.insertBefore(jump, $("chat").nextSibling);
+  const upd = () => { const c = $("chat"); jump.hidden = c.scrollHeight - c.scrollTop - c.clientHeight < 240; jump.lastChild.textContent = L("jumpLatest"); };
+  $("chat").addEventListener("scroll", upd, { passive: true }); new MutationObserver(upd).observe($("messages"), { childList: true, subtree: true, characterData: true });
+}

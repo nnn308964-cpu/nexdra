@@ -98,8 +98,8 @@ pub fn detect() -> PlatformInfo {
 pub fn capability(name: &str, _p: &PlatformInfo) -> Support {
     match name {
         "event_bus" | "config" | "identity" | "module_registry" => Support::Supported,
-        "process_isolation" => Support::Unsupported("no OS isolation adapter implemented yet; restricted mode only"),
-        "tool_execution" => Support::Unsupported("tool execution arrives with the permission engine (Phase 3)"),
+        "process_isolation" => Support::Optional("an opt-in sandbox exists for the shell tool only (Linux Bubblewrap, macOS Seatbelt), off by default; whether it works here is a probed fact, see `nexdra-host capabilities`"),
+        "tool_execution" => Support::Supported,
         _ => Support::Unsupported("unknown capability"),
     }
 }
@@ -129,10 +129,10 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_capabilities_are_not_claimed() {
+    fn nothing_is_declared_supported_that_is_only_optional() {
         let p = detect();
-        assert!(matches!(capability("process_isolation", &p), Support::Unsupported(_)));
-        assert!(matches!(capability("tool_execution", &p), Support::Unsupported(_)));
+        assert!(matches!(capability("process_isolation", &p), Support::Optional(_)), "a declaration, never Supported: the probed answer lives in the capability registry");
+        assert_eq!(capability("tool_execution", &p), Support::Supported);
         assert!(matches!(capability("made_up", &p), Support::Unsupported(_)));
         assert_eq!(capability("event_bus", &p), Support::Supported);
     }

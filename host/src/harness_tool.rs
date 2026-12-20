@@ -39,7 +39,8 @@ impl HarnessTool {
                 version: "1.0.0".into(),
                 input_schema: schema(
                     r#"{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-                        "action":{"type":"string","enum":["status","tools","diagnose","select_model","compression"]},
+                        "action":{"type":"string","enum":["status","tools","diagnose","actions","select_model","compression"]},
+                        "query":{"type":"string","maxLength":200},
                         "provider":{"type":"string","maxLength":64},
                         "model":{"type":"string","maxLength":200},
                         "enabled":{"type":"boolean"},
@@ -114,6 +115,20 @@ impl Tool for HarnessTool {
                 let mut ids = self.tools.lock().map(|g| g.clone()).unwrap_or_default();
                 ids.sort();
                 Ok(Value::obj().with("status", Value::str("ok")).with("tools", Value::Arr(ids.iter().map(|i| Value::str(i)).collect())))
+            }
+            "actions" => {
+                // Discovery only: which things the person can ask for, how each would be authorized, and whether it exists yet.
+                // Nothing is run or approved here; forbidden operations are never listed.
+                let rows: Vec<Value> = nexdra_kernel::operations::discover(&s("query"), 8)
+                    .into_iter()
+                    .map(|o| {
+                        let doc = nexdra_kernel::operations::DOCS.iter().find(|d| d.id == o.id);
+                        let ex = doc.map(|d| d.example_en).unwrap_or("");
+                        let inputs = Value::Arr(doc.map(|d| d.inputs.iter().map(|i| Value::str(i)).collect()).unwrap_or_default());
+                        Value::obj().with("id", Value::str(o.id)).with("title", Value::str(o.title)).with("risk", Value::str(o.risk)).with("authorization", Value::str(o.auth.name())).with("available_now", Value::Bool(o.implemented)).with("example", Value::str(ex)).with("inputs", inputs).with("workflow", Value::str(doc.map(|d| d.workflow).unwrap_or(""))).with("handler", match doc.map(|d| d.handler) { Some(nexdra_kernel::operations::Handler::Real { file, func }) => Value::str(&format!("{} :: {}", file, func)), _ => Value::str("NOT_IMPLEMENTED") })
+                    })
+                    .collect();
+                Ok(Value::obj().with("status", Value::str("ok")).with("actions", Value::Arr(rows)).with("note", Value::str("Discovery only. Asking for one of these still goes through the person's permission.")))
             }
             "diagnose" => {
                 let checks = doctor::run(&self.state, self.config_dir.as_deref(), std::time::SystemTime::now());
@@ -205,6 +220,11 @@ mod tests {
         assert!(text.contains("p1") && text.contains("none found") && !text.contains("sk-"), "{}", text);
         assert_eq!(call(a("tools")).get("tools").and_then(|t| t.as_array()).unwrap().len(), 2);
         assert_eq!(asked.load(Ordering::SeqCst), 0);
+        let found = call(a("actions").with("query", Value::str("change model")));
+        let ft = json_text(&found);
+        assert!(ft.contains("harness.select_model") && ft.contains("yellow".to_uppercase().as_str()), "{}", ft);
+        assert!(!json_text(&call(a("actions").with("query", Value::str("clear the audit log")))).contains("audit.clear"), "forbidden operations are never offered");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "discovery asks nothing");
 
         // a change: refused without asking when it cannot work; shown and applied on yes; read back
         let sel = |p: &str, m: &str| a("select_model").with("provider", Value::str(p)).with("model", Value::str(m));

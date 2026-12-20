@@ -11,16 +11,16 @@ import { fakeTerminal } from "./emulator.ts";
 const state = () => mkdtempSync(join(tmpdir(), "nx-att-"));
 const env = (v?: string) => (v === undefined ? {} : { NEXDRA_ATTACH_THRESHOLD: v });
 
-test("the threshold is 8,000 characters, configurable, and 'off' disables attachments", () => {
-  assert.equal(attachThreshold({}), 8000);
+test("the threshold is 1,000 characters, configurable, and 'off' disables attachments", () => {
+  assert.equal(attachThreshold({}), 1000);
   assert.equal(attachThreshold(env("500")), 500);
   assert.equal(attachThreshold(env("off")), 0);
-  assert.equal(attachThreshold(env("12")), 8000, "a nonsense value falls back to the default");
+  assert.equal(attachThreshold(env("12")), 1000, "a nonsense value falls back to the default");
 });
 
 test("a short paste is not an attachment, a long one is saved exactly (UTF-8, Arabic, CRLF, no truncation)", () => {
   const s = state();
-  assert.equal(longPaste(s, "x".repeat(8000)), null, "exactly the threshold stays text");
+  assert.equal(longPaste(s, "x".repeat(1000)), null, "exactly the threshold stays text");
   const text = "مرحبا بالعالم\r\n".repeat(900) + "الخاتمة 🙂\n";
   const long = longPaste(s, text);
   assert.ok(long && /^\[attached pasted-content-001\.txt, [\d,]+ chars, [\d.]+ KB\]$/.test(long.value), String(long?.value));

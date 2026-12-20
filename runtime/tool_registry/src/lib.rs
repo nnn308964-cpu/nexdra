@@ -2,6 +2,8 @@
 
 pub mod catalog;
 pub mod classify;
+pub mod ingest;
+pub mod knowledge;
 mod executor;
 pub mod schema;
 pub mod session_memory;

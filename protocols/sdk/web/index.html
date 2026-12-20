@@ -24,6 +24,7 @@
     <nav id="convList" class="conv-list" aria-label="Conversations"></nav>
     <div class="side-foot">
       <div id="sysStatus" class="sys" role="status"></div>
+      <button id="aboutBtn" class="btn ghost about-link" type="button"></button>
     </div>
   </aside>
   <div id="scrim" class="scrim" hidden></div>
@@ -53,7 +54,7 @@
       <form id="composer" class="composer" autocomplete="off">
         <button id="attachBtn" class="icon-btn attach" type="button"></button>
         <input id="fileInput" type="file" multiple hidden accept="text/*,.md,.json,.csv,.tsv,.js,.mjs,.ts,.tsx,.jsx,.py,.rs,.toml,.yaml,.yml,.html,.css,.xml,.log,.txt,.sh,.sql,.ini,.cfg,.c,.h,.cpp,.java,.go,.rb,.php">
-        <textarea id="input" rows="1" enterkeyhint="send" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="paletteList" data-i18n-ph="placeholder" data-i18n-aria="placeholder"></textarea>
+        <textarea id="input" rows="1" enterkeyhint="send" data-i18n-ph="placeholder" data-i18n-aria="placeholder"></textarea>
         <button id="sendBtn" class="btn primary send" type="submit"></button>
         <button id="stopBtn" class="btn danger-solid send" type="button" hidden></button>
       </form>
@@ -69,6 +70,8 @@
     <div id="inspBody" class="insp-body" role="tabpanel" tabindex="0"></div>
   </aside>
 </div>
+<div id="wm" class="wm-layer"></div>
+<nav id="taskbar" class="taskbar" hidden></nav>
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>

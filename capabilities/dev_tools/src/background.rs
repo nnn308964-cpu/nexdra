@@ -21,27 +21,36 @@ use crate::platform_unix as platform_adapter;
 const MAX_RUNNING: usize = 16;
 const MAX_KEPT: usize = 64;
 const BUFFER_CAP: usize = 1 << 20; // 1 MiB kept per command; older bytes are dropped and reported
-const ENV_ALLOWLIST: [&str; 9] = ["PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "HOME", "CARGO_HOME", "RUSTUP_HOME", "PREFIX"];
+pub(crate) const ENV_ALLOWLIST: [&str; 9] = ["PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "HOME", "CARGO_HOME", "RUSTUP_HOME", "PREFIX"];
 
-struct Buf {
-    data: Vec<u8>,
-    dropped: u64, // bytes discarded from the front so far; cursor = dropped + data.len() at the end
-    exit: Option<String>,
+pub(crate) struct Buf {
+    pub(crate) data: Vec<u8>,
+    pub(crate) dropped: u64, // bytes discarded from the front so far; cursor = dropped + data.len() at the end
+    pub(crate) exit: Option<String>,
 }
 
-struct Job {
-    id: String,
-    command: String,
-    started: Instant,
-    buf: Mutex<Buf>,
-    cv: Condvar,
-    child: Mutex<Option<Child>>,
+pub(crate) struct Job {
+    pub(crate) id: String,
+    pub(crate) command: String,
+    pub(crate) started: Instant,
+    pub(crate) buf: Mutex<Buf>,
+    pub(crate) cv: Condvar,
+    pub(crate) child: Mutex<Option<Child>>,
+    /// The command's standard input when it was started with one (a PTY session); background commands have none (closed).
+    pub(crate) stdin: Mutex<Option<std::process::ChildStdin>>,
 }
 
-#[derive(Default)]
 pub struct Registry {
-    jobs: Mutex<BTreeMap<String, Arc<Job>>>,
+    pub(crate) jobs: Mutex<BTreeMap<String, Arc<Job>>>,
     next: Mutex<u64>,
+    prefix: &'static str,
+    max_running: usize,
+}
+
+impl Default for Registry {
+    fn default() -> Registry {
+        Registry::with_limits("bg", MAX_RUNNING)
+    }
 }
 
 fn pump<R: Read + Send + 'static>(mut r: R, job: Arc<Job>) -> std::thread::JoinHandle<()> {
@@ -64,18 +73,11 @@ fn pump<R: Read + Send + 'static>(mut r: R, job: Arc<Job>) -> std::thread::JoinH
 }
 
 impl Registry {
+    /// A registry with its own id prefix and running limit (the PTY tools use one; the logic below is shared, not copied).
+    pub(crate) fn with_limits(prefix: &'static str, max_running: usize) -> Registry {
+        Registry { jobs: Mutex::new(BTreeMap::new()), next: Mutex::new(0), prefix, max_running }
+    }
     fn start(&self, command: &str, cwd: &std::path::Path) -> Result<Arc<Job>, ToolError> {
-        let mut jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
-        let running = jobs.values().filter(|j| j.buf.lock().map(|b| b.exit.is_none()).unwrap_or(false)).count();
-        if running >= MAX_RUNNING {
-            return Err(ToolError::Failed(format!("{} background commands are already running; stop one first", MAX_RUNNING)));
-        }
-        if jobs.len() >= MAX_KEPT {
-            let done: Vec<String> = jobs.iter().filter(|(_, j)| j.buf.lock().map(|b| b.exit.is_some()).unwrap_or(false)).map(|(k, _)| k.clone()).take(jobs.len() - MAX_KEPT + 1).collect();
-            for k in done {
-                jobs.remove(&k);
-            }
-        }
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg(command).current_dir(cwd).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for k in ENV_ALLOWLIST {
@@ -83,13 +85,28 @@ impl Registry {
                 cmd.env(k, v);
             }
         }
+        self.launch(cmd, command)
+    }
+    /// Admission limits, process group, output pumps with the bounded buffer, and the reaper. `cmd` is fully prepared by the caller.
+    pub(crate) fn launch(&self, mut cmd: Command, command: &str) -> Result<Arc<Job>, ToolError> {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|p| p.into_inner());
+        let running = jobs.values().filter(|j| j.buf.lock().map(|b| b.exit.is_none()).unwrap_or(false)).count();
+        if running >= self.max_running {
+            return Err(ToolError::Failed(format!("{} {} commands are already running; stop one first", self.max_running, if self.prefix == "bg" { "background" } else { "interactive" })));
+        }
+        if jobs.len() >= MAX_KEPT {
+            let done: Vec<String> = jobs.iter().filter(|(_, j)| j.buf.lock().map(|b| b.exit.is_some()).unwrap_or(false)).map(|(k, _)| k.clone()).take(jobs.len() - MAX_KEPT + 1).collect();
+            for k in done {
+                jobs.remove(&k);
+            }
+        }
         platform_adapter::configure(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| ToolError::Failed(format!("cannot start command: {}", e)))?;
-        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let (out, err, sin) = (child.stdout.take(), child.stderr.take(), child.stdin.take());
         let id = {
             let mut n = self.next.lock().unwrap_or_else(|p| p.into_inner());
             *n += 1;
-            format!("bg{}", *n)
+            format!("{}{}", self.prefix, *n)
         };
         let job = Arc::new(Job {
             id: id.clone(),
@@ -98,6 +115,7 @@ impl Registry {
             buf: Mutex::new(Buf { data: vec![], dropped: 0, exit: None }),
             cv: Condvar::new(),
             child: Mutex::new(Some(child)),
+            stdin: Mutex::new(sin),
         });
         let handles: Vec<_> = [out.map(|o| pump(o, job.clone())), err.map(|e| pump(e, job.clone()))].into_iter().flatten().collect();
         let j2 = job.clone();
@@ -131,7 +149,7 @@ impl Registry {
         jobs.insert(id, job.clone());
         Ok(job)
     }
-    fn get(&self, id: &str) -> Result<Arc<Job>, ToolError> {
+    pub(crate) fn get(&self, id: &str) -> Result<Arc<Job>, ToolError> {
         self.jobs.lock().unwrap_or_else(|p| p.into_inner()).get(id).cloned().ok_or_else(|| ToolError::Failed(format!("no background command '{}'", id)))
     }
     /// Stops every command that is still running.
@@ -148,13 +166,13 @@ impl Drop for Registry {
     }
 }
 
-fn kill(j: &Job) {
+pub(crate) fn kill(j: &Job) {
     if let Some(c) = j.child.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         platform_adapter::kill_tree(c);
     }
 }
 
-fn read_since(j: &Job, since: Option<u64>, max: usize) -> (String, u64, u64, Option<String>) {
+pub(crate) fn read_since(j: &Job, since: Option<u64>, max: usize) -> (String, u64, u64, Option<String>) {
     let b = j.buf.lock().unwrap_or_else(|p| p.into_inner());
     let want = since.unwrap_or(0);
     let from = want.max(b.dropped);
@@ -187,14 +205,14 @@ pub struct BgTool {
     reg: Arc<Registry>,
 }
 
-fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+pub(crate) fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(|x| x.as_str())
 }
-fn n(v: &Value, k: &str) -> Option<u64> {
+pub(crate) fn n(v: &Value, k: &str) -> Option<u64> {
     v.get(k).and_then(|x| x.as_i64()).filter(|x| *x >= 0).map(|x| x as u64)
 }
 
-fn mk(id: &str, name: &str, desc: &str, props: &str, required: &str, class: Classification, perms: Vec<Category>) -> ToolSpec {
+pub(crate) fn mk(id: &str, name: &str, desc: &str, props: &str, required: &str, class: Classification, perms: Vec<Category>) -> ToolSpec {
     ToolSpec {
         id: id.into(),
         name: name.into(),
@@ -209,7 +227,7 @@ fn mk(id: &str, name: &str, desc: &str, props: &str, required: &str, class: Clas
     }
 }
 
-fn state(j: &Job) -> Value {
+pub(crate) fn state(j: &Job) -> Value {
     let b = j.buf.lock().unwrap_or_else(|p| p.into_inner());
     Value::obj()
         .with("id", Value::str(&j.id))

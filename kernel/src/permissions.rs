@@ -823,7 +823,14 @@ pub struct PermissionEngine {
     /// When a call is refused only because no delegation covers it, ask ACS for exactly that capability over the workspace
     /// (by policy, or by asking the person) and decide again. Off for a raw engine; the host turns it on.
     auto_acquire: std::sync::atomic::AtomicBool,
+    /// Emergency Lockdown: while on, only reading is allowed and nothing can be approved, delegated or auto-acquired.
+    /// It is on when the flag is set OR the lockdown file exists, so a person can switch it from another process.
+    lockdown: std::sync::atomic::AtomicBool,
+    lockdown_file: Mutex<Option<PathBuf>>,
 }
+
+/// The file whose existence means Emergency Lockdown is on (in the state directory).
+pub const LOCKDOWN_FILE: &str = "emergency-lockdown";
 
 struct AcsWatch {
     dir: PathBuf,
@@ -862,6 +869,8 @@ impl PermissionEngine {
             rules: Mutex::new(RulesState { set: Arc::new(RuleSet::default()), allow_relax: false }),
             rules_exempt: Mutex::new(Vec::new()),
             auto_acquire: std::sync::atomic::AtomicBool::new(false),
+            lockdown: std::sync::atomic::AtomicBool::new(false),
+            lockdown_file: Mutex::new(None),
             rules_watch: Mutex::new(None),
             acs: AcsLedger::new(),
             acs_watch: Mutex::new(None),
@@ -943,6 +952,17 @@ impl PermissionEngine {
     }
 
     /// See `auto_acquire`. The request is the engine's own, for the category the refused call needed and nothing else.
+    /// Where the lockdown file lives (the state directory). Without one, only the in-memory flag counts.
+    pub fn watch_lockdown(&self, dir: &Path) {
+        *lock(&self.lockdown_file) = Some(dir.join(LOCKDOWN_FILE));
+    }
+    pub fn set_lockdown(&self, on: bool) {
+        self.lockdown.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn lockdown_on(&self) -> bool {
+        self.lockdown.load(std::sync::atomic::Ordering::SeqCst) || lock(&self.lockdown_file).as_ref().is_some_and(|f| f.exists())
+    }
+
     pub fn set_auto_acquire(&self, on: bool) {
         self.auto_acquire.store(on, std::sync::atomic::Ordering::SeqCst);
     }
@@ -1339,6 +1359,9 @@ impl PermissionEngine {
     /// Evaluates a request for one tool call. ONE path for every mode: invariants, explicit DENY rules, then (by mode)
     /// the traditional grants and approvals, the ACS delegations, or both; any denial is final.
     pub fn authorize_tool(&self, principal: &Principal, tool: Option<&str>, category: Category, target: &Target, cwd: Option<&Path>, correlation_id: Option<&str>) -> Result<Grant, Denial> {
+        if category != Category::Read && self.lockdown_on() {
+            return Err(Denial { reason: "Emergency Lockdown is on: only reading is allowed, and nothing can be approved or delegated until the person turns it off".into(), approval_declined: false, kind: DenialKind::Explicit });
+        }
         self.refresh_rules();
         self.refresh_acs();
         let exempt = lock(&self.rules_exempt).contains(&principal.id);
@@ -2567,5 +2590,33 @@ mod tests {
         assert!(e.write_refusal(Path::new("/x/notes.txt")).is_none());
         e.set_write_guard(None);
         assert!(e.write_refusal(Path::new("/x/VERSION")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod lockdown_tests {
+    use super::*;
+    #[test]
+    fn emergency_lockdown_refuses_everything_but_reading_and_lifts_only_when_switched_off() {
+        let dir = std::env::temp_dir().join(format!("nx-lock-{}-{}", std::process::id(), crate::ossl::random_hex(4).unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let eng = PermissionEngine::new(Arc::new(EventBus::new()));
+        eng.watch_lockdown(&dir);
+        let p = Principal::root("t", &ALL_CATEGORIES, &[dir.clone()], &[dir.clone()]).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, "x").unwrap();
+        assert!(eng.authorize(&p, Category::Write, &Target::Path(f.clone()), None, None).is_ok(), "allowed before the lockdown");
+        std::fs::write(dir.join(LOCKDOWN_FILE), "on").unwrap();
+        assert!(eng.lockdown_on());
+        let d = eng.authorize(&p, Category::Write, &Target::Path(f.clone()), None, None).unwrap_err();
+        assert_eq!(d.kind, DenialKind::Explicit);
+        assert!(d.reason.contains("Emergency Lockdown"));
+        assert!(eng.authorize(&p, Category::Execute, &Target::Command("ls".into()), Some(&dir), None).is_err());
+        assert!(eng.authorize(&p, Category::Read, &Target::Path(f.clone()), None, None).is_ok(), "reading still works");
+        std::fs::remove_file(dir.join(LOCKDOWN_FILE)).unwrap();
+        assert!(eng.authorize(&p, Category::Write, &Target::Path(f), None, None).is_ok(), "lifted");
+        eng.set_lockdown(true);
+        assert!(eng.lockdown_on(), "the in-memory flag works without a file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

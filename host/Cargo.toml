@@ -12,6 +12,7 @@ nexdra-tool-runtime = { path = "../runtime/tool_registry" }
 nexdra-builtin-tools = { path = "../capabilities/builtin_tools" }
 nexdra-dev-tools = { path = "../capabilities/dev_tools" }
 nexdra-memory-tools = { path = "../capabilities/memory_tools" }
+nexdra-workspace = { path = "../workspace" }
 nexdra-memory = { path = "../memory" }
 nexdra-state = { path = "../state" }
 nexdra-agent-loop = { path = "../runtime/agent_loop" }

@@ -23,7 +23,7 @@ All output is JSON Lines on stdout, one object per line, always with a string `t
 | `warning` | Something the person should know, not fatal | `message` |
 | `result` | Always the last line of a finished run | `session_id`, `conversation_id`, `outcome`, `detail`, `final_text`, `steps`, `tokens`, `plan` (last accepted plan or null), `plan_revisions` |
 
-stdin (only while `run` is going): `{"type":"approval_response","id":...,"approve":bool,"scope":"session"?}` and `{"type":"cancel"}`.
+stdin (only while `run` is going): `{"type":"approval_response","id":...,"approve":bool,"scope":"session"?}` `{"type":"approval_reply","id":N?,"text":"..."}` (the person's typed answer to the `question` on an `approval_request`; the host decides whether it means yes or no and answers `approval_notice {message}` when it does not approve anything) and `{"type":"cancel"}`.
 `scope:"session"` is honoured only for that missing-permission reason; otherwise it counts as a plain approve.
 Options of note: `--mode dynamic|ask|read` (default dynamic), `--allow CATS`, `--ask CATS`, `--resume SESSION`,
 `--context-tokens N` (or env `NEXDRA_CONTEXT_TOKENS`, minimum 500), `--max-steps N`, `--deadline SECONDS`, `--state DIR`, `--no-plan` (removes plan-before-acting; on by default).

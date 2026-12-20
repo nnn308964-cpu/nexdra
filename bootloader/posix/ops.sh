@@ -308,17 +308,36 @@ bl_cargo_monitored() {
 # A component's fingerprint is the hash of the hashes of its sources, so a touched-but-unchanged file does not rebuild.
 bl_comp_sources() { # component -> file list
     case "$1" in
-        rust) ( cd "$BL_PROJECT_ROOT" && find Cargo.toml Cargo.lock kernel capabilities host orchestration platform runtime protocols \( -name '*.rs' -o -name Cargo.toml \) -type f ! -path '*/target/*' 2>/dev/null ) ;;
+        rust) ( cd "$BL_PROJECT_ROOT" && find Cargo.toml Cargo.lock kernel capabilities host orchestration platform runtime protocols memory state workspace \( -name '*.rs' -o -name Cargo.toml \) -type f ! -path '*/target/*' 2>/dev/null ) ;;
         python) ( cd "$BL_PROJECT_ROOT" && find intelligence -name '*.py' -type f ! -path '*/__pycache__/*' 2>/dev/null ) ;;
         ts) ( cd "$BL_PROJECT_ROOT" && find interfaces/cli_typescript -name '*.ts' -type f ! -path '*/test/*' 2>/dev/null ) ;;
     esac
 }
+# A start asks for the same fingerprints many times (state check, plan, stamp). They are computed once per command and kept in a
+# private per-process cache directory (BL_FPC); anything that changes sources or the host (a build) clears it first.
+bl_fpc_begin() { BL_FPC="$(bl_pdir)/logs/.fpc-$$"; rm -f "$BL_FPC"/* 2>/dev/null; rmdir "$BL_FPC" 2>/dev/null; mkdir -p "$BL_FPC" 2>/dev/null || BL_FPC=; }
+bl_fpc_clear() { [ -z "${BL_FPC:-}" ] || rm -f "$BL_FPC"/* 2>/dev/null; }
+bl_fpc_end() { [ -z "${BL_FPC:-}" ] || { rm -f "$BL_FPC"/* 2>/dev/null; rmdir "$BL_FPC" 2>/dev/null; }; BL_FPC=; }
 bl_fingerprint() { # component -> hex, or nothing when it cannot be computed
     [ "$NX_HASH_TOOL" != none ] || return 1
+    if [ -n "${BL_FPC:-}" ] && [ -r "$BL_FPC/fp-$1" ]; then cat "$BL_FPC/fp-$1"; return 0; fi
     bl_fl=$(bl_comp_sources "$1" | LC_ALL=C sort)
     [ -n "$bl_fl" ] || return 1
-    bl_fh=$(printf '%s\n' "$bl_fl" | while IFS= read -r bl_ff; do printf '%s  %s\n' "$(nx_sha256 "$BL_PROJECT_ROOT/$bl_ff")" "$bl_ff"; done | nx_sha256_stdin)
+    # One hashing process for all files (the old loop started one per file, thousands of process starts on a phone). The output lines are
+    # exactly "hash  path", so the fingerprint is identical to the per-file loop. Paths with spaces or quotes use the safe loop.
+    if [ "$NX_HASH_TOOL" != openssl ] && ! printf '%s\n' "$bl_fl" | grep -q "[[:space:]\"'\\\\]"; then
+        bl_fh=$(cd "$BL_PROJECT_ROOT" && printf '%s\n' "$bl_fl" | xargs $([ "$NX_HASH_TOOL" = shasum ] && echo "shasum -a 256" || echo sha256sum) 2>/dev/null | nx_sha256_stdin)
+    else
+        bl_fh=$(printf '%s\n' "$bl_fl" | while IFS= read -r bl_ff; do printf '%s  %s\n' "$(nx_sha256 "$BL_PROJECT_ROOT/$bl_ff")" "$bl_ff"; done | nx_sha256_stdin)
+    fi
+    [ -z "${BL_FPC:-}" ] || printf '%s' "$bl_fh" >"$BL_FPC/fp-$1" 2>/dev/null
     printf '%s' "$bl_fh"
+}
+bl_host_sha() { # the host binary's SHA-256, computed once per command
+    if [ -n "${BL_FPC:-}" ] && [ -r "$BL_FPC/hostsha" ]; then cat "$BL_FPC/hostsha"; return 0; fi
+    bl_hs=$(nx_sha256 "$(bl_host_exe)")
+    [ -z "${BL_FPC:-}" ] || printf '%s' "$bl_hs" >"$BL_FPC/hostsha" 2>/dev/null
+    printf '%s' "$bl_hs"
 }
 nx_sha256_stdin() {
     case "$NX_HASH_TOOL" in
@@ -367,7 +386,7 @@ bl_build_state() {
         BL_BUILD_STATE=stale; BL_BUILD_WHY="the compiled host is version $(bl_host_version), this distribution is $BL_VERSION"
     elif [ ! -r "$bl_mf" ]; then
         BL_BUILD_STATE=unverified; BL_BUILD_WHY="it runs and reports version $(bl_host_version), but Nexdra has no record of building it"
-    elif [ "$NX_HASH_TOOL" != none ] && [ "$(bl_get "$bl_mf" sha256)" != "$(nx_sha256 "$bl_hp")" ]; then
+    elif [ "$NX_HASH_TOOL" != none ] && [ "$(bl_get "$bl_mf" sha256)" != "$(bl_host_sha)" ]; then
         BL_BUILD_STATE=corrupted; BL_BUILD_WHY="the compiled host is not the file recorded when it was built (checksum differs)"
     elif [ "$(bl_component_status rust)" = changed ]; then
         BL_BUILD_STATE=changed; BL_BUILD_WHY="the Rust sources changed since the last build"
@@ -412,6 +431,7 @@ bl_build() { # runs the plan; the fingerprint is stored only after a successful 
     [ -n "$(bl_host_version)" ] || { bl_board_final FAILED; nx_warn "the build finished but the compiled host does not run (it did not report a version); it is NOT recorded as a good build"; return 1; }
     bl_board_final SUCCEEDED
     nx_ok "build succeeded in $bl_mstat"
+    bl_fpc_clear
     bl_build_meta_write || nx_warn "could not record the build metadata"
     bl_stamp_all; return 0
 }
@@ -477,4 +497,26 @@ bl_watch() {
         [ $(( $(bl_now) - bl_wt0 )) -lt "$bl_wmax" ] || return 1
         sleep "$BL_SLEEP"
     done
+}
+
+# ---------------------------------------------------------------- startup timing (no secrets; local file only)
+bl_ms() { # milliseconds since the epoch; whole seconds x1000 where the date tool has no sub-second field
+    bl_m=$(date +%s%N 2>/dev/null)
+    case "$bl_m" in ''|*[!0-9]*) printf '%s000' "$(date +%s)" ;; *) printf '%s' "$((bl_m / 1000000))" ;; esac
+}
+bl_timing_record() { # env_start state_done before_launch
+    bl_tf="$(bl_pdir)/startup-timing.jsonl"
+    printf '{"env_state_ms":%s,"launch_prep_ms":%s,"total_ms":%s}\n' "$(( $2 - $1 ))" "$(( $3 - $2 ))" "$(( $3 - $1 ))" >>"$bl_tf" 2>/dev/null || return 0
+    # keep the last 200 records
+    bl_n=$(wc -l <"$bl_tf" 2>/dev/null | tr -d ' ')
+    [ "${bl_n:-0}" -le 400 ] || { tail -n 200 "$bl_tf" >"$bl_tf.tmp" 2>/dev/null && mv "$bl_tf.tmp" "$bl_tf"; }
+}
+bl_cmd_startup_report() {
+    bl_tf="$(bl_pdir)/startup-timing.jsonl"
+    [ -s "$bl_tf" ] || { nx_say "no startup timings recorded yet (they are recorded on each start)"; return 0; }
+    sed -n 's/.*"total_ms":\([0-9]*\).*/\1/p' "$bl_tf" | sort -n | awk '{a[NR]=$1} END{
+        p95=int(NR*0.95); if (p95 < NR*0.95) p95++; if (p95 < 1) p95=1; if (p95 > NR) p95=NR
+        printf "launch-preparation time (to the moment the runtime is handed the terminal), %d start(s)\n", NR
+        printf "  p50 %d ms, p95 %d ms, max %d ms\n", a[int((NR+1)/2)], a[p95], a[NR]
+        print "  This measures this machine only; it excludes the runtime'"'"'s own startup."}'
 }

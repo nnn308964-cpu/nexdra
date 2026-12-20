@@ -10,7 +10,7 @@ attachments, the Gemini signature bug, natural-language management and the core 
 |---|---|---|
 | Touch scrolling recalls command history (Termux) | **Partial: not verified on a phone** | Cause found in Termux's source: on the alternate screen a swipe is sent as Up/Down arrow keys. Now Up/Down scroll the conversation on Termux through a smooth controller (`ui/scroll.ts`), history is Ctrl+P/N (`NEXDRA_ARROWS`). `/scroll test` shows what a device really sends. Tests: `scroller.test.ts`, `scrolling.test.ts`, `workspace.test.ts`. |
 | Pasting submits the message | **Done** | Text with a newline in one read is a paste and is never submitted (`keys.ts`, `scrolling.test.ts`); pty drivers send Enter separately. |
-| Long text pasted | **Done** | Over 8,000 characters (`NEXDRA_ATTACH_THRESHOLD`) it becomes an attachment saved exactly, read by the agent through `read_attachment` in pieces (`attachments.test.ts`, `attachment_tool.rs`). Missing: a command to list or delete attachments, images and binary files. |
+| Long text pasted | **Done** | Over 1,000 characters (`NEXDRA_ATTACH_THRESHOLD`) it becomes an attachment saved exactly, read by the agent through `read_attachment` in pieces (`attachments.test.ts`, `attachment_tool.rs`). Missing: a command to list or delete attachments, images and binary files. |
 | Gemini `thought_signature` lost | **Done in mocks, not run live** | The signature travels with its call through the whole round trip and the saved transcript (`provider_meta`; `test_providers.py`, `agent.rs` test). |
 
 ## Agent Workspace

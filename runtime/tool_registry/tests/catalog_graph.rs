@@ -141,3 +141,80 @@ fn a_model_assisted_ranker_can_only_reorder_and_failure_keeps_the_deterministic_
     c2.set_ranker(Some(Arc::new(|_q, _c| Some(vec!["skill:x".into()]))));
     assert!(c2.load("skill", "x").is_err());
 }
+
+struct Named {
+    sid: &'static str,
+    items: Vec<Descriptor>,
+}
+impl CapabilitySource for Named {
+    fn kind(&self) -> &str {
+        "mcp"
+    }
+    fn source_id(&self) -> &str {
+        self.sid
+    }
+    fn list(&self) -> Vec<Descriptor> {
+        self.items.clone()
+    }
+    fn inspect(&self, id: &str) -> Result<Value, String> {
+        Ok(Value::obj().with("id", Value::str(id)).with("from", Value::str(self.sid)))
+    }
+    fn load(&self, id: &str) -> Result<Bundle, String> {
+        Ok(Bundle { id: id.into(), kind: "mcp".into(), details: Value::obj().with("from", Value::str(self.sid)), guidance: String::new(), activates: vec![] })
+    }
+}
+
+#[test]
+fn sources_of_one_kind_with_different_source_ids_live_side_by_side_and_each_serves_its_own_ids() {
+    let c = Catalog::new();
+    c.add_source(Arc::new(Named { sid: "github", items: vec![d("mcp", "create_issue", "make an issue", &[], &[])] }));
+    c.add_source(Arc::new(Named { sid: "files", items: vec![d("mcp", "read_file", "read a file", &[], &[])] }));
+    assert_eq!(c.source_ids("mcp"), vec!["github", "files"]);
+    assert_eq!(rows(&c.search("", Some("mcp"), &[], None, 1, 20)).len(), 2, "neither source replaced the other");
+    assert_eq!(c.inspect("mcp", "read_file").unwrap().get("from").and_then(|v| v.as_str()), Some("files"));
+    assert_eq!(c.inspect("mcp", "create_issue").unwrap().get("from").and_then(|v| v.as_str()), Some("github"));
+    let loaded = c.load("mcp", "read_file").unwrap();
+    assert_eq!(loaded.get("details").and_then(|v| v.get("from")).and_then(|v| v.as_str()), Some("files"));
+}
+
+#[test]
+fn adding_a_source_with_the_same_kind_and_source_id_replaces_only_that_one() {
+    let c = Catalog::new();
+    c.add_source(Arc::new(Named { sid: "github", items: vec![d("mcp", "old_tool", "old", &[], &[])] }));
+    c.add_source(Arc::new(Named { sid: "files", items: vec![d("mcp", "read_file", "read", &[], &[])] }));
+    c.add_source(Arc::new(Named { sid: "github", items: vec![d("mcp", "new_tool", "new", &[], &[])] }));
+    let ids: Vec<String> = rows(&c.search("", Some("mcp"), &[], None, 1, 20)).iter().filter_map(|r| r.get("id").and_then(|i| i.as_str()).map(String::from)).collect();
+    assert!(ids.contains(&"new_tool".to_string()) && ids.contains(&"read_file".to_string()) && !ids.contains(&"old_tool".to_string()), "{:?}", ids);
+    c.remove_source_id("mcp", "files");
+    assert_eq!(c.source_ids("mcp"), vec!["github"]);
+}
+
+#[test]
+fn the_same_id_listed_by_two_sources_of_a_kind_is_reported_invalid_for_the_later_one_never_merged() {
+    let c = Catalog::new();
+    c.add_source(Arc::new(Named { sid: "a", items: vec![d("mcp", "search", "from a", &[], &[])] }));
+    c.add_source(Arc::new(Named { sid: "b", items: vec![d("mcp", "search", "from b", &[], &[])] }));
+    let r = rows(&c.search("search", Some("mcp"), &[], None, 1, 20));
+    let statuses: Vec<String> = r.iter().filter_map(|x| x.get("status").and_then(|s| s.as_str()).map(String::from)).collect();
+    assert_eq!(statuses.len(), 2);
+    assert!(statuses.iter().any(|s| s.contains("duplicate")), "{:?}", statuses);
+}
+
+#[test]
+fn the_catalogue_learns_what_sources_list_verifies_on_load_and_notices_changes_and_removals() {
+    use nexdra_tool_runtime::knowledge::{Knowledge, Life};
+    let k = Arc::new(Knowledge::in_memory(1000));
+    let c = Catalog::new();
+    c.set_knowledge(Some(k.clone()));
+    c.add_source(Arc::new(Named { sid: "files", items: vec![d("mcp", "read_file", "read a file", &[], &[]), d("mcp", "old", "gone soon", &[], &[])] }));
+    assert_eq!(c.learn(10), Some(0));
+    assert_eq!(k.all().len(), 2);
+    c.load("mcp", "read_file").unwrap();
+    assert_eq!(k.get("test:mcp:read_file").unwrap().life, Life::Verified, "a successful load verifies it");
+    // the source now lists a changed read_file and no longer lists old
+    c.add_source(Arc::new(Named { sid: "files", items: vec![d("mcp", "read_file", "read a file, now with ranges", &[], &[])] }));
+    assert_eq!(c.learn(20), Some(1));
+    assert_eq!(k.get("test:mcp:read_file").unwrap().life, Life::Changed);
+    assert_eq!(k.get("test:mcp:old").unwrap().life, Life::Retired);
+    assert_eq!(Catalog::new().learn(1), None, "off until a store is set");
+}

@@ -24,6 +24,8 @@ export class Terminal {
   readonly input: TermIn;
   readonly output: TermOut;
   readonly color: boolean;
+  /** Set while a line is being edited: lets other output appear above the prompt (see output.ts). */
+  promptHooks: { clear(): void; redraw(): void } | null = null;
 
   constructor(input: TermIn, output: TermOut, color: boolean = false) {
     this.input = input;
@@ -144,6 +146,15 @@ export class Painter {
     if (endRow - targetRow > 0) out += `${ESC}[${endRow - targetRow}A`;
     if (targetCol > 0) out += `${ESC}[${targetCol}C`;
     this.cursorRow = targetRow;
+    this.t.write(out);
+  }
+
+  /** Erases the block (the cursor ends where it started); the next `draw` repaints it. */
+  clear(): void {
+    let out = "";
+    if (this.cursorRow > 0) out += `${ESC}[${this.cursorRow}A`;
+    out += `\r${ESC}[J`;
+    this.cursorRow = 0;
     this.t.write(out);
   }
 
@@ -353,7 +364,12 @@ export async function readLine(t: Terminal, o: ReadLineOptions): Promise<LineRes
     }
     return null;
   };
-  return t.interact<LineResult>({ kind: "eof" }, onKey, render);
+  t.promptHooks = { clear: () => p.clear(), redraw: render };
+  try {
+    return await t.interact<LineResult>({ kind: "eof" }, onKey, render);
+  } finally {
+    t.promptHooks = null;
+  }
 }
 
 export type PickItem<T> = { label: string; description?: string; value: T };

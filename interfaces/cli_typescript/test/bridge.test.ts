@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,6 +103,49 @@ test("a run through HTTP: streamed with sequence numbers, the result is honest, 
     r.stop();
   }
 });
+
+// Covers: chat approval through the bridge (what the web page does). The host's question arrives with its text; an unclear reply approves nothing and
+// the question stays open; a plain "yes" typed by the person lets the write happen; a plain "no" (in another run) stops it. The bridge only relays words.
+for (const [reply, expectFile] of [["yes", true], ["no", false]] as const) {
+  test(`chat approval through the bridge: an unclear reply keeps the question open and "${reply}" ${expectFile ? "allows" : "declines"} the write`, async () => {
+    const r = await rig(WRITE);
+    try {
+      const args = [...r.args.map((a, i, all) => (all[i - 1] === "--allow" ? "READ" : a)), "--mode", "ask"];
+      const start = await fetch(r.url("/v1/requests"), { method: "POST", headers: r.auth, body: JSON.stringify({ prompt: "write a file", workspace: r.ws, args }) });
+      assert.equal(start.status, 202);
+      const { id } = await start.json();
+      const res = await fetch(r.url(`/v1/requests/${id}/events`), { headers: r.auth });
+      const reader = res.body!.getReader();
+      let buf = "", asked: Record<string, unknown> | null = null, notices = 0;
+      const post = (body: unknown) => fetch(r.url(`/v1/requests/${id}/approval`), { method: "POST", headers: r.auth, body: JSON.stringify(body) });
+      const deadline = Date.now() + 30_000;
+      let sentUnclear = false, sentFinal = false;
+      while (Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += new TextDecoder().decode(value);
+        for (const block of buf.split("\n\n")) {
+          const data = /^data: (.*)$/m.exec(block);
+          if (!data) continue;
+          let m: Record<string, unknown>;
+          try { m = JSON.parse(data[1]); } catch { continue; }
+          if (m.type === "approval_request" && !asked) asked = m;
+          if (m.type === "approval_notice") notices++;
+        }
+        if (asked && !sentUnclear) { sentUnclear = true; assert.equal(typeof asked.question, "string", "the question text comes from the host"); assert.equal((await post({ id: asked.id, text: "yes, but only the second one" })).status, 202); }
+        if (sentUnclear && notices > 0 && !sentFinal) { sentFinal = true; assert.equal(existsSync(join(r.ws, "web.txt")), false, "an unclear reply approved nothing"); assert.equal((await post({ id: asked!.id, text: reply })).status, 202); }
+        if (buf.includes("request_done")) break;
+      }
+      assert.ok(asked && notices > 0 && sentFinal, `asked, refused the unclear words, then took the plain answer: asked=${!!asked} notices=${notices} final=${sentFinal} stream=${buf.slice(-1500)}`);
+      assert.equal(existsSync(join(r.ws, "web.txt")), expectFile);
+      // malformed replies are refused by the bridge itself
+      assert.equal((await post({ text: "x".repeat(5000) })).status, 400);
+      assert.equal((await post({ id: "7", text: "yes" })).status, 400);
+    } finally {
+      r.stop();
+    }
+  });
+}
 
 test("flags that grant authority are refused unless the bridge is trusted; bad bodies and oversized bodies are refused", async () => {
   const r = await rig(WRITE, false);
@@ -378,6 +421,26 @@ test("web settings and attachments: typed calls only, every change confirmed, se
     assert.equal((await mem("report", { sub: "search", q: "tabs vs spaces" })).status, 200); assert.deepEqual(calls.pop()!.args, ["memory", "search", "tabs", "vs", "spaces"]);
     assert.equal((await fetch(u("/v1/settings/memory/status"), { headers: auth })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "status"]);
     assert.equal((await mem("export", {})).status, 200); calls.pop();
+    // Workspace OS: reads are free, changes need confirm, unknown actions never reach the host, the request travels on stdin as JSON (never as options)
+    calls.length = 0;
+    const wos = (b: unknown) => post("/v1/settings/wos", b);
+    assert.equal((await wos({ action: "trash_file", id: "fil_x" })).status, 400, "a change needs confirm");
+    assert.equal((await wos({ action: "rm -rf", confirm: true })).status, 400);
+    assert.equal((await wos({})).status, 400);
+    assert.deepEqual(calls, [], "nothing refused reached the host");
+    assert.equal((await wos({ action: "search", text: "--state /x" })).status, 200);
+    let c = calls.pop()!; assert.deepEqual(c.args, ["wos"]); assert.deepEqual(JSON.parse(c.stdin!), { action: "search", text: "--state /x" }, "text stays data on stdin");
+    assert.equal((await wos({ action: "trash_file", id: "fil_x", confirm: true })).status, 200);
+    c = calls.pop()!; assert.deepEqual(JSON.parse(c.stdin!), { action: "trash_file", id: "fil_x" }, "confirm is consumed by the bridge");
+    // the new person-only actions: mode and restore need confirm, mode_get/simulate are reads
+    assert.equal((await wos({ action: "mode_set", mode: "suggest" })).status, 400);
+    assert.equal((await wos({ action: "backup_restore", path: "/b", dest: "/c" })).status, 400);
+    assert.deepEqual(calls, [], "unconfirmed changes never reached the host");
+    assert.equal((await wos({ action: "mode_get" })).status, 200);
+    assert.equal((await wos({ action: "simulate", steps: [] })).status, 200);
+    assert.equal((await wos({ action: "mode_set", mode: "suggest", confirm: true })).status, 200);
+    c = calls.pop()!; assert.deepEqual(JSON.parse(c.stdin!), { action: "mode_set", mode: "suggest" });
+    calls.length = 0;
     const { existsSync, readFileSync } = await import("node:fs");
     let seen = "";
     const admin2 = bridge as unknown as { o: { admin: (a: string[], s?: string) => unknown } };

@@ -14,6 +14,10 @@ export const MEMORY_FILE = "@MEMORY_FILE@"; // the bridge swaps this for a priva
 export const MEMORY_REPORTS = ["stats", "search", "recent", "retrieved", "inspect", "sources", "health"];
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SCOPES = ["user", "project", "episodic"];
+// ---- Workspace OS (the host's `wos` command: ONE JSON request on stdin, run as the person) ----
+export const WOS_READ = ["status", "types", "get", "list", "relations", "dependents", "events", "grants", "providers", "revisions", "read_content", "check_file", "duplicates", "plan_get", "search", "collection_members", "inbox_list", "health", "portfolio", "attention", "context", "resume", "handover", "sync_status", "resolve", "check_design", "gc_blobs", "simulate", "mode_get"];
+export const WOS_WRITE = ["create_project", "create_object", "update", "link", "unlink", "define_type", "grant_add", "grant_revoke", "import_file", "reference_file", "create_content", "replace_content", "restore_revision", "rename_file", "move_file", "copy_file", "trash_file", "restore_file", "export_file", "plan_create", "plan_execute", "plan_undo", "plan_cancel", "collection_create", "collection_add", "collection_remove", "inbox_capture", "inbox_suggest", "inbox_file", "rule_create", "watch", "backup_create", "plan_approve", "resolve_conflict", "rule_enable", "purge_file", "gc_delete", "sync_now", "sync_secret_create", "sync_secret_import", "backup_verify", "backup_snapshot", "mode_set", "backup_restore"];
+const MAX_WOS = 1_500_000;
 export type SettingsCall = { args: string[]; stdin?: string; file?: string; readOnly?: boolean } | { error: string };
 const str = (v: unknown): v is string => typeof v === "string";
 
@@ -106,7 +110,17 @@ export function settingsCall(route: string, b: Record<string, unknown>): Setting
       if (!str(b.data) || !b.data.trim()) return { error: "data is required (a memory export)" };
       return { args: ["usermem", "import", "--file", MEMORY_FILE, ...(b.overwrite === true ? ["--confirm"] : [])], file: b.data };
     }
+    case "wos": {
+      if (!str(b.action)) return { error: "action is required" };
+      const read = WOS_READ.includes(b.action);
+      if (!read && !WOS_WRITE.includes(b.action)) return { error: "unknown workspace action" };
+      if (!read && b.confirm !== true) return { error: "confirm: true is required to change the workspace" };
+      const { confirm: _c, ...rest } = b;
+      const body = JSON.stringify(rest);
+      if (body.length > MAX_WOS) return { error: "the request is too large" };
+      return { args: ["wos"], stdin: body, readOnly: read };
+    }
     default: return { error: "unknown setting" };
   }
 }
-export const SETTINGS_ROUTES = ["providers", "secrets", "model", "provider", "provider/remove", "secret", "secret/revoke", "memory/status", "memory/list", "memory/export", "memory/report", "memory/add", "memory/update", "memory/forget", "memory/enable", "memory/clear", "memory/import"];
+export const SETTINGS_ROUTES = ["providers", "secrets", "model", "provider", "provider/remove", "secret", "secret/revoke", "memory/status", "memory/list", "memory/export", "memory/report", "memory/add", "memory/update", "memory/forget", "memory/enable", "memory/clear", "memory/import", "wos"];

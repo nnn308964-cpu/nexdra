@@ -11,7 +11,8 @@
 - Guessing: if the provider or model is unclear, ask one short question first.
 
 ## Input
-- `action`: `status`, `tools`, `diagnose`, `select_model`, `compression`.
+- `action`: `status`, `tools`, `diagnose`, `actions`, `select_model`, `compression`.
+- `query` (for `actions`: "what can you change for me?" lists matching things the person can ask for, how each is authorized and whether it exists yet; it runs nothing).
 - `provider`, `model` (for `select_model`); `enabled` (for `compression`); `reason` (optional, for the person).
 - Example: `{"action":"select_model","provider":"openrouter","model":"deepseek/deepseek-chat"}`.
 

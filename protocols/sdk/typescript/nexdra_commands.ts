@@ -113,6 +113,7 @@ const ROWS: Row[] = [
   ["/config", S, "Configuration: /config repair restores a damaged configuration file", "/config repair", ["/config repair", "Restores the last good configuration file"], "host-write", "core-approval", "not-exposed", { note: NOT_YET }],
   ["/version", S, "Show the Nexdra version", "/version", ["/version", "Shows the installed version"], "host-read", "none", "host-read", { read: { "": ["version"] } }],
   ["/help-files", S, "Feature pages the agent can read on demand: show, on, off", "/help-files [show|on|off]", ["/help-files show", "Shows the pages and their sizes"], "host-write", "confirm", "host-read", { note: "Showing is available; switching on or off stays in the terminal.", read: { show: ["help-files", "show"] } }],
+  ["/terminal", S, "Run commands yourself: !<command>, !&<command> (background); sessions, open, focus, logs, wait, stop, status", "/terminal [sessions|open <command>|focus <id>|logs <id>|wait <id> [pattern] [seconds]|stop <id>|status]", ["/terminal sessions", "Lists your terminal sessions and their state"], "terminal-only", "none", "terminal-only", { note: TERMINAL }],
   ["/web", S, "Open Nexdra in your browser (local web interface); /web stop closes it", "/web [stop]", ["/web", "Starts the local web interface"], "terminal-only", "none", "terminal-only", { note: TERMINAL }],
   ["/scroll", S, "Test scrolling: shows what your terminal sends when you swipe", "/scroll [test|mouse on|off]", ["/scroll test", "Terminal scroll diagnostics"], "terminal-only", "none", "terminal-only", { note: TERMINAL }],
 ];

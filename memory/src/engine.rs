@@ -108,11 +108,17 @@ pub struct NewRecord {
     pub body: Value,
     /// `Some(n)`: the latest version must be exactly `n` (0 = the record must not exist yet).
     pub expect_ver: Option<u64>,
+    /// Inside `put_batch`: delete the record `id` (namespace, kind and body are taken from the record being deleted).
+    pub delete: bool,
 }
 
 impl NewRecord {
     pub fn new(ns: &str, kind: &str, src: &str, body: Value) -> NewRecord {
-        NewRecord { id: None, ns: ns.into(), kind: kind.into(), src: src.into(), body, expect_ver: None }
+        NewRecord { id: None, ns: ns.into(), kind: kind.into(), src: src.into(), body, expect_ver: None, delete: false }
+    }
+    /// A deletion of the record `id`, for use in a batch (atomic with the other records of the batch).
+    pub fn tombstone(id: &str) -> NewRecord {
+        NewRecord { id: Some(id.into()), ns: "-".into(), kind: "-".into(), src: String::new(), body: Value::Null, expect_ver: None, delete: true }
     }
     pub fn id(mut self, id: &str) -> Self {
         self.id = Some(id.into());
@@ -386,6 +392,25 @@ impl Engine {
         let mut cur: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
         let mut entries = Vec::with_capacity(rs.len());
         for r in rs {
+            if r.delete {
+                let id = r.id.clone().ok_or_else(|| EngineError::Invalid("a deletion needs an id".into()))?;
+                let latest = self.catalog().latest(&id)?.ok_or_else(|| EngineError::NotFound(id.clone()))?;
+                let have = cur.get(&id).copied().unwrap_or(latest.ver);
+                if let Some(exp) = r.expect_ver {
+                    if exp != have {
+                        return Err(EngineError::Conflict { id, expected: exp, actual: have });
+                    }
+                }
+                let body = if latest.aux == "rel" {
+                    let old = self.record_of(&latest)?.body;
+                    Value::obj().with("from", old.get("from").cloned().unwrap_or(Value::Null)).with("to", old.get("to").cloned().unwrap_or(Value::Null)).with("type", old.get("type").cloned().unwrap_or(Value::Null))
+                } else {
+                    Value::Null
+                };
+                cur.insert(id.clone(), have + 1);
+                entries.push(NewEntry { id, ns: latest.ns.clone(), kind: latest.aux.clone(), ver: have + 1, op: Op::Del, src: latest.src.clone(), body });
+                continue;
+            }
             valid_name(&r.ns, "namespace", 200)?;
             valid_name(&r.kind, "kind", 40)?;
             if r.src.chars().count() > 300 {
@@ -442,7 +467,15 @@ impl Engine {
                 return Err(EngineError::Conflict { id: id.to_string(), expected: exp, actual: latest.ver });
             }
         }
-        self.append(NewEntry { id: id.to_string(), ns: latest.ns.clone(), kind: latest.aux.clone(), ver: latest.ver + 1, op: Op::Del, src: latest.src.clone(), body: Value::Null })
+        // A deleted relationship keeps its endpoints in the tombstone: the adjacency index is derived from the body, so without them the edge
+        // would stay visible to neighbour queries after `unrelate`.
+        let body = if latest.aux == "rel" {
+            let old = self.record_of(&latest)?.body;
+            Value::obj().with("from", old.get("from").cloned().unwrap_or(Value::Null)).with("to", old.get("to").cloned().unwrap_or(Value::Null)).with("type", old.get("type").cloned().unwrap_or(Value::Null))
+        } else {
+            Value::Null
+        };
+        self.append(NewEntry { id: id.to_string(), ns: latest.ns.clone(), kind: latest.aux.clone(), ver: latest.ver + 1, op: Op::Del, src: latest.src.clone(), body })
     }
 
     fn record_of(&self, v: &Val) -> Result<Record, EngineError> {
@@ -471,6 +504,12 @@ impl Engine {
         self.catalog().in_namespace(ns, after, limit)?.iter().map(|(_, v)| self.record_of(v)).collect()
     }
 
+    /// Live records of a namespace in id order, `limit` at a time, starting after the record id `after`.
+    pub fn page_ns(&self, ns: &str, after_id: Option<&str>, limit: usize) -> Result<Vec<Record>, EngineError> {
+        let after = after_id.map(|id| crate::catalog::key(&["n", ns, id]));
+        self.in_namespace(ns, after.as_deref(), limit)
+    }
+
     pub fn by_source(&self, src: &str, limit: usize) -> Result<Vec<Record>, EngineError> {
         self.catalog().by_source(src, limit)?.iter().map(|(_, v)| self.record_of(v)).collect()
     }
@@ -484,7 +523,7 @@ impl Engine {
             return Err(EngineError::Invalid("confidence must be between 0 and 1".into()));
         }
         let body = Value::obj().with("from", Value::str(from)).with("to", Value::str(to)).with("type", Value::str(rel_type)).with("confidence", Value::Num(confidence));
-        self.put(NewRecord { id: Some(graph::rel_id(from, rel_type, to)), ns: ns.to_string(), kind: "rel".into(), src: src.to_string(), body, expect_ver: None })
+        self.put(NewRecord { id: Some(graph::rel_id(from, rel_type, to)), ns: ns.to_string(), kind: "rel".into(), src: src.to_string(), body, expect_ver: None, delete: false })
     }
 
     pub fn unrelate(&self, from: &str, to: &str, rel_type: &str) -> Result<Stored, EngineError> {

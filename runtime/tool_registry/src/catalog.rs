@@ -77,6 +77,12 @@ pub struct Bundle {
 
 pub trait CapabilitySource: Send + Sync {
     fn kind(&self) -> &str;
+    /// Which source this is within its kind. Default: the kind itself, so a kind has one source and a reload replaces it.
+    /// A kind with several sources (several MCP servers or catalogues) gives each its own id; the catalogue then keeps
+    /// them side by side and replaces only the one with the same (kind, source id).
+    fn source_id(&self) -> &str {
+        self.kind()
+    }
     fn list(&self) -> Vec<Descriptor>;
     fn inspect(&self, id: &str) -> Result<Value, String>;
     fn load(&self, id: &str) -> Result<Bundle, String>;
@@ -295,7 +301,7 @@ fn stem(w: &str) -> String {
 
 /// Deterministic relevance: weighted field matches (id and name beat tags beat summary), exact id/phrase bonuses.
 /// Scores are integers and ties break by id, so the same catalogue and query always give the same order.
-fn score(d: &Descriptor, query: &str) -> usize {
+pub(crate) fn score(d: &Descriptor, query: &str) -> usize {
     let q = query.to_lowercase();
     let words: Vec<String> = q.split_whitespace().map(stem).filter(|w| !w.is_empty()).collect();
     if words.is_empty() {
@@ -345,6 +351,7 @@ pub struct Catalog {
     sources: Mutex<Vec<Arc<dyn CapabilitySource>>>,
     loaded: Mutex<BTreeSet<String>>,
     ranker: Mutex<Option<Ranker>>,
+    knowledge: Mutex<Option<Arc<crate::knowledge::Knowledge>>>,
 }
 
 /// Optional model-assisted ordering of search hits: gets the query and the candidate ids (already filtered and
@@ -364,12 +371,23 @@ impl Catalog {
         Arc::new(Catalog::default())
     }
 
-    /// Adds a source; one source per kind (a second source for the same kind replaces the first, so a reloaded
-    /// extension set never leaves a stale copy behind).
+    /// Adds a source. A second source with the same kind AND source id replaces the first (a reloaded extension set
+    /// never leaves a stale copy behind). Sources that share a kind but have different source ids live side by side;
+    /// a (kind, id) that two of them list is reported invalid for the later one, never merged.
     pub fn add_source(&self, s: Arc<dyn CapabilitySource>) {
         let mut g = lock(&self.sources);
-        g.retain(|x| x.kind() != s.kind());
+        g.retain(|x| !(x.kind() == s.kind() && x.source_id() == s.source_id()));
         g.push(s);
+    }
+
+    /// Removes one source of a kind by its source id.
+    pub fn remove_source_id(&self, kind: &str, source_id: &str) {
+        lock(&self.sources).retain(|x| !(x.kind() == kind && x.source_id() == source_id));
+    }
+
+    /// The ids of the sources of one kind, in the order they were added.
+    pub fn source_ids(&self, kind: &str) -> Vec<String> {
+        lock(&self.sources).iter().filter(|s| s.kind() == kind).map(|s| s.source_id().to_string()).collect()
     }
 
     /// `kind:id` -> one-line summary (shortened) for the given ids; used by a model-assisted ranker so it can judge by
@@ -382,6 +400,41 @@ impl Catalog {
                 all.iter().find(|d| d.kind == kind && d.id == id).map(|d| (k.clone(), d.summary.chars().take(160).collect::<String>()))
             })
             .collect()
+    }
+
+    /// Keeps what is learned about capabilities (see `knowledge`): each search records what the sources list now (and retires
+    /// what a source stopped listing), and each successful load marks the capability verified. Off until set.
+    pub fn set_knowledge(&self, k: Option<Arc<crate::knowledge::Knowledge>>) {
+        *lock(&self.knowledge) = k;
+    }
+
+    fn knowledge_key(d: &Descriptor) -> String {
+        format!("{}:{}:{}", d.source, d.kind, d.id)
+    }
+
+    /// Records the current listing in the knowledge store. The fingerprint covers the descriptor (version, summary, tags,
+    /// dependencies), which is what the sources expose without running anything.
+    pub fn learn(&self, now: u64) -> Option<usize> {
+        let k = lock(&self.knowledge).clone()?;
+        let all = self.all();
+        let mut changed = 0;
+        let mut sources: BTreeSet<String> = BTreeSet::new();
+        for d in &all {
+            let schema = Value::obj()
+                .with("version", Value::str(&d.version))
+                .with("summary", Value::str(&d.summary))
+                .with("tags", Value::Arr(d.tags.iter().map(|t| Value::str(t)).collect()))
+                .with("requires", Value::Arr(d.requires.iter().map(|t| Value::str(t)).collect()));
+            if k.observe(&Self::knowledge_key(d), &schema, now) == crate::knowledge::Seen::SchemaChanged {
+                changed += 1;
+            }
+            sources.insert(format!("{}:", d.source));
+        }
+        let listed: Vec<String> = all.iter().map(Self::knowledge_key).collect();
+        for s in sources {
+            k.retire_missing(&s, &listed);
+        }
+        Some(changed)
     }
 
     pub fn set_ranker(&self, r: Option<Ranker>) {
@@ -430,8 +483,10 @@ impl Catalog {
         out
     }
 
-    fn source_of(&self, kind: &str) -> Option<Arc<dyn CapabilitySource>> {
-        lock(&self.sources).iter().find(|s| s.kind() == kind).cloned()
+    /// The source of `kind` that lists `id`; with none listing it, the first of that kind (so its own error is shown).
+    fn source_of(&self, kind: &str, id: &str) -> Option<Arc<dyn CapabilitySource>> {
+        let of_kind: Vec<_> = lock(&self.sources).iter().filter(|s| s.kind() == kind).cloned().collect();
+        of_kind.iter().find(|s| s.list().iter().any(|d| d.id == id)).or_else(|| of_kind.first()).cloned()
     }
 
     /// Bounded, filtered, paginated metadata. Nothing is started or loaded.
@@ -512,7 +567,7 @@ impl Catalog {
     }
 
     pub fn inspect(&self, kind: &str, id: &str) -> Result<Value, String> {
-        self.source_of(kind).ok_or_else(|| format!("no capability source of kind '{}'", kind))?.inspect(id)
+        self.source_of(kind, id).ok_or_else(|| format!("no capability source of kind '{}'", kind))?.inspect(id)
     }
 
     /// Loads one capability. A tool that is already loaded is reported, not repeated, so the schema and skill text
@@ -543,7 +598,12 @@ impl Catalog {
                 .with("already_loaded", Value::Bool(true))
                 .with("note", Value::str("Its schema and skill are earlier in this conversation; it is ready to call.")));
         }
-        let b = self.source_of(kind).ok_or_else(|| format!("no capability source of kind '{}'", kind))?.load(id)?;
+        let b = self.source_of(kind, id).ok_or_else(|| format!("no capability source of kind '{}'", kind))?.load(id)?;
+        if let Some(k) = lock(&self.knowledge).clone() {
+            if let Some(d) = self.all().into_iter().find(|d| d.kind == kind && d.id == id) {
+                k.verified(&Self::knowledge_key(&d), nexdra_kernel::capability::now());
+            }
+        }
         {
             let mut g = lock(&self.loaded);
             for t in &b.activates {

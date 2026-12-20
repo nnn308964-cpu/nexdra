@@ -265,6 +265,91 @@ pub fn availability(backend: Backend) -> Availability {
     }
 }
 
+// ---- verification and enforcement state ----------------------------------------------------------------------------------------------
+
+/// Shows the effect, not just the program: a write that the sandbox must refuse is attempted, and the file must not appear.
+/// `Ok(evidence)` only when the write was refused. Runs once per process.
+pub fn verify_isolation(backend: Backend, exe: &Path) -> Result<String, String> {
+    static DONE: OnceLock<Result<String, String>> = OnceLock::new();
+    DONE.get_or_init(|| verify_isolation_uncached(backend, exe)).clone()
+}
+
+fn verify_isolation_uncached(backend: Backend, exe: &Path) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(format!("nexdra-sandbox-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot prepare the check folder: {}", e))?;
+    let target = dir.join("must-not-exist");
+    // The shell itself must run and report; a failure to start the shell must not count as "the write was refused".
+    let script = format!("if echo x > '{}' 2>/dev/null; then echo WROTE; else echo REFUSED; fi", target.display());
+    let mut c = Command::new(exe);
+    match backend {
+        Backend::Bubblewrap => {
+            c.args(["--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "sh", "-c", &script]);
+        }
+        Backend::Seatbelt => {
+            c.args(["-p", "(version 1)(allow default)(deny file-write*)", "sh", "-c", &script]);
+        }
+    }
+    let run = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).output().map_err(|e| format!("cannot run the check: {}", e));
+    let leaked = target.exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = run.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())?;
+    match said.as_str() {
+        _ if leaked || said == "WROTE" => Err("a write the sandbox must refuse succeeded: the sandbox is NOT isolating here".into()),
+        "REFUSED" => Ok(format!("a write to a read-only location was attempted under {} and refused", backend.name())),
+        other => Err(format!("the check did not run to the end (it said '{}'); the result cannot be trusted", other)),
+    }
+}
+
+/// The PCC record for the sandbox of this platform (a probe: registered by the host, run on request).
+pub fn capability_record() -> nexdra_kernel::capability::Record {
+    use nexdra_kernel::capability::{Level, Record, Status};
+    let os = crate::platform_adapter::os_name();
+    let id = "sandbox.shell";
+    let backend = match backend_for(Mode::Auto, os) {
+        Ok(b) => b,
+        Err(why) => return Record::new(id, Status::Unsupported, Level::Observed, &why, 1, 0).unwrap_or_else(|_| Record::unknown(id, &why)),
+    };
+    match availability(backend) {
+        Availability::Unavailable(why) => Record::new(id, Status::Unsupported, Level::Probed, &why, 1, 3600).unwrap_or_else(|_| Record::unknown(id, &why)),
+        Availability::Ready(exe) => match verify_isolation(backend, &exe) {
+            Ok(ev) => Record::new(id, Status::Partial, Level::Verified, &format!("{}; covers the sh Shell tool only, off unless NEXDRA_SANDBOX is set", ev), 1, 3600).unwrap_or_else(|e| Record::unknown(id, &e)),
+            Err(why) => Record::new(id, Status::Failed, Level::Probed, &why, 1, 3600).unwrap_or_else(|_| Record::unknown(id, &why)),
+        },
+    }
+}
+
+/// Records the outcome of asking for the sandbox in the enforcement state machine. Pure: the caller passes what it found.
+pub fn settle(m: &nexdra_kernel::enforcement::Machine, backend: &str, available: Result<(), String>, verified: Result<String, String>) {
+    use nexdra_kernel::enforcement::State;
+    let id = "sandbox.shell";
+    let _ = m.request(id, "sandbox.shell", "NEXDRA_SANDBOX asks for isolation of shell commands");
+    if let Err(why) = available {
+        let _ = m.to(id, State::Failed, &why, "");
+        return;
+    }
+    let _ = m.to(id, State::Authorized, "requested by configuration; the permission engine decides each command separately", "");
+    let _ = m.to(id, State::Applying, &format!("starting commands under {}", backend), "");
+    match verified {
+        Ok(ev) => {
+            let _ = m.to(id, State::Verified, &ev, &format!("the sh Shell tool, {} backend; the check shows write protection only, not network or process limits", backend));
+        }
+        Err(why) => {
+            let _ = m.to(id, State::Failed, &why, "");
+        }
+    }
+}
+
+fn track(backend: Backend, available: &Availability) {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let machine = nexdra_kernel::enforcement::global();
+        match available {
+            Availability::Unavailable(why) => settle(machine, backend.name(), Err(why.clone()), Err(String::new())),
+            Availability::Ready(exe) => settle(machine, backend.name(), Ok(()), verify_isolation(backend, exe)),
+        }
+    });
+}
+
 /// What `nexdra sandbox` shows. Local, no model.
 pub fn status_value() -> nexdra_kernel::json::Value {
     use nexdra_kernel::json::Value;
@@ -332,10 +417,16 @@ pub fn shell_command(cwd: &Path, command: &str) -> Result<(Command, &'static str
     }
     let refuse = |why: &str| format!("the sandbox is on (NEXDRA_SANDBOX) but cannot be used: {}. The command was NOT run. Turn it off with NEXDRA_SANDBOX=off to run without isolation.", why);
     let backend = backend_for(cfg.mode, crate::platform_adapter::os_name()).map_err(|e| refuse(&e))?;
-    let exe = match availability(backend) {
+    let av = availability(backend);
+    track(backend, &av);
+    let exe = match av {
         Availability::Ready(exe) => exe,
         Availability::Unavailable(why) => return Err(refuse(&why)),
     };
+    // Fail closed: a sandbox that was asked for and does not isolate is not used.
+    if let Err(why) = verify_isolation(backend, &exe) {
+        return Err(refuse(&why));
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/"));
     // What the person has let the sandbox see: their grants, and the paths of this very (approved) command, read-only.
     let (ro, rw) = crate::access::active_paths();
@@ -366,6 +457,84 @@ mod tests {
 
     fn plain(mode: Mode) -> Config {
         Config { mode, network: false, readable: vec![], writable: vec![] }
+    }
+
+    fn bwrap_exe() -> Option<PathBuf> {
+        match availability(Backend::Bubblewrap) {
+            Availability::Ready(exe) => Some(exe),
+            Availability::Unavailable(_) => None,
+        }
+    }
+
+    /// Live: a command really runs under Bubblewrap, may write inside the workspace, and a write outside it is refused by the
+    /// operating system. Skipped (and says so) where Bubblewrap cannot run; it ran on the machine this was developed on.
+    #[test]
+    fn live_bubblewrap_allows_the_workspace_and_refuses_a_write_outside_it() {
+        let Some(exe) = bwrap_exe() else {
+            eprintln!("SKIPPED: Bubblewrap is not usable here");
+            return;
+        };
+        let ws = std::env::temp_dir().join(format!("nexdra-sbx-live-{}", std::process::id()));
+        std::fs::create_dir_all(&ws).unwrap();
+        let outside = Path::new(env!("CARGO_MANIFEST_DIR")).join("sandbox-live-must-not-exist");
+        let mut c = Command::new(exe);
+        let config = Config { mode: Mode::Auto, network: false, readable: vec![], writable: vec![ws.clone()] };
+        c.args(bwrap_args(&config, &ws, None, &|p| p.exists())).arg("sh");
+        let script = format!("echo in > '{}/inside' && echo ok-inside; if echo out > '{}' 2>/dev/null; then echo WROTE-OUTSIDE; else echo REFUSED-OUTSIDE; fi", ws.display(), outside.display());
+        let o = c.args(["-c", &script]).current_dir(&ws).output().unwrap();
+        let said = String::from_utf8_lossy(&o.stdout).to_string();
+        let wrote_outside = outside.exists();
+        let wrote_inside = ws.join("inside").exists();
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&ws);
+        assert!(said.contains("ok-inside") && wrote_inside, "workspace write: {:?}", said);
+        assert!(said.contains("REFUSED-OUTSIDE") && !wrote_outside, "outside write: {:?}", said);
+    }
+
+    /// Fail closed: when the sandbox program disappears (or never worked) the check fails, the enforcement state is not VERIFIED,
+    /// and the record is never AVAILABLE; `shell_command` refuses on a failed check instead of running unisolated.
+    #[test]
+    fn a_vanished_sandbox_program_fails_the_check_and_is_never_reported_as_enforced() {
+        use nexdra_kernel::enforcement::{Machine, State};
+        let gone = Path::new("/nonexistent/bwrap");
+        let r = verify_isolation_uncached(Backend::Bubblewrap, gone);
+        assert!(r.is_err(), "{:?}", r);
+        let m = Machine::new();
+        settle(&m, "bubblewrap", Ok(()), r);
+        assert_eq!(m.state("sandbox.shell"), Some(State::Failed));
+        assert!(!m.state("sandbox.shell").unwrap().is_enforced());
+    }
+
+    /// A program that exits quietly without isolating (here `true`) must not pass for a working sandbox.
+    #[test]
+    #[cfg(unix)]
+    fn a_program_that_does_not_isolate_does_not_pass_the_check() {
+        let r = verify_isolation_uncached(Backend::Bubblewrap, Path::new("/bin/true"));
+        assert!(r.is_err(), "{:?}", r);
+    }
+
+    #[test]
+    fn settle_follows_the_state_machine_and_only_reaches_verified_with_evidence() {
+        use nexdra_kernel::enforcement::{Machine, State};
+        let m = Machine::new();
+        settle(&m, "bubblewrap", Ok(()), Ok("write refused".into()));
+        assert_eq!(m.state("sandbox.shell"), Some(State::Verified));
+        let m = Machine::new();
+        settle(&m, "bubblewrap", Ok(()), Err("write succeeded".into()));
+        assert_eq!(m.state("sandbox.shell"), Some(State::Failed));
+        let m = Machine::new();
+        settle(&m, "bubblewrap", Err("bwrap missing".into()), Err(String::new()));
+        assert_eq!(m.state("sandbox.shell"), Some(State::Failed));
+        assert!(!m.state("sandbox.shell").unwrap().is_enforced());
+    }
+
+    #[test]
+    fn the_capability_record_is_never_available_without_a_real_check() {
+        use nexdra_kernel::capability::Status;
+        let r = capability_record();
+        // On a machine without a working backend this is UNSUPPORTED; with one, PARTIAL (shell only). Never a bare AVAILABLE.
+        assert_ne!(r.status, Status::Available);
+        assert!(!r.evidence.is_empty());
     }
 
     #[test]

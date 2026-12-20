@@ -184,14 +184,14 @@ test("Ctrl-C twice and Ctrl-D leave the REPL", async () => {
   assert.equal(await t.done, 0);
 });
 
-test("approval prompt offers 'for this session' only for a requestable permission, and passes the choice on", async () => {
+test("a permission question is asked in the chat and answered by typing; there is no menu, and a question without text is declined with an explanation", async () => {
   const answers: unknown[] = [];
   const f = fakeTerminal(80);
   const term = new Terminal(f.input, f.output, false);
   const deps: Deps = {
     hostCall: (args) => (args[0] === "model" ? ok({ type: "model", provider: "g", model: "m" }) : ok({ type: "x" })),
     runSession: async (p) => {
-      answers.push(await p.ask({ type: "approval_request", category: "WRITE", reason: "WRITE is not in this session's permissions; your approval is needed", target: "a.txt" }));
+      answers.push(await p.chat!("Write a.txt? Reply yes to allow it once, or no to decline."));
       answers.push(await p.ask({ type: "approval_request", category: "DELETE", reason: "DELETE requires approval", target: "a.txt" }));
       return { code: 0, result: null };
     },
@@ -199,10 +199,13 @@ test("approval prompt offers 'for this session' only for a requestable permissio
   const state: ReplState = { term, out: f.output, err: f.output, workspace: mkdtempSync(join(tmpdir(), "nexdra-ws-")), allow: ["READ"], history: [] };
   const done = repl(state, deps);
   await f.type("do something\r");
-  assert.ok(f.screen.lines().join("\n").includes("Approve WRITE for the rest of this session"));
-  await f.type(DOWN + DOWN + "\r"); // third choice
-  await f.type("\r"); // DELETE: only two choices; the first (Decline) is highlighted
-  assert.deepEqual(answers, ["session", false]);
+  const screen = () => f.screen.lines().join("\n");
+  assert.ok(screen().includes("Write a.txt? Reply yes"), "the question is a chat message");
+  await f.type("sure thing");
+  await f.type("\r");
+  assert.deepEqual(answers, ["sure thing", false], "the typed words go back unchanged (the host judges them); a question with no text is declined");
+  assert.ok(screen().includes("declined"), "the person is told why");
+  assert.ok(!/Approve .* for the rest of this session|Decline/.test(screen()), "no menu is drawn");
   await f.type("/exit\r");
   await done;
 });

@@ -14,6 +14,9 @@ export type SessionParams = {
   ask: (line: HostLine) => Promise<boolean | "session">;
   /** Answers a question the model asked with ask_user; resolves to the chosen/typed answers, or [] for none. Absent: nobody is asked. */
   question?: (line: HostLine) => Promise<string[]>;
+  /** Chat approval: shows the question as a chat message and resolves to the words the person types ("" for nothing). When set and the
+   * host sent a `question`, the person's words go to the host as typed (`approval_reply`); this client never decides what they mean. */
+  chat?: (question: string) => Promise<string>;
   /** Run this request on a long-lived `serve` connection (protocol V2) instead of a one-shot `run` process. */
   serve?: ServeConnection;
   stdout: NodeJS.WritableStream;
@@ -55,6 +58,8 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
   let lastData = Date.now();
   let statusShown = false;
   let paused = false;
+  /** The chat question still waiting for words; cleared by any host line other than a notice about it. */
+  let chatAsk: { id: number; question: string } | undefined;
   const mon = p.monitor;
   const rid = p.requestId ?? "ureq_0000";
   mon?.begin(rid);
@@ -116,6 +121,7 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
       mon?.ingest(rid, line);
       showChanges();
       if (line.type !== "progress") clearStatus();
+      if (line.type !== "approval_request" && line.type !== "approval_notice") chatAsk = undefined;
       switch (line.type) {
         case "progress":
           break; // a heartbeat: data is arriving; it only resets the silence clock
@@ -147,6 +153,15 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
         case "approval_request": {
           if (!p.json && !atLineStart) p.stdout.write("\n");
           atLineStart = true;
+          if (p.chat && !p.yes && !p.json && typeof line.question === "string") {
+            paused = true;
+            mon?.approvalAsked(rid, line);
+            chatAsk = { id: Number(line.id), question: String(line.question) };
+            link.reply(await p.chat(chatAsk.question), chatAsk.id);
+            paused = false;
+            lastData = Date.now();
+            break;
+          }
           let answer: boolean | "session";
           paused = true;
           mon?.approvalAsked(rid, line);
@@ -163,6 +178,16 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
           showChanges();
           link.approval(Number(line.id), ok, answer === "session");
           if (!p.json) p.stderr.write(answer === "session" ? "  -> approved for this session\n" : ok ? "  -> approved\n" : "  -> declined\n");
+          break;
+        }
+        case "approval_notice": {
+          // The host did not take the words as an answer (or no question was waiting). Say so; if the question is still open, ask again.
+          if (!p.json) p.stderr.write(`  ${String(line.message ?? "")}\n`);
+          if (p.chat && chatAsk) {
+            paused = true;
+            link.reply(await p.chat(chatAsk.question), chatAsk.id);
+            paused = false;
+          }
           break;
         }
         case "notification": {

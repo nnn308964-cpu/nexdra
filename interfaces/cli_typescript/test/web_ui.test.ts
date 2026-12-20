@@ -107,3 +107,63 @@ test("memory manager helpers: filtering by text and scope, newest first, and sho
   assert.equal(ago(0, 10), ""); assert.equal(ago(1000, 31000), "30s"); assert.equal(ago(0 + 1, 3_600_000 * 5), "5h");
   assert.deepEqual(SCOPES, ["user", "project", "episodic"]); assert.ok(REPORTS.includes("health"));
 });
+
+test("window manager geometry keeps windows reachable and snaps at the screen edges (covers wm.js clampRect and snapFor, not the DOM)", async () => {
+  const { clampRect, snapFor } = await web("wm.js");
+  const b = { w: 1000, h: 700 };
+  assert.deepEqual(clampRect({ x: 2000, y: 2000, w: 400, h: 300 }, b), { w: 400, h: 300, x: 952, y: 660 }, "a window can never be dragged fully off screen");
+  assert.deepEqual(clampRect({ x: -900, y: -50, w: 400, h: 300 }, b), { w: 400, h: 300, x: -352, y: 0 });
+  const tiny = clampRect({ x: 0, y: 0, w: 10, h: 10 }, b); assert.ok(tiny.w >= 320 && tiny.h >= 200, "never smaller than the minimum");
+  const big = clampRect({ x: 0, y: 0, w: 5000, h: 5000 }, b); assert.equal(big.w, 1000); assert.equal(big.h, 700);
+  assert.equal(snapFor(500, 0, b), "max");
+  assert.deepEqual(snapFor(0, 300, b), { x: 0, y: 0, w: 500, h: 700 });
+  assert.deepEqual(snapFor(999, 300, b), { x: 500, y: 0, w: 500, h: 700 });
+  assert.equal(snapFor(500, 300, b), null);
+});
+
+test("artifacts: only larger code, pages and documents are listed; a leading file-name comment names the file (covers describeBlock)", async () => {
+  const { describeBlock } = await web("artifacts.js");
+  assert.equal(describeBlock("sh", "ls", 0), null, "a one-line snippet stays in the message");
+  const six = "a\nb\nc\nd\ne\nf";
+  assert.deepEqual(describeBlock("python", "# tools/count.py\n" + six, 1), { index: 1, lang: "python", kind: "code", lines: 7, name: "count.py", ext: "py", text: "# tools/count.py\n" + six });
+  assert.equal(describeBlock("html", "<p>x</p>", 0).kind, "page", "a page is listed however short");
+  assert.equal(describeBlock("md", "# T", 2).name, "artifact-3.md");
+  assert.equal(describeBlock("", six, 0).name, "artifact-1.txt");
+});
+
+test("long text becomes an attachment above 1,000 characters (covers isLongText)", async () => {
+  const { isLongText, LONG_TEXT_CHARS } = await web("connect.js");
+  const { DEFAULT_THRESHOLD } = await import("../attachments.ts");
+  assert.equal(LONG_TEXT_CHARS, DEFAULT_THRESHOLD, "web and terminal use the same limit");
+  assert.equal(LONG_TEXT_CHARS, 1000);
+  assert.equal(isLongText("x".repeat(LONG_TEXT_CHARS)), false);
+  assert.equal(isLongText("x".repeat(LONG_TEXT_CHARS + 1)), true);
+});
+
+test("every text key used by the new web modules exists in both languages (covers about.js, wm.js, artifacts.js, app.js L() calls)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const tables = (await web("i18n.js")).STRINGS as Record<string, Record<string, string>>;
+  const en = tables.en, ar = tables.ar; assert.ok(en && ar, "language tables found");
+  for (const f of ["about.js", "wm.js", "artifacts.js", "app.js", "connect.js", "memory.js"]) {
+    const src = readFileSync(new URL(`../../../protocols/sdk/web/${f}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/\bL\("([A-Za-z0-9_]+)"\s*[,)]/g)) { assert.ok(m[1] in en, `${f}: ${m[1]} missing in en`); assert.ok(m[1] in ar, `${f}: ${m[1]} missing in ar`); }
+  }
+});
+
+test("Workspace window: every label it uses exists in both languages, its read list equals the bridge's, and it never uses native prompts", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { STRINGS } = await web("i18n.js"); const ws = await web("workspace.js");
+  const { WOS_READ, WOS_WRITE } = await import("../../../protocols/sdk/typescript/nexdra_settings.ts");
+  const src = readFileSync(new URL("../../../protocols/sdk/web/workspace.js", import.meta.url), "utf8");
+  const keys = new Set<string>([...src.matchAll(/L\("([A-Za-z_]+)"/g)].map((m) => m[1]));
+  for (const k of ws.TABS) keys.add("ws_" + k);
+  for (const h of ["ok", "needs_attention", "at_risk"]) keys.add("wsH_" + h);
+  for (const m of ["suggest", "ask", "auto_safe"]) { keys.add("wsMode_" + m); keys.add("wsModeHelp_" + m); }
+  for (const h of ["risk", "attention", "info"]) keys.add("wsSev_" + h);
+  for (const h of ["identical", "probable", "similar_name"]) keys.add("wsDup_" + h);
+  for (const lang of ["en", "ar"]) for (const k of keys) if (!["wsDup_", "wsH_", "wsSev_", "ws_", "wsMode_", "wsModeHelp_"].includes(k)) assert.ok(k in (STRINGS as any)[lang], `${lang} lacks ${k}`);
+  assert.deepEqual([...ws.READ].sort(), [...WOS_READ].sort(), "the page and the bridge agree on which actions only read");
+  const calls = [...src.matchAll(/run\("([a-z_]+)"/g)].map((m) => m[1]);
+  for (const c of calls) assert.ok(WOS_READ.includes(c) || WOS_WRITE.includes(c), `the bridge would refuse ${c}`);
+  assert.ok(!/window\.(prompt|alert|confirm)|[^.]\b(alert|confirm)\(/.test(src.replace(/confirmDialog/g, "")), "no native dialogs");
+});

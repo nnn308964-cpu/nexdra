@@ -34,6 +34,11 @@ pub fn intent_enabled() -> bool {
     enabled_with(&|k| std::env::var(k).ok(), "NEXDRA_INTENT_MODEL")
 }
 
+/// The model reads typed answers to permission questions (default on, `NEXDRA_REPLY_JUDGE=0` turns it off; then only exact yes/no words count).
+pub fn reply_judge_enabled() -> bool {
+    enabled_with(&|k| std::env::var(k).ok(), "NEXDRA_REPLY_JUDGE")
+}
+
 const NOTICE_FILE: &str = "model-assist-notice";
 
 /// The disclosure shown the first time model assistance is used in a state directory.

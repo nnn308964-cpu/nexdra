@@ -17,6 +17,11 @@ fn expected_json(i: &Inbound) -> Value {
             .with("request_id", Value::str(request_id))
             .with("question_id", Value::Num(*question_id as f64))
             .with("answers", Value::Arr(answers.iter().map(|a| Value::str(a)).collect())),
+        Inbound::Reply { request_id, approval_id, text } => Value::obj()
+            .with("type", Value::str("reply"))
+            .with("request_id", Value::str(request_id))
+            .with("approval_id", approval_id.map(|i| Value::Num(i as f64)).unwrap_or(Value::Null))
+            .with("text", Value::str(text)),
         Inbound::Shutdown => Value::obj().with("type", Value::str("shutdown")),
     }
 }

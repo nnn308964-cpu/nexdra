@@ -531,7 +531,8 @@ export class Workspace {
       this.system("This Nexdra is draining or in maintenance (set by the Bootloader): new requests are not accepted. /exit leaves.", "warn");
       return;
     }
-    if (text.startsWith("/")) await this.command(text);
+    // "!command" is the explicit shell route: it runs through the same hand-over as the other REPL commands (see terminal_cmd.ts). "!!text" is a message.
+    if (text.startsWith("/") || (text.startsWith("!") && !text.startsWith("!!"))) await this.command(text);
     else {
       // "you may edit files for the whole session, don't ask me": recognised on the person's own line by fixed rules (no model involved),
       // shown exactly and applied only after a yes.
@@ -541,7 +542,7 @@ export class Workspace {
         await delegationRequest(this.s, delegation, (lines) => this.askApproval({ type: "approval_request", category: "SESSION DELEGATION", principal: "you", target: lines.join(" | "), reason: "You asked for this in your own words. It is your decision, not the model's." } as HostLine).then((v) => v !== false));
         return;
       }
-      await this.request(text);
+      await this.request(text.startsWith("!!") ? text.slice(1) : text);
     }
   }
 

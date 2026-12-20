@@ -26,6 +26,10 @@ import { readable } from "./readable.ts";
 import { expandAttachments, longPaste } from "./attachments.ts";
 import { applyDelegation, describeDelegation, recognizeDelegation, type Delegation, type DelegationState } from "./delegation.ts";
 import { fileURLToPath } from "node:url";
+import { OutputCoordinator } from "./output.ts";
+import { chatAsker } from "./chat_approval.ts";
+import { bangCommand, coordinatorOf, terminalCommand } from "./terminal_cmd.ts";
+import type { TerminalClient } from "./terminal_client.ts";
 
 export const COMMANDS: Command[] = [
   { name: "/help", description: "Show what you can do" },
@@ -82,6 +86,7 @@ export const COMMANDS: Command[] = [
   { name: "/preset", description: "Permission mode of this project: /preset, then show | set acs|traditional|hybrid | clear (same as: nexdra preset ...)", takesArgs: true },
   { name: "/trust", description: "Trusted GitHub sources: /trust, then list | add <owner/name> | remove <owner/name> | check <owner/name> (same as: nexdra trust ...; default: only the official repository)", takesArgs: true },
   { name: "/access", description: "Folders and files the sandboxed shell may see: /access, then list | grant <path> [--write] [--for 2h] | revoke <path> | clear (same as: nexdra access ...)", takesArgs: true },
+  { name: "/terminal", description: "Run commands yourself: !<command> runs one, !&<command> in the background; /terminal sessions|open|focus|logs|wait|stop|status", takesArgs: true },
   { name: "/doctor", description: "Check the running system: providers and keys, saved secrets, storage, tools, protections (same as: nexdra doctor; local, read-only)", takesArgs: false },
   { name: "/storage", description: "Storage and retention: /storage, then show | set <key> <days|off> | reset | prune [--apply] (same as: nexdra storage ...)", takesArgs: true },
   { name: "/limits", description: "Request limits: /limits, then show | set <key> <value> | reset (same as: nexdra limits ...)", takesArgs: true },
@@ -116,6 +121,8 @@ export const MODES: { label: Mode; description: string }[] = [
 
 export type ReplState = {
   term: Terminal;
+  /** Replaces how a permission question is asked in chat (tests); by default it is shown as a chat message and the typed words come back. */
+  chatApproval?: (question: string) => Promise<string>;
   out: NodeJS.WritableStream;
   err: NodeJS.WritableStream;
   config?: string;
@@ -162,6 +169,10 @@ export type ReplState = {
   conversation?: string;
   /** The long-lived `serve` connection requests run on (created on first request; closed when the REPL ends). */
   serveConn?: ServeConnection;
+  /** The host process behind `!command` and /terminal (started on first use, stopped when the REPL ends). */
+  terminal?: TerminalClient;
+  /** The single writer for lines that can arrive while the person is typing (see output.ts). */
+  coordinator?: OutputCoordinator;
 };
 
 export type Deps = {
@@ -207,7 +218,7 @@ export const realDeps: Deps = { hostCall, hostCallAsync, runSession, serve: serv
 export const asyncCall = (d: Deps) => (a: string[]): Promise<HostReply> => (d.hostCallAsync ? d.hostCallAsync(a) : Promise.resolve(d.hostCall(a)));
 
 const cfg = (s: ReplState): string[] => (s.config ? ["--config", s.config] : []);
-const say = (s: ReplState, text: string) => s.out.write(text + "\n");
+const say = (s: ReplState, text: string) => void s.out.write(text + "\n");
 const arr = (v: unknown): HostLine[] => (Array.isArray(v) ? (v as HostLine[]) : []);
 
 function yesNo(v: unknown): string {
@@ -793,6 +804,21 @@ export function chatHostArgs(s: ReplState, promptIn: string): string[] {
   return hostArgs;
 }
 
+/** How an approval is asked in the interactive CLI (used by agent requests and by the explicit shell route alike). */
+/** The model's question is answered in chat (see chat_approval.ts). This is only reached when a host line carries no question text: nothing is
+ *  shown as a menu, the request is declined and the person is told how to retry. */
+export function approvalPicker(s: ReplState): (line: HostLine) => Promise<boolean | "session"> {
+  return async () => {
+    say(s, "A permission question arrived without its text, so it was declined. Ask again; the question will appear here in the chat and you answer by typing yes or no.");
+    return false;
+  };
+}
+
+/** Permission questions always appear in the chat and are answered by typing; the host judges the reply (only a plain yes or no counts). */
+export function chatApprovalAsker(s: ReplState): (question: string) => Promise<string> {
+  return s.chatApproval ?? chatAsker(s.term, (t) => say(s, t));
+}
+
 export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void> {
   const updating = updateModeNotice();
   if (updating) return say(s, updating);
@@ -803,17 +829,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
   // Without an explicit /allow or /mode the host applies the agent's own permission mode (ACS for a new agent).
   const hostArgs = chatHostArgs(s, prompt);
   if (planPreviewEnabled()) say(s, capabilityPlanText(s, d, prompt).text);
-  const approve = async (line: HostLine): Promise<boolean | "session"> => {
-    const cat = String(line.category ?? "");
-    const items: { label: string; value: boolean | "session" }[] = [
-      { label: "Decline", value: false },
-      { label: "Approve this once", value: true },
-    ];
-    // "For this session" is only offered when the only thing missing is a permission the agent may ask for.
-    if (String(line.reason ?? "").includes("not in this session's permissions")) items.push({ label: `Approve ${cat} for the rest of this session`, value: "session" });
-    const r = await pick(s.term, "Approve?", items);
-    return r ?? false;
-  };
+  const approve = approvalPicker(s);
   const question = async (line: HostLine): Promise<string[]> => {
     const opts = Array.isArray(line.options) ? (line.options as unknown[]).map(String) : [];
     const r = await pick(s.term, String(line.question ?? "Question"), opts.map((o) => ({ label: o, value: o })));
@@ -821,7 +837,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
   };
   const after = statusAfterSeconds(d.hostCall(["network", "show", ...cfg(s)]));
   const mon = monitorOf(s);
-  let out = await d.runSession({ hostArgs, json: false, yes: false, ask: approve, question, stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
+  let out = await d.runSession({ hostArgs, json: false, yes: false, ask: approve, question, chat: chatApprovalAsker(s), stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
   // A failure may come with a workaround (no plan, no streaming, try again). The person is asked; nothing is applied
   // on their behalf, and the choice lasts for this request only.
   const used: string[] = [];
@@ -835,7 +851,7 @@ export async function chat(s: ReplState, d: Deps, prompt: string): Promise<void>
     if (!picked) break;
     used.push(...picked.extra);
     args = nextArgs(args, picked, out.result);
-    out = await d.runSession({ hostArgs: args, json: false, yes: false, ask: approve, question, stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
+    out = await d.runSession({ hostArgs: args, json: false, yes: false, ask: approve, question, chat: chatApprovalAsker(s), stdout: s.out, stderr: s.err, statusAfter: after, monitor: mon, requestId: mon.newRequestId(), serve: d.serve?.(s) });
   }
   if (out.code !== 0 && out.code !== 3) say(s, `(exit status ${out.code})`);
   recordRun(s, out.result);
@@ -1498,6 +1514,12 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
   if (!line) return true;
   s.history.push(line);
   if (s.historyFile) appendHistory(s.historyFile, line, s.history);
+  if (line.startsWith("!")) {
+    // The explicit shell route: only a line that starts with "!" is ever a command. "!!text" falls through as an ordinary message.
+    if (await bangCommand(s, approvalPicker(s), line)) return true;
+    await chat(s, d, line.slice(1));
+    return true;
+  }
   if (!line.startsWith("/")) {
     const style = recognizeStyleRequest(line);
     if (style) {
@@ -1564,6 +1586,7 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/intent": resourceCommand(s, d, "intent", arg); break;
     case "/acs": case "/network": case "/limits": case "/features": case "/hooks": case "/sessions": case "/inspect": case "/recover": case "/config": case "/version": case "/storage": case "/doctor": case "/access": case "/trust": case "/preset": case "/help-files": case "/pending":
       cliCommand(s, cmd.slice(1), arg); break;
+    case "/terminal": await terminalCommand(s, approvalPicker(s), arg); break;
     case "/clear": s.term.write("\x1b[2J\x1b[H"); break;
     case "/exit": case "/quit": return false;
     default: say(s, `Unknown command ${cmd}. Type / to see the commands.`);
@@ -1577,6 +1600,7 @@ export async function repl(s: ReplState, d: Deps = realDeps): Promise<number> {
     return await replLoop(s, d);
   } finally {
     s.serveConn?.close();
+    s.terminal?.close(); // sessions still running are ended by the host; none outlives this CLI
   }
 }
 
@@ -1599,11 +1623,13 @@ async function replLoop(s: ReplState, d: Deps): Promise<number> {
       continue;
     }
     s.onBusy?.(true);
+    coordinatorOf(s).setBusy(true);
     try {
       if (!(await handleLine(s, d, r.text))) return 0;
     } catch (e) {
       say(s, renderCommandError(String(e instanceof Error ? e.message : String(e))));
     } finally {
+      coordinatorOf(s).setBusy(false);
       s.onBusy?.(false);
     }
   }

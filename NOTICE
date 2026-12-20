@@ -5,3 +5,8 @@ Copyright 2026 Nexdra contributors.
 Project repository: https://github.com/nnn308964-cpu/nexdra
 
 This project is distributed under the GNU General Public License v3.0. See LICENSE.
+
+Bundled assets that are not Nexdra code (protocols/sdk/web/):
+- IBM Plex Sans, IBM Plex Sans Arabic and IBM Plex Mono, copyright IBM Corp., distributed under the SIL Open Font License 1.1.
+  The licence texts are the fonts-OFL-*.txt files next to the font files. The fonts are used unmodified (WOFF2 files taken from the
+  @fontsource packages of the same names) and are not sold on their own.

@@ -87,6 +87,11 @@ export class Run {
     this.client.write({ v: 2, type: "approval_response", request_id: this.id, id: approvalId, approve, ...(scope ? { scope } : {}) });
   }
 
+  /** Relays the PERSON's typed words to a permission question asked in chat. The host alone decides whether they mean yes or no; nothing here does. */
+  reply(text: string, approvalId?: number): void {
+    this.client.write({ v: 2, type: "approval_reply", request_id: this.id, text, ...(approvalId === undefined ? {} : { id: approvalId }) });
+  }
+
   /** Relays the person's answer to a `question_request` (an empty list: nobody answered). */
   answer(questionId: number, answers: string[]): void {
     this.client.write({ v: 2, type: "question_response", request_id: this.id, id: questionId, answers });

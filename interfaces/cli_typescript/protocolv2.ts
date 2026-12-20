@@ -43,6 +43,11 @@ export function parseInbound(line: string): Inbound {
       if (!validRequestId(v.request_id)) throw new Error("invalid request_id");
       if (!isInt(v.id) || typeof v.approve !== "boolean") throw new Error("approval_response needs a numeric id and approve");
       return { type: "approval", request_id: v.request_id, approval_id: v.id, approve: v.approve, session: v.scope === "session" };
+    case "approval_reply":
+      if (!validRequestId(v.request_id)) throw new Error("invalid request_id");
+      if (typeof v.text !== "string" || Buffer.byteLength(v.text) > 4096) throw new Error("approval_reply needs text of at most 4096 bytes");
+      if (v.id !== undefined && !isInt(v.id)) throw new Error("approval_reply id must be a number");
+      return { type: "reply", request_id: v.request_id, approval_id: v.id === undefined ? null : v.id, text: v.text };
     case "question_response": {
       if (!validRequestId(v.request_id)) throw new Error("invalid request_id");
       if (!isInt(v.id) || !Array.isArray(v.answers)) throw new Error("question_response needs a numeric id and answers");
@@ -64,4 +69,6 @@ export function parseInbound(line: string): Inbound {
 export const requestLine = (id: string, args: string[]): string => JSON.stringify({ v: 2, type: "request", id, args });
 export const cancelLine = (targetId: string): string => JSON.stringify({ v: 2, type: "cancel", target_id: targetId });
 export const approvalLine = (requestId: string, id: number, approve: boolean, session = false): string => JSON.stringify({ v: 2, type: "approval_response", request_id: requestId, id, approve, ...(session ? { scope: "session" } : {}) });
+/** The person's typed answer to a question asked in chat. The host alone decides whether the words mean yes or no. */
+export const replyLine = (requestId: string, text: string, id?: number): string => JSON.stringify({ v: 2, type: "approval_reply", request_id: requestId, text, ...(id === undefined ? {} : { id }) });
 export const questionLine = (requestId: string, id: number, answers: string[]): string => JSON.stringify({ v: 2, type: "question_response", request_id: requestId, id, answers });

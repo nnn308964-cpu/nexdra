@@ -63,6 +63,8 @@ pub trait Ui: Send + Sync {
     fn ask_question(&self, _question: &str, _options: &[String], _multi: bool) -> Option<Vec<String>> {
         None
     }
+    /// Lets the interface have typed answers to permission questions read by the model (see `reply_judge`). Default: nothing.
+    fn set_reply_judge(&self, _judge: nexdra_kernel::pending::ReplyJudge) {}
     fn cancelled(&self) -> bool;
 }
 
@@ -134,6 +136,9 @@ pub struct RunOptions {
     /// Categories the person delegated for this session (`--delegate READ,WRITE,...`): approvals for them inside the workspace are given
     /// automatically and logged. Only Read, Write, Delete and Execute can be delegated; the rest always ask. Never set by a tool.
     pub delegated: Vec<Category>,
+    /// Managed Terminal mode (`nexdra-host terminal`): after the tools are registered the host serves the person's own commands through
+    /// them instead of running the agent. Same engine, rules and approvals; no model is loaded.
+    pub terminal: Option<Arc<crate::terminal::TermChannel>>,
 }
 
 fn ev(bus: &EventBus, t: &str, p: Value) {
@@ -192,6 +197,13 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
 
     let bus = Arc::new(EventBus::new());
     sd.log.attach(&bus);
+    {
+        // Enforcement transitions (ESM) become ordinary events in this run's log.
+        let b = bus.clone();
+        nexdra_kernel::enforcement::global().set_sink(Arc::new(move |e| {
+            let _ = b.publish(e);
+        }));
+    }
     {
         let ui = ui.clone();
         bus.subscribe(
@@ -291,6 +303,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     engine.set_rules(loaded.set, o.rules_relax)?;
     engine.exempt_from_rules("host");
     engine.watch_rules(&rules_dir);
+    engine.watch_lockdown(&state_dir);
     // ACS: which permission system is the source of authorization for this agent (flag > stored > new-agent default).
     if !acs::valid_profile_name(&o.agent_profile) {
         return Err(format!("invalid agent name '{}'", o.agent_profile));
@@ -551,12 +564,42 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         }
     }
     {
+        // Workspace OS: projects, objects and relationships (docs/WORKSPACE_OS_AUDIT.md). Like memory, failure to open it never stops a session.
+        let wdir = state_dir.join("workspace-os");
+        let opened = if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
+        match opened.map_err(|e| e.to_string()).and_then(|w| nexdra_workspace::tool::register(&exec, w)) {
+            Ok(_) => {}
+            Err(e) => eprintln!("[workspace] workspace tool unavailable: {}", e),
+        }
+    }
+    {
         let ui = ui.clone();
         nexdra_dev_tools::extras::register_notify(&exec, Arc::new(move |t, b| ui.notify(t, b)))?;
     }
     {
         let ui = ui.clone();
         nexdra_dev_tools::extras::register_ask_user(&exec, Arc::new(move |q, o, m| ui.ask_question(q, o, m)))?;
+    }
+    if let Some(chan) = o.terminal.clone() {
+        // Managed Terminal: the person's commands run through the same Executor, so the permission engine decides every one of them.
+        let helper = o.repo_root.join("capabilities/dev_tools/pty_helper.py");
+        let pty = nexdra_dev_tools::pty::register(&exec, std::path::Path::new(&o.python), &helper)?;
+        crate::terminal::note_pty(&pty);
+        {
+            use nexdra_kernel::capability::{self, Level, Record, Status};
+            let rec = match &pty {
+                Ok(ev) => Record::new("terminal.pty", Status::Partial, Level::Probed, &format!("{}; experimental: tested on Linux only", ev), 1, 3600),
+                Err(why) => Record::new("terminal.pty", Status::Unsupported, Level::Probed, why, 1, 3600),
+            };
+            if let Ok(r) = rec {
+                capability::global().put(r);
+            }
+        }
+        let principal = Arc::new(Principal::root("agent", &o.categories, std::slice::from_ref(&workspace), std::slice::from_ref(&workspace))?.with_requestable(&o.requestable));
+        engine.acs_start(&o.agent_profile, &session, &acs_res.settings, permission_mode, &principal);
+        engine.watch_acs(&rules_dir, &o.agent_profile, permission_mode);
+        let served = crate::terminal::serve(chan, exec.clone(), principal, std::io::BufReader::new(std::io::stdin()))?;
+        return Ok(Value::obj().with("type", Value::str("terminal_closed")).with("lines", Value::Num(served.lines as f64)));
     }
     exec.register(Arc::new(TodoWriteTool::new(TodoStore::new())))?;
     // File changes made by the Write tool are journaled so they can be rolled back (`nexdra rollback`).
@@ -692,6 +735,9 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         }
     };
 
+    if crate::model_assist::reply_judge_enabled() {
+        ui.set_reply_judge(crate::reply_judge::model_judge(model.clone()));
+    }
     let task_manager = Arc::new(TaskManager::new(bus.clone(), TaskLimits::default()));
     // Checkpoints belong to the conversation, not to the (new each time) session id.
     let checkpoint_key = conversation_id.clone().unwrap_or_else(|| session.clone()).replace(['/', '\\'], "_");
@@ -863,6 +909,14 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         task_tool.enable_child_ranking(ranking);
         if ranking {
             cat.set_ranker(Some(nexdra_agent_loop::ranker::model_ranker(model.clone(), Arc::downgrade(&cat), bus.clone(), Default::default())));
+        }
+        // What was learned about capabilities is kept between runs (a week of freshness); a damaged file is reported, not reset.
+        match nexdra_tool_runtime::knowledge::Knowledge::open(state_dir.join("capability-knowledge.json"), 7 * 24 * 3600) {
+            Ok(k) => {
+                cat.set_knowledge(Some(Arc::new(k)));
+                cat.learn(nexdra_kernel::capability::now());
+            }
+            Err(e) => warn(&ui, &format!("capability knowledge is off for this run: {}", e)),
         }
         exec.register(discover)?;
         Some(cat)

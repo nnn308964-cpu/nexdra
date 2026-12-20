@@ -106,6 +106,10 @@ export function createConnect(deps) {
 }
 
 // ---------- attachments: text files only, saved by the bridge exactly as sent ----------
+/** Longer text than this is sent as an attached file instead of message text (1,000 characters, the same as the terminal's default in attachments.ts). */
+export const LONG_TEXT_CHARS = 1000;
+export const isLongText = (t) => String(t).length > LONG_TEXT_CHARS;
+
 export function createAttachments(deps) {
   const { api, L, onChange } = deps;
   const items = []; // {name, filename, chars, bytes, reference}
@@ -122,6 +126,14 @@ export function createAttachments(deps) {
     }
     onChange();
   }
+  let seq = 0;
+  /** Attach text as a file (pasted or typed text that is too long for the message). Returns the stored file name, or "" on failure. */
+  async function addText(text, base = "pasted-text") {
+    const before = items.length; await add([new File([text], `${base}-${++seq}.txt`, { type: "text/plain" })]);
+    if (items.length <= before) return "";
+    const it = items[items.length - 1]; it.filename = it.name; onChange(); // show the stored name (pasted-content-001.txt), the one the agent will read
+    return it.name;
+  }
   const remove = (name) => { const i = items.findIndex((x) => x.name === name); if (i >= 0) items.splice(i, 1); onChange(); };
   /** The message to send and the attachment names, then forgets them (the files stay in the state folder, like the terminal's). */
   function take(prompt) { const names = items.map((i) => i.name); const refs = items.map((i) => i.reference); items.length = 0; onChange(); return { prompt: refs.length ? prompt + "\n\n" + refs.join("\n") : prompt, names }; }
@@ -129,5 +141,5 @@ export function createAttachments(deps) {
     return items.map((i) => el("span", { class: "chip att", title: i.filename }, icon("files", 13), el("span", { class: "nm", text: i.filename }), el("span", { class: "sz", text: fmtBytes(i.bytes) }),
       el("button", { type: "button", class: "chip-x", "aria-label": L("attRemove", { f: i.filename }), onclick: () => remove(i.name) }, icon("close", 12))));
   }
-  return { add, take, chips, get count() { return items.length; }, clear() { items.length = 0; onChange(); } };
+  return { add, addText, take, chips, get count() { return items.length; }, clear() { items.length = 0; onChange(); } };
 }

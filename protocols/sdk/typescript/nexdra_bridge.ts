@@ -225,7 +225,14 @@ export class Bridge {
           const b = await this.body(req);
           if (parts[3] === "cancel") return e.run.cancel(), this.send(res, 202, { ok: true });
           if (parts[3] === "approval") {
-            if (!Number.isInteger(b.id) || typeof b.approve !== "boolean") return this.send(res, 400, { error: "approval needs an integer id and approve true or false" });
+            // Chat approval: the person's own words, judged by the host. (The id of the question is optional: with one question open it is implied.)
+            if (typeof b.text === "string") {
+              if (Buffer.byteLength(b.text) > 4096) return this.send(res, 400, { error: "the reply is too long" });
+              if (b.id !== undefined && !Number.isInteger(b.id)) return this.send(res, 400, { error: "id must be an integer" });
+              e.run.reply(b.text, b.id as number | undefined);
+              return this.send(res, 202, { ok: true });
+            }
+            if (!Number.isInteger(b.id) || typeof b.approve !== "boolean") return this.send(res, 400, { error: "approval needs the person's words as text, or an integer id and approve true or false" });
             e.run.approve(b.id as number, b.approve, b.scope === "session" ? "session" : undefined);
             return this.send(res, 202, { ok: true });
           }
@@ -290,7 +297,7 @@ export class Bridge {
     if (!this.o.admin) return this.send(res, 404, { error: "host commands are not enabled on this bridge" });
     const getOnly = ["providers", "secrets", "memory/status"].includes(route);
     if (getOnly !== (req.method === "GET")) return this.send(res, 405, { error: getOnly ? "use GET" : "use POST" });
-    const call = settingsCall(route, getOnly ? {} : await this.body(req, route === "memory/import" ? Infinity : MAX_BODY));
+    const call = settingsCall(route, getOnly ? {} : await this.body(req, route === "memory/import" ? Infinity : route === "wos" ? 2_000_000 : MAX_BODY));
     if ("error" in call) return this.send(res, 400, { error: call.error });
     let args = call.args, dir = "";
     if (call.file !== undefined) { // a memory import: the host reads a file, so give it a private temporary one for the duration of the call
@@ -418,6 +425,7 @@ export class Bridge {
       if (!e) return out({ type: "error", error: "unknown request id" });
       if (b.type === "subscribe") return follow(b.request as string, Number.isInteger(b.after) ? (b.after as number) : 0);
       if (b.type === "cancel") return e.run.cancel();
+      if (b.type === "approval" && typeof b.text === "string" && Buffer.byteLength(b.text) <= 4096 && (b.id === undefined || Number.isInteger(b.id))) return e.run.reply(b.text, b.id as number | undefined);
       if (b.type === "approval" && Number.isInteger(b.id) && typeof b.approve === "boolean") return e.run.approve(b.id as number, b.approve, b.scope === "session" ? "session" : undefined);
       if (b.type === "answer" && Number.isInteger(b.id) && Array.isArray(b.answers) && b.answers.every((a) => typeof a === "string")) return e.run.answer(b.id as number, b.answers as string[]);
       out({ type: "error", error: "unknown or malformed message" });

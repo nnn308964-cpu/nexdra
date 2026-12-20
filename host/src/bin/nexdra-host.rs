@@ -17,6 +17,7 @@ use nexdra_request_runtime::scheduler::{Pool, Scheduler};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use nexdra_host::conversational::{Conversational, Settle};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -42,6 +43,7 @@ const JOURNAL_KEEP_FINISHED: usize = 500;
 
 type Questions = Arc<Mutex<HashMap<String, Sender<(i64, Vec<String>)>>>>;
 type Approvals = Arc<Mutex<HashMap<String, Sender<(i64, ApprovalScope)>>>>;
+type Convs = Arc<Mutex<HashMap<String, Arc<Conversational>>>>;
 
 fn out(v: &Value) {
     let stdout = std::io::stdout();
@@ -58,10 +60,13 @@ struct StdioUi {
     cancel: Arc<AtomicBool>,
     ask_lock: Mutex<()>,
     next: Mutex<u64>,
+    conv: Arc<Conversational>,
 }
 
 impl StdioUi {
-    fn start(timeout: Duration) -> Arc<StdioUi> {
+    fn start(timeout: Duration, state: Option<PathBuf>) -> Arc<StdioUi> {
+        let conv = Arc::new(Conversational::new(state, "stdio"));
+        let conv_r = conv.clone();
         let (tx, rx) = channel();
         let (atx, arx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -74,15 +79,23 @@ impl StdioUi {
                 match v.get("type").and_then(|t| t.as_str()) {
                     Some("approval_response") => {
                         let yes = v.get("approve").and_then(|a| a.as_bool()).unwrap_or(false);
-                        let scope = if !yes {
-                            ApprovalScope::Deny
-                        } else if v.get("scope").and_then(|s| s.as_str()) == Some("session") {
-                            ApprovalScope::Session
-                        } else {
-                            ApprovalScope::Once
-                        };
                         let id = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64);
+                        // The card's buttons settle the same pending record as a typed reply.
+                        let scope = match id {
+                            Some(n) => conv_r.card(n, yes, v.get("scope").and_then(|s| s.as_str()) == Some("session")),
+                            None => ApprovalScope::Deny,
+                        };
                         let _ = tx.send((id, scope));
+                    }
+                    Some("approval_reply") => {
+                        let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                        let named = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64);
+                        match conv_r.typed(named, text) {
+                            Settle::Answer(n, scope) => {
+                                let _ = tx.send((Some(n), scope));
+                            }
+                            Settle::Notice(m) => out(&Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str(&m))),
+                        }
                     }
                     Some("question_response") => {
                         let id = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64).unwrap_or(0);
@@ -95,13 +108,16 @@ impl StdioUi {
             }
             // stdin closed: nobody can answer approvals any more (the sender drops, recv fails -> decline)
         });
-        Arc::new(StdioUi { rx: Mutex::new(rx), answers: Mutex::new(arx), timeout, cancel, ask_lock: Mutex::new(()), next: Mutex::new(0) })
+        Arc::new(StdioUi { rx: Mutex::new(rx), answers: Mutex::new(arx), timeout, cancel, ask_lock: Mutex::new(()), next: Mutex::new(0), conv })
     }
 }
 
 impl Ui for StdioUi {
     fn emit(&self, v: Value) {
         out(&v);
+    }
+    fn set_reply_judge(&self, judge: nexdra_kernel::pending::ReplyJudge) {
+        self.conv.set_judge(Some(judge));
     }
     fn approve(&self, a: &ApprovalAsk) -> bool {
         self.approve_scope(a) != ApprovalScope::Deny
@@ -113,6 +129,7 @@ impl Ui for StdioUi {
             *n += 1;
             *n
         };
+        let (question, pending) = self.conv.ask(id, a);
         out(&Value::obj()
             .with("type", Value::str("approval_request"))
             .with("id", Value::Num(id as f64))
@@ -120,7 +137,9 @@ impl Ui for StdioUi {
             .with("category", Value::str(&a.category))
             .with("target", Value::str(&a.target))
             .with("reason", Value::str(&a.reason))
-            .with("risk", Value::str(&a.risk)));
+            .with("risk", Value::str(&a.risk))
+            .with("question", Value::str(&question))
+            .with("pending_request_id", Value::str(&pending.id)));
         let rx = self.rx.lock().unwrap_or_else(|e| e.into_inner());
         // Poll so that a cancel (or closed stdin) ends the wait instead of blocking for the full timeout.
         // An answer counts only if it names this request's id: each request is a one-time token, so a late or
@@ -128,15 +147,20 @@ impl Ui for StdioUi {
         let deadline = std::time::Instant::now() + self.timeout;
         while std::time::Instant::now() < deadline {
             if self.cancel.load(Ordering::SeqCst) {
+                self.conv.lapse(id, "the request was cancelled while the question was open");
                 return ApprovalScope::Deny;
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok((Some(got), scope)) if got == id => return scope,
                 Ok(_) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => return ApprovalScope::Deny,
+                Err(_) => {
+                    self.conv.lapse(id, "input closed while the question was open");
+                    return ApprovalScope::Deny;
+                }
             }
         }
+        self.conv.lapse(id, "no reply in time");
         out(&Value::obj()
             .with("type", Value::str("approval_expired"))
             .with("id", Value::Num(id as f64))
@@ -188,11 +212,15 @@ struct ServeUi {
     timeout: Duration,
     cancel: Arc<AtomicBool>,
     next: Mutex<i64>,
+    conv: Arc<Conversational>,
 }
 
 impl Ui for ServeUi {
     fn emit(&self, v: Value) {
         out(&tag(v, &self.request_id));
+    }
+    fn set_reply_judge(&self, judge: nexdra_kernel::pending::ReplyJudge) {
+        self.conv.set_judge(Some(judge));
     }
     fn approve(&self, a: &ApprovalAsk) -> bool {
         self.approve_scope(a) != ApprovalScope::Deny
@@ -203,8 +231,11 @@ impl Ui for ServeUi {
             *n += 1;
             *n
         };
+        let (question, pending) = self.conv.ask(id as u64, a);
         self.emit(
             Value::obj()
+                .with("question", Value::str(&question))
+                .with("pending_request_id", Value::str(&pending.id))
                 .with("type", Value::str("approval_request"))
                 .with("id", Value::Num(id as f64))
                 .with("principal", Value::str(&a.principal))
@@ -217,15 +248,20 @@ impl Ui for ServeUi {
         let deadline = std::time::Instant::now() + self.timeout;
         while std::time::Instant::now() < deadline {
             if self.cancel.load(Ordering::SeqCst) {
+                self.conv.lapse(id as u64, "the request was cancelled while the question was open");
                 return ApprovalScope::Deny;
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok((got, scope)) if got == id => return scope,
                 Ok(_) => continue, // an answer to another approval: one-time tokens, never reused
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => return ApprovalScope::Deny,
+                Err(_) => {
+                    self.conv.lapse(id as u64, "input closed while the question was open");
+                    return ApprovalScope::Deny;
+                }
             }
         }
+        self.conv.lapse(id as u64, "no reply in time");
         self.emit(Value::obj().with("type", Value::str("approval_expired")).with("id", Value::Num(id as f64)));
         ApprovalScope::Deny
     }
@@ -334,6 +370,7 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
     let mux = Arc::new(Mux::new(window));
     let cancels = Arc::new(CancelRegistry::new());
     let approvals: Approvals = Arc::new(Mutex::new(HashMap::new()));
+    let convs: Convs = Arc::new(Mutex::new(HashMap::new()));
     let questions: Questions = Arc::new(Mutex::new(HashMap::new()));
     let timeout = Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300));
     let stdin = std::io::stdin();
@@ -385,15 +422,32 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                     out(&tag(Value::obj().with("type", Value::str("stale")).with("note", Value::str("no such request in flight; the answer was dropped")), &request_id));
                     continue;
                 }
-                let scope = if !approve {
-                    ApprovalScope::Deny
-                } else if session {
-                    ApprovalScope::Session
-                } else {
-                    ApprovalScope::Once
+                // The card's buttons settle the same pending record as a typed reply.
+                let conv = convs.lock().unwrap().get(&request_id).cloned();
+                let scope = match conv {
+                    Some(c) if approval_id >= 0 => c.card(approval_id as u64, approve, session),
+                    _ if !approve => ApprovalScope::Deny,
+                    _ if session => ApprovalScope::Session,
+                    _ => ApprovalScope::Once,
                 };
                 if let Some(tx) = approvals.lock().unwrap().get(&request_id) {
                     let _ = tx.send((approval_id, scope));
+                }
+            }
+            Inbound::Reply { request_id, approval_id, text } => {
+                if mux.check(&request_id) == Delivery::Stale {
+                    out(&tag(Value::obj().with("type", Value::str("stale")).with("note", Value::str("no such request in flight; the reply was dropped")), &request_id));
+                    continue;
+                }
+                let conv = convs.lock().unwrap().get(&request_id).cloned();
+                match conv.map(|c| c.typed(approval_id.filter(|i| *i >= 0).map(|i| i as u64), &text)) {
+                    Some(Settle::Answer(n, scope)) => {
+                        if let Some(tx) = approvals.lock().unwrap().get(&request_id) {
+                            let _ = tx.send((n as i64, scope));
+                        }
+                    }
+                    Some(Settle::Notice(m)) => out(&tag(Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str(&m)), &request_id)),
+                    None => out(&tag(Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str("No question is waiting for an answer, so nothing was approved.")), &request_id)),
                 }
             }
             Inbound::Request { id, args: rargs } => {
@@ -453,9 +507,11 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                 approvals.lock().unwrap().insert(id.clone(), tx);
                 let (qtx, qrx) = channel();
                 questions.lock().unwrap().insert(id.clone(), qtx);
-                let ui = Arc::new(ServeUi { request_id: id.clone(), rx: Mutex::new(rx), answers: Mutex::new(qrx), timeout, cancel: token, next: Mutex::new(0) });
+                let conv = Arc::new(Conversational::new(None, "serve"));
+                convs.lock().unwrap().insert(id.clone(), conv.clone());
+                let ui = Arc::new(ServeUi { request_id: id.clone(), rx: Mutex::new(rx), answers: Mutex::new(qrx), timeout, cancel: token, next: Mutex::new(0), conv });
                 out(&tag(Value::obj().with("type", Value::str("accepted")), &id));
-                let (mux2, cancels2, approvals2, questions2, id2, j2, tok2) = (mux.clone(), cancels.clone(), approvals.clone(), questions.clone(), id.clone(), journal.clone(), ui.cancel.clone());
+                let (mux2, cancels2, approvals2, questions2, id2, j2, tok2, convs2) = (mux.clone(), cancels.clone(), approvals.clone(), questions.clone(), id.clone(), journal.clone(), ui.cancel.clone(), convs.clone());
                 let job = move || {
                     for (a, b) in [(RS::Accepted, RS::Understanding), (RS::Understanding, RS::Planning), (RS::Planning, RS::Ready), (RS::Ready, RS::Running)] {
                         let _ = j2.transition(&id2, a, b);
@@ -477,6 +533,7 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                     // Unregister first: once `request_done` is on the wire, a cancel for this id must already be "stale".
                     cancels2.finish(&id2);
                     approvals2.lock().unwrap().remove(&id2);
+                    convs2.lock().unwrap().remove(&id2);
                     questions2.lock().unwrap().remove(&id2);
                     out(&tag(Value::obj().with("type", Value::str("request_done")), &id2));
                     mux2.end(&id2);
@@ -664,6 +721,7 @@ fn run_options_with(args: &Args, state: PathBuf, prompt_override: Option<&str>) 
         session_rules: args.all("session-rule"),
         allow_system_edit: nexdra_host::system_files::edit_allowed(args.flag("allow-system-edit"), std::env::var("NEXDRA_ALLOW_SYSTEM_EDIT").ok().as_deref()),
         attachments: args.get("attachments").map(|s| s.split(',').filter(|n| !n.is_empty()).map(String::from).collect()).unwrap_or_default(),
+        terminal: None,
     };
     Ok(opts)
 }
@@ -698,6 +756,7 @@ fn real_main() -> Result<(), String> {
             | "help-files"
             | "pending"
             | "create"
+            | "lockdown"
     ) || (cmd == "models" && argv.get(1).map(|a| !a.starts_with("--")).unwrap_or(false));
     let sub = if has_sub { argv.get(1).map(|s| s.as_str()).unwrap_or("") } else { "" };
     // `memory <sub> [words...] [--options]` and `thinking <sub> [--options]`: words before the first option are the query / id.
@@ -1025,6 +1084,90 @@ fn real_main() -> Result<(), String> {
                 other => Err(format!("unknown toolmem command '{}': use clear", other)),
             }
         }
+        "wos" => {
+            // Workspace OS for the person (the web interface): ONE JSON request on stdin, run as the person (not as the model). The
+            // bridge has already authenticated the request; the model's own access goes through the `workspace` tool and the permission engine.
+            use std::io::Read;
+            let mut text = String::new();
+            std::io::stdin().lock().take(2 * 1024 * 1024 + 1).read_to_string(&mut text).map_err(|e| format!("reading the request: {}", e))?;
+            if text.len() > 2 * 1024 * 1024 {
+                return Err("the request is larger than 2 MiB".into());
+            }
+            let input = nexdra_kernel::json::parse(&text).map_err(|e| format!("the request is not JSON: {:?}", e))?;
+            let wdir = state.join("workspace-os");
+            let ws = if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) }.map_err(|e| e.to_string())?;
+            let tool = nexdra_workspace::tool::WorkspaceTool::new(ws);
+            let o = tool.run_as_person(&input).map_err(|e| e.to_string())?;
+            out(&Value::obj().with("type", Value::str("wos")).with("output", o));
+            Ok(())
+        }
+        "wos-serve" => {
+            // Lets another of the person's devices sync with this workspace. Runs until stopped (Ctrl-C). Every message is signed and
+            // encrypted with the shared secret; an address outside this computer is only as safe as that secret and the network path.
+            let wdir = state.join("workspace-os");
+            let ws = if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) }.map_err(|e| e.to_string())?;
+            let secret = nexdra_workspace::net::secret_load(&wdir).map_err(|e| format!("{} (create one in the Workspace window, Sync tab)", e))?;
+            let bind = args.get("bind").unwrap_or("127.0.0.1:7788").to_string();
+            let srv = nexdra_workspace::net::SyncServer::start(std::sync::Arc::new(ws), &bind, secret).map_err(|e| e.to_string())?;
+            out(&Value::obj().with("type", Value::str("wos-serve")).with("address", Value::str(&srv.addr().to_string())).with("encrypted", Value::Bool(true)).with("note", Value::str("listening; press Ctrl-C to stop")));
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        }
+        "recommend" => {
+            // Suggestions from a catalogue FILE (no network here): `recommend --file catalog.json --query "work with issues"`. Installs nothing.
+            let file = args.get("file").ok_or("--file is required (a catalogue JSON document)")?;
+            let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {}", file, e))?;
+            let ing = nexdra_tool_runtime::ingest::parse(&text)?;
+            let rejected = Value::Arr(ing.rejected.iter().map(|r| Value::str(r)).collect());
+            let src = nexdra_tool_runtime::ingest::RecommendationSource { ingested: ing, installed: vec![] };
+            let hits = src.recommend(args.get("query").unwrap_or(""), 5);
+            let rows: Vec<Value> = hits.iter().map(|d| Value::obj().with("id", Value::str(&d.id)).with("name", Value::str(&d.name)).with("summary", Value::str(&d.summary))).collect();
+            out(&Value::obj().with("type", Value::str("recommend")).with("results", Value::Arr(rows)).with("rejected", rejected).with("installs_nothing", Value::Bool(true)));
+            Ok(())
+        }
+        "lockdown" => {
+            // Emergency Lockdown (person-only: a command, never a chat operation). While the file exists every running host refuses everything but reading.
+            let f = state.join(nexdra_kernel::permissions::LOCKDOWN_FILE);
+            let mut audited = true;
+            match sub {
+                "on" => {
+                    std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
+                    std::fs::write(&f, b"on\n").map_err(|e| format!("could not switch lockdown on: {}", e))?;
+                    audited = nexdra_kernel::acs::audit(&state, "lockdown.on", "all", "person switched Emergency Lockdown on", "person").is_ok();
+                }
+                "off" => {
+                    match std::fs::remove_file(&f) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(format!("could not switch lockdown off: {}", e)),
+                    }
+                    audited = nexdra_kernel::acs::audit(&state, "lockdown.off", "all", "person switched Emergency Lockdown off", "person").is_ok();
+                }
+                "status" | "" => {}
+                other => return Err(format!("unknown lockdown command '{}': use on, off or status", other)),
+            }
+            out(&Value::obj().with("type", Value::str("lockdown")).with("on", Value::Bool(f.exists())).with("audited", Value::Bool(audited)));
+            Ok(())
+        }
+        "wos-join" => {
+            // First sync of a new device: needs only the other device's address and the shared secret (from its Sync tab).
+            let wdir = state.join("workspace-os");
+            let addr = args.get("address").ok_or("--address is required (host:port of the device running wos-serve)")?;
+            // The secret is read from the environment (NEXDRA_SYNC_SECRET) or one line of stdin, never from an argument: arguments are
+            // visible to other programs and kept in shell history.
+            let secret = match std::env::var("NEXDRA_SYNC_SECRET") {
+                Ok(s) if !s.trim().is_empty() => s,
+                _ => {
+                    let mut l = String::new();
+                    std::io::stdin().read_line(&mut l).map_err(|e| format!("reading the secret: {}", e))?;
+                    l
+                }
+            };
+            let (ws, rep) = nexdra_workspace::net::join(&wdir, addr, secret.trim(), "this device", std::env::consts::OS).map_err(|e| e.to_string())?;
+            out(&Value::obj().with("type", Value::str("wos-join")).with("workspace_id", Value::str(&ws.id)).with("sync", rep.to_value()));
+            Ok(())
+        }
         "usermem" => {
             let g = |k: &str| args.get(k).map(String::from);
             let input =
@@ -1336,6 +1479,64 @@ fn real_main() -> Result<(), String> {
             out(&nexdra_host::doctor::to_value(&nexdra_host::doctor::run(&state, args.get("config"), std::time::SystemTime::now())));
             Ok(())
         }
+        "operations" => {
+            // The operation registry (CHC spec 7.1): every state-changing thing conversation can ask for, how it is authorized, and whether it is built.
+            let ops: Vec<Value> = nexdra_kernel::operations::REGISTRY.iter().map(|o| o.to_value()).collect();
+            out(&Value::obj().with("type", Value::str("operations")).with("operations", Value::Arr(ops)).with("note", Value::str("implemented=false entries are refused honestly; nothing here grants authority")));
+            Ok(())
+        }
+        "capabilities" => {
+            // Local, no model: what this machine can do, with the evidence for each answer (PCC), and the state of each security control (ESM).
+            // Checks run now; nothing here is a stored claim. `--probe` is accepted for clarity: probing is what this command does.
+            use nexdra_kernel::capability::{self, Level, Record, Status};
+            let reg = capability::global();
+            reg.register_probe("sandbox.shell", Box::new(nexdra_builtin_tools::sandbox::capability_record));
+            let python = nexdra_host::pyfind::find_python(args.get("python"));
+            let helper = args.get("repo-root").map(PathBuf::from).or_else(find_repo_root).ok_or("cannot locate the Nexdra installation (set NEXDRA_HOME or --repo-root)")?.join("capabilities/dev_tools/pty_helper.py");
+            reg.register_probe(
+                "terminal.pty",
+                Box::new(move || match nexdra_dev_tools::pty::detect(std::path::Path::new(&python), &helper) {
+                    Ok((_, ev)) => Record::new("terminal.pty", Status::Partial, Level::Probed, &format!("{}; experimental: tested on Linux only", ev), 1, 3600),
+                    Err(why) => Record::new("terminal.pty", Status::Unsupported, Level::Probed, &why, 1, 3600),
+                }
+                .unwrap_or_else(|e| Record::unknown("terminal.pty", &e))),
+            );
+            reg.register_probe(
+                "platform.android",
+                Box::new(|| {
+                    // Termux is detected from what it really sets: its PREFIX and its data folder. Nothing is assumed from the OS name alone.
+                    let prefix = std::env::var("PREFIX").unwrap_or_default();
+                    let termux = prefix.contains("com.termux") || std::path::Path::new("/data/data/com.termux").exists();
+                    if termux {
+                        Record::new("platform.android", Status::Available, Level::Observed, &format!("Termux detected (PREFIX={}); /bin/sh and /tmp may not exist here, so Nexdra looks for the shell on PREFIX and PATH; Termux was NOT tested by the Nexdra developers", prefix), 1, 0)
+                    } else {
+                        Record::new("platform.android", Status::Unsupported, Level::Observed, "not running in Termux", 1, 0)
+                    }
+                    .unwrap_or_else(|e| Record::unknown("platform.android", &e))
+                }),
+            );
+            reg.register_probe(
+                "process.group",
+                Box::new(|| {
+                    let ok = std::process::Command::new("sh").args(["-c", "kill -0 $$"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+                    if cfg!(unix) && ok {
+                        Record::new("process.group", Status::Available, Level::Probed, "started `sh` and signalled it; command trees are stopped by process group", 1, 3600)
+                    } else {
+                        Record::new("process.group", Status::Unsupported, Level::Probed, "no POSIX process groups here; stopping a command may leave what it started running", 1, 3600)
+                    }
+                    .unwrap_or_else(|e| Record::unknown("process.group", &e))
+                }),
+            );
+            let now = capability::now();
+            let records: Vec<_> = reg.refresh_all();
+            out(&Value::obj()
+                .with("type", Value::str("capabilities"))
+                .with("platform", Value::str(&format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)))
+                .with("capabilities", Value::Arr(records.iter().map(|r| r.to_value(now)).collect()))
+                .with("enforcement", nexdra_kernel::enforcement::global().to_value())
+                .with("note", Value::str("a declaration is not evidence: AVAILABLE and PARTIAL are shown only with a check that ran here; an old answer reads as UNKNOWN")));
+            Ok(())
+        }
         "sandbox" => {
             // Local, no model: whether the optional Bubblewrap sandbox for the sh Shell tool is on and usable (see capabilities/builtin_tools/src/sandbox.rs).
             out(&nexdra_builtin_tools::sandbox::status_value());
@@ -1475,13 +1676,26 @@ fn real_main() -> Result<(), String> {
         }
         "run" => {
             apply_model_assist_flags(&args);
-            let opts = run_options(&args, state)?;
-            let ui = StdioUi::start(Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300)));
+            let opts = run_options(&args, state.clone())?;
+            let ui = StdioUi::start(Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300)), Some(state.join("conversation")));
             let result = run_session(opts, ui)?;
             out(&result);
             Ok(())
         }
         "serve" => serve(&args, state),
+        "terminal" => {
+            // Its own state folder (own lock, audit and artifacts): sessions stay alive while chat requests run in the main one.
+            let tstate = state.join("terminal");
+            std::fs::create_dir_all(&tstate).map_err(|e| format!("terminal state folder: {}", e))?;
+            let mut a2 = args;
+            a2.kv.push(("prompt".to_string(), "terminal".to_string()));
+            let mut opts = run_options(&a2, tstate)?;
+            let chan = nexdra_host::terminal::TermChannel::new(Duration::from_secs(a2.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300)));
+            opts.terminal = Some(chan.clone());
+            let result = run_session(opts, Arc::new(nexdra_host::terminal::TerminalUi(chan)))?;
+            out(&result);
+            Ok(())
+        }
         other => Err(format!("unknown command '{}'", other)),
     }
 }

@@ -75,6 +75,7 @@ dependencies = [
  "nexdra-state",
  "nexdra-tool-runtime",
  "nexdra-uire",
+ "nexdra-workspace",
 ]
 
 [[package]]
@@ -144,4 +145,13 @@ name = "nexdra-uire"
 version = "0.20.0"
 dependencies = [
  "nexdra-kernel",
+]
+
+[[package]]
+name = "nexdra-workspace"
+version = "0.20.0"
+dependencies = [
+ "nexdra-kernel",
+ "nexdra-memory",
+ "nexdra-tool-runtime",
 ]

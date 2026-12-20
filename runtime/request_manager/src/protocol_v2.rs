@@ -46,6 +46,13 @@ pub enum Inbound {
         question_id: i64,
         answers: Vec<String>,
     },
+    /// The person's typed answer to a question asked in conversation (`approval_request` carries the question text). Only the host
+    /// decides whether the words count as yes or no; the sender never says "approved".
+    Reply {
+        request_id: String,
+        approval_id: Option<i64>,
+        text: String,
+    },
     Shutdown,
 }
 
@@ -97,6 +104,17 @@ pub fn parse_inbound(line: &str) -> Result<Inbound, String> {
             let id = v.get("id").and_then(|x| x.as_i64()).ok_or("approval_response needs a numeric id")?;
             let approve = v.get("approve").and_then(|x| x.as_bool()).ok_or("approval_response needs approve")?;
             Ok(Inbound::Approval { request_id: r, approval_id: id, approve, session: v.get("scope").and_then(|x| x.as_str()) == Some("session") })
+        }
+        Some("approval_reply") => {
+            let r = s("request_id").ok_or("approval_reply needs request_id")?;
+            if !valid_request_id(&r) {
+                return Err("invalid request_id".into());
+            }
+            let text = s("text").ok_or("approval_reply needs text")?;
+            if text.len() > 4096 {
+                return Err("approval_reply text is too long".into());
+            }
+            Ok(Inbound::Reply { request_id: r, approval_id: v.get("id").and_then(|x| x.as_i64()), text })
         }
         Some("question_response") => {
             let r = s("request_id").ok_or("question_response needs request_id")?;
