@@ -89,7 +89,16 @@ impl Record {
         Ok(Record { id: id.to_string(), status, level, evidence: evidence.to_string(), scope, checked_at: now(), probe_version, ttl_secs })
     }
     pub fn unknown(id: &str, why: &str) -> Record {
-        Record { id: id.to_string(), status: Status::Unknown, level: Level::Declared, evidence: why.to_string(), scope: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH), checked_at: now(), probe_version: 0, ttl_secs: 0 }
+        Record {
+            id: id.to_string(),
+            status: Status::Unknown,
+            level: Level::Declared,
+            evidence: why.to_string(),
+            scope: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            checked_at: now(),
+            probe_version: 0,
+            ttl_secs: 0,
+        }
     }
     pub fn expired(&self, at: u64) -> bool {
         self.ttl_secs > 0 && at.saturating_sub(self.checked_at) > self.ttl_secs
@@ -145,7 +154,11 @@ impl Registry {
         let result = {
             let probes = self.probes.lock().unwrap_or_else(|p| p.into_inner());
             match probes.get(id) {
-                Some(p) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p())).unwrap_or_else(|_| Record { status: Status::Failed, evidence: "the check itself crashed".into(), ..Record::unknown(id, "") }),
+                Some(p) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p())).unwrap_or_else(|_| Record {
+                    status: Status::Failed,
+                    evidence: "the check itself crashed".into(),
+                    ..Record::unknown(id, "")
+                }),
                 None => Record::unknown(id, "no probe is registered for this capability"),
             }
         };

@@ -2,9 +2,9 @@
 
 pub mod catalog;
 pub mod classify;
+mod executor;
 pub mod ingest;
 pub mod knowledge;
-mod executor;
 pub mod schema;
 pub mod session_memory;
 pub mod streaming;

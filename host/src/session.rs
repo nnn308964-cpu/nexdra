@@ -566,7 +566,8 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     {
         // Workspace OS: projects, objects and relationships (docs/WORKSPACE_OS_AUDIT.md). Like memory, failure to open it never stops a session.
         let wdir = state_dir.join("workspace-os");
-        let opened = if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
+        let opened =
+            if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
         match opened.map_err(|e| e.to_string()).and_then(|w| nexdra_workspace::tool::register(&exec, w)) {
             Ok(_) => {}
             Err(e) => eprintln!("[workspace] workspace tool unavailable: {}", e),

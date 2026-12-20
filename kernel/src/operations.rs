@@ -44,7 +44,18 @@ pub struct Operation {
     pub note: &'static str,
 }
 
-const fn op(id: &'static str, manager: &'static str, title: &'static str, capability: &'static str, risk: &'static str, auth: AuthMode, reversible: bool, verification: &'static str, implemented: bool, note: &'static str) -> Operation {
+const fn op(
+    id: &'static str,
+    manager: &'static str,
+    title: &'static str,
+    capability: &'static str,
+    risk: &'static str,
+    auth: AuthMode,
+    reversible: bool,
+    verification: &'static str,
+    implemented: bool,
+    note: &'static str,
+) -> Operation {
     Operation { id, version: 1, manager, title, capability, risk, auth, reversible, verification, implemented, note }
 }
 
@@ -130,43 +141,302 @@ pub struct ActionDoc {
 pub enum Handler {
     /// `file` is relative to the repository root; `func` is the function name, optionally followed by a space and a note
     /// (for example `execute (arm "clear_scope")`). A test checks that the file really contains `fn <name>`.
-    Real { file: &'static str, func: &'static str },
+    Real {
+        file: &'static str,
+        func: &'static str,
+    },
     NotImplemented,
 }
 
 pub const DOCS: &[ActionDoc] = &[
-    ActionDoc { id: "memory.list", aliases: &["show memories", "list memories", "what do you remember", "اعرض الذكريات", "ايه اللي فاكره"], example_en: "What do you remember about me?", example_ar: "ايه اللي فاكره عني؟", inputs: &["scope?:string", "query?:string"], workflow: "none: read-only", handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::list" } },
-    ActionDoc { id: "memory.create", aliases: &["remember this", "save a memory", "note this", "تذكر", "احفظ"], example_en: "Remember that I prefer short answers.", example_ar: "تذكر إني بفضل الإجابات القصيرة.", inputs: &["text:string", "scope?:string"], workflow: "asks in chat; the person's yes allows one write", handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::propose" } },
-    ActionDoc { id: "memory.delete_one", aliases: &["forget this", "delete a memory", "انسى", "امسح ذكرى"], example_en: "Forget that I like tea.", example_ar: "انسى إني بحب الشاي.", inputs: &["id:string"], workflow: "asks in chat; the person's yes allows one forget", handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::forget" } },
-    ActionDoc { id: "memory.clear_scope", aliases: &["clear all memories", "wipe memory", "امسح كل الذكريات"], example_en: "Clear everything you remember for this project.", example_ar: "امسح كل اللي فاكره عن المشروع ده.", inputs: &["scope:string"], workflow: "asks again each time, naming the scope", handler: Handler::Real { file: "capabilities/memory_tools/src/lib.rs", func: "execute (arm \"clear_scope\": lists the scope, then Lifecycle::forget per memory)" } },
-    ActionDoc { id: "harness.select_model", aliases: &["change model", "switch model", "use another model", "غير الموديل"], example_en: "Switch to a faster model.", example_ar: "غير الموديل لواحد أسرع.", inputs: &["provider:string", "model:string"], workflow: "asks in chat with the exact change shown; applied only after a yes", handler: Handler::Real { file: "host/src/userconfig.rs", func: "UserConfig::select" } },
-    ActionDoc { id: "harness.compression", aliases: &["compress context", "change compression", "ضغط السياق"], example_en: "Turn context compression on.", example_ar: "شغل ضغط السياق.", inputs: &["enabled:boolean"], workflow: "asks in chat with the exact change shown; applied only after a yes", handler: Handler::Real { file: "host/src/compression_cfg.rs", func: "set" } },
-    ActionDoc { id: "workspace.create_project", aliases: &["new project", "start a project", "create a project", "مشروع جديد"], example_en: "Start a project called Launch.", example_ar: "ابدأ مشروع اسمه Launch.", inputs: &["name:string"], workflow: "asks in chat; the person's yes allows one write", handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::create_project" } },
-    ActionDoc { id: "workspace.create_object", aliases: &["add a note", "add an idea", "add a folder", "اضف ملاحظة"], example_en: "Add an idea about pricing.", example_ar: "اضف فكرة عن التسعير.", inputs: &["type:string", "project?:string", "fields?:object"], workflow: "asks in chat; the person's yes allows one write", handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::create_object" } },
-    ActionDoc { id: "workspace.delete", aliases: &["delete files", "remove files permanently", "امسح الملفات"], example_en: "Delete the old exports.", example_ar: "امسح الملفات القديمة.", inputs: &["steps:array"], workflow: "asks again each time: plan_create previews it, the person approves with plan_approve, then plan_execute runs it", handler: Handler::Real { file: "workspace/src/storage.rs", func: "Workspace::purge_asset (reached from plan_execute through run_step, Step::Purge)" } },
-    ActionDoc { id: "workspace.trash", aliases: &["move to trash", "restore a file", "rename a file", "نقل للمهملات"], example_en: "Move draft.txt to the trash.", example_ar: "انقل draft.txt للمهملات.", inputs: &["id:string"], workflow: "asks in chat; bulk plans (over 5 files) need plan_approve first", handler: Handler::Real { file: "workspace/src/storage.rs", func: "Workspace::trash_asset" } },
-    ActionDoc { id: "workspace.backup", aliases: &["back up", "make a backup", "نسخة احتياطية"], example_en: "Back up my workspace.", example_ar: "اعمل نسخة احتياطية.", inputs: &["path:string","keep?:number"], workflow: "registry: asks in chat; the workspace tool itself exposes `backup_snapshot` only as a person action", handler: Handler::Real { file: "workspace/src/backup.rs", func: "Workspace::backup_snapshot" } },
-    ActionDoc { id: "workspace.sync", aliases: &["sync devices", "synchronize", "مزامنة"], example_en: "Sync with my laptop.", example_ar: "زامن مع اللابتوب.", inputs: &["address:string"], workflow: "asks again each time; person-only, started from the Sync screen or wos-serve/wos-join, never by the model", handler: Handler::Real { file: "workspace/src/net.rs", func: "sync_with" } },
-    ActionDoc { id: "memory.inspect", aliases: &["show one memory", "open a memory", "اعرض ذكرى"], example_en: "Show me the memory about my timezone.", example_ar: "اعرض لي ذكرى المنطقة الزمنية.", inputs: &["id:string"], workflow: "none: read-only", handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::get" } },
-    ActionDoc { id: "memory.stats", aliases: &["memory statistics", "how many memories", "كم ذكرى"], example_en: "How many memories do you have?", example_ar: "كام ذكرى عندك؟", inputs: &[], workflow: "none: read-only", handler: Handler::Real { file: "memory/src/engine.rs", func: "Engine::stats" } },
-    ActionDoc { id: "memory.update", aliases: &["correct a memory", "fix a memory", "عدل ذكرى"], example_en: "Correct that: I prefer long answers.", example_ar: "صحح: بفضل الإجابات الطويلة.", inputs: &["id:string", "text:string"], workflow: "asks in chat; the person's yes allows one correction", handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::correct" } },
-    ActionDoc { id: "memory.delete_selected", aliases: &["delete these memories", "forget several things", "امسح الذكريات دي"], example_en: "Forget the first two memories.", example_ar: "انسى أول ذكريتين.", inputs: &["ids:string[]"], workflow: "asks again each time, listing the ids", handler: Handler::Real { file: "capabilities/memory_tools/src/lib.rs", func: "execute (arm \"delete_selected\": Lifecycle::forget per listed id)" } },
-    ActionDoc { id: "memory.erase", aliases: &["erase a memory completely", "wipe a memory from everywhere", "امسح ذكرى نهائيا"], example_en: "Erase that memory from every file.", example_ar: "امسح الذكرى دي من كل الملفات.", inputs: &["id:string"], workflow: "asks again each time; irreversible", handler: Handler::Real { file: "memory/src/engine.rs", func: "Engine::purge" } },
-    ActionDoc { id: "memory.export", aliases: &["export memories", "download my memories", "صدر الذكريات"], example_en: "Export my memories.", example_ar: "صدر ذكرياتي.", inputs: &[], workflow: "asks in chat (not reachable from conversation yet; /memory export only)", handler: Handler::Real { file: "memory/src/user_memory.rs", func: "UserMemory::export" } },
-    ActionDoc { id: "memory.capture_toggle", aliases: &["stop remembering", "turn memory on", "turn memory off", "وقف الذاكرة"], example_en: "Stop saving memories.", example_ar: "وقف حفظ الذكريات.", inputs: &["enabled:boolean"], workflow: "asks in chat (not reachable from conversation yet; /memory on or off only)", handler: Handler::Real { file: "memory/src/user_memory.rs", func: "UserMemory::set_enabled_in" } },
-    ActionDoc { id: "config.change", aliases: &["change a setting", "change configuration", "غير إعداد"], example_en: "Change the timeout setting.", example_ar: "غير إعداد المهلة.", inputs: &["key:string", "value:string"], workflow: "asks in chat", handler: Handler::NotImplemented },
-    ActionDoc { id: "tools.enable_disable", aliases: &["disable a tool", "enable a tool", "وقف أداة"], example_en: "Turn off the web tool.", example_ar: "وقف أداة الويب.", inputs: &["tool:string", "enabled:boolean"], workflow: "asks again each time", handler: Handler::NotImplemented },
-    ActionDoc { id: "skills.install", aliases: &["install a skill", "add a skill", "ثبت مهارة"], example_en: "Install the pdf skill.", example_ar: "ثبت مهارة pdf.", inputs: &["name:string"], workflow: "asks again each time", handler: Handler::NotImplemented },
-    ActionDoc { id: "agents.manage", aliases: &["create an agent", "stop an agent", "اعمل وكيل"], example_en: "Stop the research agent.", example_ar: "وقف وكيل البحث.", inputs: &["agent:string", "action:string"], workflow: "asks again each time", handler: Handler::NotImplemented },
-    ActionDoc { id: "updates.apply", aliases: &["apply an update", "update nexdra", "حدث البرنامج"], example_en: "Update to the latest version.", example_ar: "حدث لآخر إصدار.", inputs: &[], workflow: "asks again each time", handler: Handler::NotImplemented },
-    ActionDoc { id: "logs.clear", aliases: &["clear logs", "delete logs", "امسح السجلات"], example_en: "Clear the old logs.", example_ar: "امسح السجلات القديمة.", inputs: &[], workflow: "asks again each time", handler: Handler::NotImplemented },
-    ActionDoc { id: "workspace.read", aliases: &["show my projects", "list objects", "what is in the workspace", "اعرض المشاريع"], example_en: "Show my projects.", example_ar: "اعرض مشاريعي.", inputs: &["type?:string", "project?:string"], workflow: "none: read-only", handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::list (also get, relations)" } },
-    ActionDoc { id: "workspace.update_object", aliases: &["change an object", "edit a note", "update an idea", "عدل ملاحظة"], example_en: "Change the status of that idea to done.", example_ar: "غير حالة الفكرة لتمت.", inputs: &["id:string", "fields:object"], workflow: "asks in chat; the person's yes allows one write", handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::update_object" } },
-    ActionDoc { id: "workspace.link", aliases: &["link two objects", "relate these", "اربط"], example_en: "Link this decision to that idea.", example_ar: "اربط القرار ده بالفكرة دي.", inputs: &["from:string", "to:string", "kind:string"], workflow: "asks in chat; the person's yes allows one write", handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::link" } },
-    ActionDoc { id: "workspace.define_type", aliases: &["define a type", "new object type", "نوع جديد"], example_en: "Define a type called Risk.", example_ar: "عرف نوع اسمه Risk.", inputs: &["name:string", "fields:object"], workflow: "asks in chat; the person's yes allows one write", handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::define_type" } },
-    ActionDoc { id: "workspace.import_file", aliases: &["import a file", "reference a file", "استورد ملف"], example_en: "Import notes.txt into the workspace.", example_ar: "استورد notes.txt للمساحة.", inputs: &["path:string"], workflow: "asks in chat; only inside folders the person granted", handler: Handler::Real { file: "workspace/src/storage.rs", func: "Workspace::import_file (reference_file for references)" } },
-    ActionDoc { id: "workspace.restore", aliases: &["restore a backup", "استرجع نسخة احتياطية"], example_en: "Restore my backup into a new folder.", example_ar: "استرجع النسخة الاحتياطية في مجلد جديد.", inputs: &["path:string", "dest:string"], workflow: "asks again each time; person-only (backup_restore), never the model", handler: Handler::Real { file: "workspace/src/backup.rs", func: "Workspace::backup_restore" } },
-    ActionDoc { id: "workspace.mode", aliases: &["set autonomy", "how much can you do alone", "غير وضع الاستقلالية"], example_en: "Let me approve everything (ask mode).", example_ar: "خليني أوافق على كل حاجة.", inputs: &["mode:string"], workflow: "asks again each time; person-only (mode_set), never the model", handler: Handler::Real { file: "workspace/src/mode.rs", func: "Workspace::mode_set" } },
+    ActionDoc {
+        id: "memory.list",
+        aliases: &["show memories", "list memories", "what do you remember", "اعرض الذكريات", "ايه اللي فاكره"],
+        example_en: "What do you remember about me?",
+        example_ar: "ايه اللي فاكره عني؟",
+        inputs: &["scope?:string", "query?:string"],
+        workflow: "none: read-only",
+        handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::list" },
+    },
+    ActionDoc {
+        id: "memory.create",
+        aliases: &["remember this", "save a memory", "note this", "تذكر", "احفظ"],
+        example_en: "Remember that I prefer short answers.",
+        example_ar: "تذكر إني بفضل الإجابات القصيرة.",
+        inputs: &["text:string", "scope?:string"],
+        workflow: "asks in chat; the person's yes allows one write",
+        handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::propose" },
+    },
+    ActionDoc {
+        id: "memory.delete_one",
+        aliases: &["forget this", "delete a memory", "انسى", "امسح ذكرى"],
+        example_en: "Forget that I like tea.",
+        example_ar: "انسى إني بحب الشاي.",
+        inputs: &["id:string"],
+        workflow: "asks in chat; the person's yes allows one forget",
+        handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::forget" },
+    },
+    ActionDoc {
+        id: "memory.clear_scope",
+        aliases: &["clear all memories", "wipe memory", "امسح كل الذكريات"],
+        example_en: "Clear everything you remember for this project.",
+        example_ar: "امسح كل اللي فاكره عن المشروع ده.",
+        inputs: &["scope:string"],
+        workflow: "asks again each time, naming the scope",
+        handler: Handler::Real { file: "capabilities/memory_tools/src/lib.rs", func: "execute (arm \"clear_scope\": lists the scope, then Lifecycle::forget per memory)" },
+    },
+    ActionDoc {
+        id: "harness.select_model",
+        aliases: &["change model", "switch model", "use another model", "غير الموديل"],
+        example_en: "Switch to a faster model.",
+        example_ar: "غير الموديل لواحد أسرع.",
+        inputs: &["provider:string", "model:string"],
+        workflow: "asks in chat with the exact change shown; applied only after a yes",
+        handler: Handler::Real { file: "host/src/userconfig.rs", func: "UserConfig::select" },
+    },
+    ActionDoc {
+        id: "harness.compression",
+        aliases: &["compress context", "change compression", "ضغط السياق"],
+        example_en: "Turn context compression on.",
+        example_ar: "شغل ضغط السياق.",
+        inputs: &["enabled:boolean"],
+        workflow: "asks in chat with the exact change shown; applied only after a yes",
+        handler: Handler::Real { file: "host/src/compression_cfg.rs", func: "set" },
+    },
+    ActionDoc {
+        id: "workspace.create_project",
+        aliases: &["new project", "start a project", "create a project", "مشروع جديد"],
+        example_en: "Start a project called Launch.",
+        example_ar: "ابدأ مشروع اسمه Launch.",
+        inputs: &["name:string"],
+        workflow: "asks in chat; the person's yes allows one write",
+        handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::create_project" },
+    },
+    ActionDoc {
+        id: "workspace.create_object",
+        aliases: &["add a note", "add an idea", "add a folder", "اضف ملاحظة"],
+        example_en: "Add an idea about pricing.",
+        example_ar: "اضف فكرة عن التسعير.",
+        inputs: &["type:string", "project?:string", "fields?:object"],
+        workflow: "asks in chat; the person's yes allows one write",
+        handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::create_object" },
+    },
+    ActionDoc {
+        id: "workspace.delete",
+        aliases: &["delete files", "remove files permanently", "امسح الملفات"],
+        example_en: "Delete the old exports.",
+        example_ar: "امسح الملفات القديمة.",
+        inputs: &["steps:array"],
+        workflow: "asks again each time: plan_create previews it, the person approves with plan_approve, then plan_execute runs it",
+        handler: Handler::Real { file: "workspace/src/storage.rs", func: "Workspace::purge_asset (reached from plan_execute through run_step, Step::Purge)" },
+    },
+    ActionDoc {
+        id: "workspace.trash",
+        aliases: &["move to trash", "restore a file", "rename a file", "نقل للمهملات"],
+        example_en: "Move draft.txt to the trash.",
+        example_ar: "انقل draft.txt للمهملات.",
+        inputs: &["id:string"],
+        workflow: "asks in chat; bulk plans (over 5 files) need plan_approve first",
+        handler: Handler::Real { file: "workspace/src/storage.rs", func: "Workspace::trash_asset" },
+    },
+    ActionDoc {
+        id: "workspace.backup",
+        aliases: &["back up", "make a backup", "نسخة احتياطية"],
+        example_en: "Back up my workspace.",
+        example_ar: "اعمل نسخة احتياطية.",
+        inputs: &["path:string", "keep?:number"],
+        workflow: "registry: asks in chat; the workspace tool itself exposes `backup_snapshot` only as a person action",
+        handler: Handler::Real { file: "workspace/src/backup.rs", func: "Workspace::backup_snapshot" },
+    },
+    ActionDoc {
+        id: "workspace.sync",
+        aliases: &["sync devices", "synchronize", "مزامنة"],
+        example_en: "Sync with my laptop.",
+        example_ar: "زامن مع اللابتوب.",
+        inputs: &["address:string"],
+        workflow: "asks again each time; person-only, started from the Sync screen or wos-serve/wos-join, never by the model",
+        handler: Handler::Real { file: "workspace/src/net.rs", func: "sync_with" },
+    },
+    ActionDoc {
+        id: "memory.inspect",
+        aliases: &["show one memory", "open a memory", "اعرض ذكرى"],
+        example_en: "Show me the memory about my timezone.",
+        example_ar: "اعرض لي ذكرى المنطقة الزمنية.",
+        inputs: &["id:string"],
+        workflow: "none: read-only",
+        handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::get" },
+    },
+    ActionDoc {
+        id: "memory.stats",
+        aliases: &["memory statistics", "how many memories", "كم ذكرى"],
+        example_en: "How many memories do you have?",
+        example_ar: "كام ذكرى عندك؟",
+        inputs: &[],
+        workflow: "none: read-only",
+        handler: Handler::Real { file: "memory/src/engine.rs", func: "Engine::stats" },
+    },
+    ActionDoc {
+        id: "memory.update",
+        aliases: &["correct a memory", "fix a memory", "عدل ذكرى"],
+        example_en: "Correct that: I prefer long answers.",
+        example_ar: "صحح: بفضل الإجابات الطويلة.",
+        inputs: &["id:string", "text:string"],
+        workflow: "asks in chat; the person's yes allows one correction",
+        handler: Handler::Real { file: "memory/src/lifecycle.rs", func: "Lifecycle::correct" },
+    },
+    ActionDoc {
+        id: "memory.delete_selected",
+        aliases: &["delete these memories", "forget several things", "امسح الذكريات دي"],
+        example_en: "Forget the first two memories.",
+        example_ar: "انسى أول ذكريتين.",
+        inputs: &["ids:string[]"],
+        workflow: "asks again each time, listing the ids",
+        handler: Handler::Real { file: "capabilities/memory_tools/src/lib.rs", func: "execute (arm \"delete_selected\": Lifecycle::forget per listed id)" },
+    },
+    ActionDoc {
+        id: "memory.erase",
+        aliases: &["erase a memory completely", "wipe a memory from everywhere", "امسح ذكرى نهائيا"],
+        example_en: "Erase that memory from every file.",
+        example_ar: "امسح الذكرى دي من كل الملفات.",
+        inputs: &["id:string"],
+        workflow: "asks again each time; irreversible",
+        handler: Handler::Real { file: "memory/src/engine.rs", func: "Engine::purge" },
+    },
+    ActionDoc {
+        id: "memory.export",
+        aliases: &["export memories", "download my memories", "صدر الذكريات"],
+        example_en: "Export my memories.",
+        example_ar: "صدر ذكرياتي.",
+        inputs: &[],
+        workflow: "asks in chat (not reachable from conversation yet; /memory export only)",
+        handler: Handler::Real { file: "memory/src/user_memory.rs", func: "UserMemory::export" },
+    },
+    ActionDoc {
+        id: "memory.capture_toggle",
+        aliases: &["stop remembering", "turn memory on", "turn memory off", "وقف الذاكرة"],
+        example_en: "Stop saving memories.",
+        example_ar: "وقف حفظ الذكريات.",
+        inputs: &["enabled:boolean"],
+        workflow: "asks in chat (not reachable from conversation yet; /memory on or off only)",
+        handler: Handler::Real { file: "memory/src/user_memory.rs", func: "UserMemory::set_enabled_in" },
+    },
+    ActionDoc {
+        id: "config.change",
+        aliases: &["change a setting", "change configuration", "غير إعداد"],
+        example_en: "Change the timeout setting.",
+        example_ar: "غير إعداد المهلة.",
+        inputs: &["key:string", "value:string"],
+        workflow: "asks in chat",
+        handler: Handler::NotImplemented,
+    },
+    ActionDoc {
+        id: "tools.enable_disable",
+        aliases: &["disable a tool", "enable a tool", "وقف أداة"],
+        example_en: "Turn off the web tool.",
+        example_ar: "وقف أداة الويب.",
+        inputs: &["tool:string", "enabled:boolean"],
+        workflow: "asks again each time",
+        handler: Handler::NotImplemented,
+    },
+    ActionDoc {
+        id: "skills.install",
+        aliases: &["install a skill", "add a skill", "ثبت مهارة"],
+        example_en: "Install the pdf skill.",
+        example_ar: "ثبت مهارة pdf.",
+        inputs: &["name:string"],
+        workflow: "asks again each time",
+        handler: Handler::NotImplemented,
+    },
+    ActionDoc {
+        id: "agents.manage",
+        aliases: &["create an agent", "stop an agent", "اعمل وكيل"],
+        example_en: "Stop the research agent.",
+        example_ar: "وقف وكيل البحث.",
+        inputs: &["agent:string", "action:string"],
+        workflow: "asks again each time",
+        handler: Handler::NotImplemented,
+    },
+    ActionDoc {
+        id: "updates.apply",
+        aliases: &["apply an update", "update nexdra", "حدث البرنامج"],
+        example_en: "Update to the latest version.",
+        example_ar: "حدث لآخر إصدار.",
+        inputs: &[],
+        workflow: "asks again each time",
+        handler: Handler::NotImplemented,
+    },
+    ActionDoc {
+        id: "logs.clear",
+        aliases: &["clear logs", "delete logs", "امسح السجلات"],
+        example_en: "Clear the old logs.",
+        example_ar: "امسح السجلات القديمة.",
+        inputs: &[],
+        workflow: "asks again each time",
+        handler: Handler::NotImplemented,
+    },
+    ActionDoc {
+        id: "workspace.read",
+        aliases: &["show my projects", "list objects", "what is in the workspace", "اعرض المشاريع"],
+        example_en: "Show my projects.",
+        example_ar: "اعرض مشاريعي.",
+        inputs: &["type?:string", "project?:string"],
+        workflow: "none: read-only",
+        handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::list (also get, relations)" },
+    },
+    ActionDoc {
+        id: "workspace.update_object",
+        aliases: &["change an object", "edit a note", "update an idea", "عدل ملاحظة"],
+        example_en: "Change the status of that idea to done.",
+        example_ar: "غير حالة الفكرة لتمت.",
+        inputs: &["id:string", "fields:object"],
+        workflow: "asks in chat; the person's yes allows one write",
+        handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::update_object" },
+    },
+    ActionDoc {
+        id: "workspace.link",
+        aliases: &["link two objects", "relate these", "اربط"],
+        example_en: "Link this decision to that idea.",
+        example_ar: "اربط القرار ده بالفكرة دي.",
+        inputs: &["from:string", "to:string", "kind:string"],
+        workflow: "asks in chat; the person's yes allows one write",
+        handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::link" },
+    },
+    ActionDoc {
+        id: "workspace.define_type",
+        aliases: &["define a type", "new object type", "نوع جديد"],
+        example_en: "Define a type called Risk.",
+        example_ar: "عرف نوع اسمه Risk.",
+        inputs: &["name:string", "fields:object"],
+        workflow: "asks in chat; the person's yes allows one write",
+        handler: Handler::Real { file: "workspace/src/lib.rs", func: "Workspace::define_type" },
+    },
+    ActionDoc {
+        id: "workspace.import_file",
+        aliases: &["import a file", "reference a file", "استورد ملف"],
+        example_en: "Import notes.txt into the workspace.",
+        example_ar: "استورد notes.txt للمساحة.",
+        inputs: &["path:string"],
+        workflow: "asks in chat; only inside folders the person granted",
+        handler: Handler::Real { file: "workspace/src/storage.rs", func: "Workspace::import_file (reference_file for references)" },
+    },
+    ActionDoc {
+        id: "workspace.restore",
+        aliases: &["restore a backup", "استرجع نسخة احتياطية"],
+        example_en: "Restore my backup into a new folder.",
+        example_ar: "استرجع النسخة الاحتياطية في مجلد جديد.",
+        inputs: &["path:string", "dest:string"],
+        workflow: "asks again each time; person-only (backup_restore), never the model",
+        handler: Handler::Real { file: "workspace/src/backup.rs", func: "Workspace::backup_restore" },
+    },
+    ActionDoc {
+        id: "workspace.mode",
+        aliases: &["set autonomy", "how much can you do alone", "غير وضع الاستقلالية"],
+        example_en: "Let me approve everything (ask mode).",
+        example_ar: "خليني أوافق على كل حاجة.",
+        inputs: &["mode:string"],
+        workflow: "asks again each time; person-only (mode_set), never the model",
+        handler: Handler::Real { file: "workspace/src/mode.rs", func: "Workspace::mode_set" },
+    },
 ];
 
 /// Operations whose aliases or title match `query`, best first (read-only; nothing is run or authorized).
@@ -182,12 +452,17 @@ pub fn discover(query: &str, limit: usize) -> Vec<&'static Operation> {
         .filter_map(|o| {
             let mut sc = 0;
             let title = o.title.to_lowercase();
-            if title.contains(&q) { sc += 6; }
+            if title.contains(&q) {
+                sc += 6;
+            }
             if let Some(d) = DOCS.iter().find(|d| d.id == o.id) {
                 for a in d.aliases {
                     let a = a.to_lowercase();
-                    if q.contains(&a) || a.contains(&q) { sc += 10; }
-                    else { sc += words.iter().filter(|w| a.contains(*w)).count() * 2; }
+                    if q.contains(&a) || a.contains(&q) {
+                        sc += 10;
+                    } else {
+                        sc += words.iter().filter(|w| a.contains(*w)).count() * 2;
+                    }
                 }
             }
             sc += words.iter().filter(|w| title.contains(*w)).count();
@@ -237,7 +512,9 @@ pub fn validate() -> Vec<String> {
                 Option::None => bad.push(format!("'{}' has no doc (aliases, examples, inputs, handler)", o.id)),
                 Some(d) if o.implemented && d.handler == Handler::NotImplemented => bad.push(format!("'{}' is marked implemented but has no execution handler (NotImplemented)", o.id)),
                 Some(d) if d.workflow.is_empty() => bad.push(format!("'{}' does not say how it is authorized", o.id)),
-                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => bad.push(format!("'{}' names a workflow step as its handler", o.id)),
+                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => {
+                    bad.push(format!("'{}' names a workflow step as its handler", o.id))
+                }
                 _ => {}
             }
         }

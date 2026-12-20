@@ -13,7 +13,52 @@ use nexdra_tool_runtime::{Need, ToolError};
 use std::path::PathBuf;
 
 pub const EXT_ACTIONS: [&str; 46] = [
-    "grant_add", "grants", "grant_revoke", "providers", "import_file", "reference_file", "create_content", "replace_content", "read_content", "revisions", "restore_revision", "rename_file", "move_file", "copy_file", "trash_file", "restore_file", "export_file", "check_file", "duplicates", "gc_blobs", "plan_create", "plan_get", "plan_execute", "plan_undo", "plan_cancel", "search", "collection_create", "collection_add", "collection_remove", "collection_members", "inbox_capture", "inbox_suggest", "inbox_file", "inbox_list", "rule_create", "health", "portfolio", "attention", "context", "resume", "handover", "watch", "sync_status", "backup_create", "simulate", "mode_get",
+    "grant_add",
+    "grants",
+    "grant_revoke",
+    "providers",
+    "import_file",
+    "reference_file",
+    "create_content",
+    "replace_content",
+    "read_content",
+    "revisions",
+    "restore_revision",
+    "rename_file",
+    "move_file",
+    "copy_file",
+    "trash_file",
+    "restore_file",
+    "export_file",
+    "check_file",
+    "duplicates",
+    "gc_blobs",
+    "plan_create",
+    "plan_get",
+    "plan_execute",
+    "plan_undo",
+    "plan_cancel",
+    "search",
+    "collection_create",
+    "collection_add",
+    "collection_remove",
+    "collection_members",
+    "inbox_capture",
+    "inbox_suggest",
+    "inbox_file",
+    "inbox_list",
+    "rule_create",
+    "health",
+    "portfolio",
+    "attention",
+    "context",
+    "resume",
+    "handover",
+    "watch",
+    "sync_status",
+    "backup_create",
+    "simulate",
+    "mode_get",
 ];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -71,7 +116,8 @@ impl WorkspaceTool {
                 Ok(_) => Ok(vec![need(Category::Write, self.workspace().dir().to_path_buf())]),
                 Err(e) => Err(e.to_string()),
             },
-            "grants" | "providers" | "read_content" | "revisions" | "check_file" | "duplicates" | "plan_get" | "search" | "collection_members" | "inbox_list" | "health" | "portfolio" | "attention" | "context" | "resume" | "handover" | "sync_status" => Ok(vec![]),
+            "grants" | "providers" | "read_content" | "revisions" | "check_file" | "duplicates" | "plan_get" | "search" | "collection_members" | "inbox_list" | "health" | "portfolio"
+            | "attention" | "context" | "resume" | "handover" | "sync_status" => Ok(vec![]),
             _ => Ok(vec![need(Category::Write, self.workspace().dir().to_path_buf())]),
         })
     }
@@ -88,17 +134,52 @@ impl WorkspaceTool {
         let w = self.workspace();
         let id = s(input, "id");
         let project = || -> Result<String, ToolError> {
-            opt(input, "project").or_else(|| if let Scope::Project(p) = scope { Some(p.clone()) } else { None }).ok_or_else(|| ToolError::Failed("project is required (or focus a project first)".into()))
+            opt(input, "project")
+                .or_else(|| if let Scope::Project(p) = scope { Some(p.clone()) } else { None })
+                .ok_or_else(|| ToolError::Failed("project is required (or focus a project first)".into()))
         };
-        let done = |d: Done, what: &str| Value::obj().with("outcome", Value::str(what)).with("id", Value::str(&d.id)).with("version", Value::Num(d.ver as f64)).with("replayed", Value::Bool(d.replayed)).with("verified", Value::Bool(true));
+        let done = |d: Done, what: &str| {
+            Value::obj()
+                .with("outcome", Value::str(what))
+                .with("id", Value::str(&d.id))
+                .with("version", Value::Num(d.ver as f64))
+                .with("replayed", Value::Bool(d.replayed))
+                .with("verified", Value::Bool(true))
+        };
         let obj_list = |v: Vec<Object>| Value::Arr(v.iter().map(|o| o.to_value()).collect());
         match a {
-            "providers" => Ok(Value::obj().with("providers", Value::Arr(storage::providers().iter().map(|p| Value::obj().with("name", Value::str(p.name)).with("read", Value::Bool(p.read)).with("write", Value::Bool(p.write)).with("versioning", Value::Bool(p.versioning)).with("trash", Value::Bool(p.trash)).with("watch", Value::Bool(p.watch)).with("needs_grant", Value::Bool(p.needs_grant))).collect()))),
+            "providers" => Ok(Value::obj().with(
+                "providers",
+                Value::Arr(
+                    storage::providers()
+                        .iter()
+                        .map(|p| {
+                            Value::obj()
+                                .with("name", Value::str(p.name))
+                                .with("read", Value::Bool(p.read))
+                                .with("write", Value::Bool(p.write))
+                                .with("versioning", Value::Bool(p.versioning))
+                                .with("trash", Value::Bool(p.trash))
+                                .with("watch", Value::Bool(p.watch))
+                                .with("needs_grant", Value::Bool(p.needs_grant))
+                        })
+                        .collect(),
+                ),
+            )),
             "grant_add" => {
                 let g = w.grant_add(actor, &PathBuf::from(s(input, "path")), flag(input, "writable")).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("granted")).with("grant", Value::str(&g.id)).with("root", Value::str(&g.root.to_string_lossy())).with("writable", Value::Bool(g.writable)))
             }
-            "grants" => Ok(Value::obj().with("grants", Value::Arr(w.grants().map_err(err)?.iter().map(|g| Value::obj().with("id", Value::str(&g.id)).with("root", Value::str(&g.root.to_string_lossy())).with("writable", Value::Bool(g.writable))).collect()))),
+            "grants" => Ok(Value::obj().with(
+                "grants",
+                Value::Arr(
+                    w.grants()
+                        .map_err(err)?
+                        .iter()
+                        .map(|g| Value::obj().with("id", Value::str(&g.id)).with("root", Value::str(&g.root.to_string_lossy())).with("writable", Value::Bool(g.writable)))
+                        .collect(),
+                ),
+            )),
             "grant_revoke" => {
                 w.grant_revoke(actor, id).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("revoked")).with("note", Value::str("files referenced below it are now unavailable; nothing was deleted")))
@@ -115,7 +196,9 @@ impl WorkspaceTool {
                 let d = w.create_content(actor, &project()?, opt(input, "folder").as_deref(), s(input, "name"), s(input, "content").as_bytes(), opt(input, "op_key").as_deref()).map_err(err)?;
                 Ok(done(d, "created"))
             }
-            "replace_content" => Ok(done(w.replace_content(actor, id, s(input, "content").as_bytes(), input.get("expect_version").and_then(|x| x.as_i64()).map(|x| x as u64), scope).map_err(err)?, "replaced")),
+            "replace_content" => {
+                Ok(done(w.replace_content(actor, id, s(input, "content").as_bytes(), input.get("expect_version").and_then(|x| x.as_i64()).map(|x| x as u64), scope).map_err(err)?, "replaced"))
+            }
             "read_content" => {
                 let b = w.read_content(id, scope).map_err(err)?;
                 match String::from_utf8(b.clone()) {
@@ -123,7 +206,23 @@ impl WorkspaceTool {
                     Err(_) => Ok(Value::obj().with("text", Value::Null).with("bytes", Value::Num(b.len() as f64)).with("note", Value::str("binary content is not shown; export the file instead"))),
                 }
             }
-            "revisions" => Ok(Value::obj().with("revisions", Value::Arr(w.revisions(id, scope).map_err(err)?.iter().map(|r| Value::obj().with("n", Value::Num(r.n as f64)).with("sha256", Value::str(&r.sha256)).with("size", Value::Num(r.size as f64)).with("at", Value::Num(r.at as f64)).with("by", Value::str(&r.by))).collect()))),
+            "revisions" => Ok(Value::obj().with(
+                "revisions",
+                Value::Arr(
+                    w.revisions(id, scope)
+                        .map_err(err)?
+                        .iter()
+                        .map(|r| {
+                            Value::obj()
+                                .with("n", Value::Num(r.n as f64))
+                                .with("sha256", Value::str(&r.sha256))
+                                .with("size", Value::Num(r.size as f64))
+                                .with("at", Value::Num(r.at as f64))
+                                .with("by", Value::str(&r.by))
+                        })
+                        .collect(),
+                ),
+            )),
             "restore_revision" => Ok(done(w.restore_revision(actor, id, num(input, "revision", 0) as u64, scope).map_err(err)?, "restored")),
             "rename_file" => Ok(done(w.rename_asset(actor, id, s(input, "name"), scope).map_err(err)?, "renamed")),
             "move_file" => Ok(done(w.move_asset(actor, id, opt(input, "folder").as_deref(), scope).map_err(err)?, "moved")),
@@ -136,12 +235,30 @@ impl WorkspaceTool {
             }
             "check_file" => {
                 let r = if id.is_empty() { w.check_all(opt(input, "project").as_deref(), scope).map_err(err)? } else { vec![w.check_asset(id, scope).map_err(err)?] };
-                Ok(Value::obj().with("files", Value::Arr(r.iter().map(|c| Value::obj().with("id", Value::str(&c.id)).with("ok", Value::Bool(c.ok)).with("state", Value::str(&c.state)).with("detail", Value::str(&c.detail))).collect())))
+                Ok(Value::obj().with(
+                    "files",
+                    Value::Arr(
+                        r.iter().map(|c| Value::obj().with("id", Value::str(&c.id)).with("ok", Value::Bool(c.ok)).with("state", Value::str(&c.state)).with("detail", Value::str(&c.detail))).collect(),
+                    ),
+                ))
             }
-            "duplicates" => Ok(Value::obj().with("groups", Value::Arr(w.duplicates(opt(input, "project").as_deref(), scope).map_err(err)?.iter().map(|g| Value::obj().with("kind", Value::str(&g.kind)).with("ids", Value::Arr(g.ids.iter().map(|i| Value::str(i)).collect()))).collect())).with("note", Value::str("suggestions only; nothing is merged or deleted"))),
+            "duplicates" => Ok(Value::obj()
+                .with(
+                    "groups",
+                    Value::Arr(
+                        w.duplicates(opt(input, "project").as_deref(), scope)
+                            .map_err(err)?
+                            .iter()
+                            .map(|g| Value::obj().with("kind", Value::str(&g.kind)).with("ids", Value::Arr(g.ids.iter().map(|i| Value::str(i)).collect())))
+                            .collect(),
+                    ),
+                )
+                .with("note", Value::str("suggestions only; nothing is merged or deleted"))),
             "gc_blobs" => {
                 let v = w.gc_blobs(false, 3600).map_err(err)?;
-                Ok(Value::obj().with("unreferenced_content", Value::Arr(v.iter().map(|h| Value::str(h)).collect())).with("note", Value::str("listed only; removing stored content is done by the person from the Storage screen")))
+                Ok(Value::obj()
+                    .with("unreferenced_content", Value::Arr(v.iter().map(|h| Value::str(h)).collect()))
+                    .with("note", Value::str("listed only; removing stored content is done by the person from the Storage screen")))
             }
             "plan_create" => {
                 let p = w.plan_create(actor, opt(input, "project").as_deref().or(if let Scope::Project(p) = scope { Some(p.as_str()) } else { None }), parse_steps(input)?).map_err(err)?;
@@ -149,7 +266,10 @@ impl WorkspaceTool {
             }
             "simulate" => {
                 let p = w.plan_simulate(actor, opt(input, "project").as_deref().or(if let Scope::Project(p) = scope { Some(p.as_str()) } else { None }), parse_steps(input)?).map_err(err)?;
-                Ok(p.to_value().with("simulated", Value::Bool(true)).with("stored", Value::Bool(false)).with("note", Value::str("this was a simulation: nothing was stored or changed and it cannot be run; use plan_create to make a plan that can be approved")))
+                Ok(p.to_value()
+                    .with("simulated", Value::Bool(true))
+                    .with("stored", Value::Bool(false))
+                    .with("note", Value::str("this was a simulation: nothing was stored or changed and it cannot be run; use plan_create to make a plan that can be approved")))
             }
             "mode_get" => Ok(Value::obj().with("mode", Value::str(&w.mode())).with("modes", Value::Arr(crate::mode::MODES.iter().map(|m| Value::str(m)).collect()))),
             "plan_get" => Ok(w.plan_get(id).map_err(err)?.to_value()),
@@ -168,7 +288,10 @@ impl WorkspaceTool {
             "plan_cancel" => Ok(w.plan_cancel(actor, id).map_err(err)?.to_value()),
             "search" => {
                 let r = w.search(&query_of(input), scope, num(input, "offset", 0).max(0) as usize, num(input, "limit", 25).clamp(1, 100) as usize).map_err(err)?;
-                Ok(Value::obj().with("total", Value::Num(r.total as f64)).with("truncated", Value::Bool(r.truncated)).with("hits", Value::Arr(r.hits.iter().map(|h| h.object.to_value().with("score", Value::Num(h.score as f64)).with("why", Value::Arr(h.why.iter().map(|x| Value::str(x)).collect()))).collect())))
+                Ok(Value::obj().with("total", Value::Num(r.total as f64)).with("truncated", Value::Bool(r.truncated)).with(
+                    "hits",
+                    Value::Arr(r.hits.iter().map(|h| h.object.to_value().with("score", Value::Num(h.score as f64)).with("why", Value::Arr(h.why.iter().map(|x| Value::str(x)).collect()))).collect()),
+                ))
             }
             "collection_create" => {
                 let q = input.get("query").map(Query::from_value);
@@ -182,12 +305,26 @@ impl WorkspaceTool {
                 w.collection_remove(actor, s(input, "to"), s(input, "from")).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("removed")))
             }
-            "collection_members" => Ok(Value::obj().with("members", Value::Arr(w.collection_members(id, scope).map_err(err)?.iter().map(|(o, warn)| o.to_value().with("warning", warn.as_deref().map(Value::str).unwrap_or(Value::Null))).collect()))),
-            "inbox_capture" => Ok(Value::obj().with("outcome", Value::str("captured")).with("id", Value::str(&w.inbox_capture(actor, s(input, "text"), if s(input, "source").is_empty() { "model" } else { s(input, "source") }, opt(input, "op_key").as_deref()).map_err(err)?)).with("note", Value::str("nothing was filed; it waits in the Inbox"))),
+            "collection_members" => Ok(Value::obj().with(
+                "members",
+                Value::Arr(w.collection_members(id, scope).map_err(err)?.iter().map(|(o, warn)| o.to_value().with("warning", warn.as_deref().map(Value::str).unwrap_or(Value::Null))).collect()),
+            )),
+            "inbox_capture" => Ok(Value::obj()
+                .with("outcome", Value::str("captured"))
+                .with(
+                    "id",
+                    Value::str(&w.inbox_capture(actor, s(input, "text"), if s(input, "source").is_empty() { "model" } else { s(input, "source") }, opt(input, "op_key").as_deref()).map_err(err)?),
+                )
+                .with("note", Value::str("nothing was filed; it waits in the Inbox"))),
             "inbox_suggest" => Ok(w.inbox_suggest(actor, id).map_err(err)?.to_value().with("note", Value::str("a suggestion only; nothing was filed"))),
-            "inbox_file" => Ok(Value::obj().with("outcome", Value::str("filed")).with("id", Value::str(&w.inbox_file(actor, id, &project()?, if s(input, "type").is_empty() { "note" } else { s(input, "type") }, "model").map_err(err)?))),
+            "inbox_file" => Ok(Value::obj()
+                .with("outcome", Value::str("filed"))
+                .with("id", Value::str(&w.inbox_file(actor, id, &project()?, if s(input, "type").is_empty() { "note" } else { s(input, "type") }, "model").map_err(err)?))),
             "inbox_list" => Ok(Value::obj().with("items", obj_list(w.inbox_list(!flag(input, "all"), opt(input, "after").as_deref(), num(input, "limit", 25).clamp(1, 100) as usize).map_err(err)?))),
-            "rule_create" => Ok(Value::obj().with("outcome", Value::str("created_disabled")).with("id", Value::str(&w.rule_create(actor, s(input, "name"), s(input, "contains"), &project()?, if s(input, "type").is_empty() { "note" } else { s(input, "type") }).map_err(err)?)).with("note", Value::str("a rule you propose is disabled until the person enables it"))),
+            "rule_create" => Ok(Value::obj()
+                .with("outcome", Value::str("created_disabled"))
+                .with("id", Value::str(&w.rule_create(actor, s(input, "name"), s(input, "contains"), &project()?, if s(input, "type").is_empty() { "note" } else { s(input, "type") }).map_err(err)?))
+                .with("note", Value::str("a rule you propose is disabled until the person enables it"))),
             "health" => w.health_value(&project()?, now_ms()).map_err(err),
             "portfolio" => Ok(Value::obj().with("projects", Value::Arr(w.portfolio(now_ms()).map_err(err)?))),
             "attention" => Ok(Value::obj().with("items", Value::Arr(w.attention(now_ms(), num(input, "limit", 25).clamp(1, 100) as usize).map_err(err)?))),
@@ -204,7 +341,12 @@ impl WorkspaceTool {
             }
             "backup_create" => {
                 let i = w.backup_create(&PathBuf::from(s(input, "path"))).map_err(err)?;
-                Ok(Value::obj().with("outcome", Value::str("backed_up")).with("path", Value::str(&i.path.to_string_lossy())).with("records", Value::Num(i.records as f64)).with("blobs", Value::Num(i.blobs as f64)).with("references_not_included", Value::Num(i.references_not_included as f64)))
+                Ok(Value::obj()
+                    .with("outcome", Value::str("backed_up"))
+                    .with("path", Value::str(&i.path.to_string_lossy()))
+                    .with("records", Value::Num(i.records as f64))
+                    .with("blobs", Value::Num(i.blobs as f64))
+                    .with("references_not_included", Value::Num(i.references_not_included as f64)))
             }
             _ => bad("unknown action"),
         }
@@ -212,7 +354,20 @@ impl WorkspaceTool {
 }
 
 /// Actions only the person can take (they are not offered to the model: the tool's schema does not list them).
-pub const USER_ACTIONS: [&str; 12] = ["mode_set", "backup_restore", "plan_approve", "resolve_conflict", "rule_enable", "purge_file", "gc_delete", "sync_now", "sync_secret_create", "sync_secret_import", "backup_verify", "backup_snapshot"];
+pub const USER_ACTIONS: [&str; 12] = [
+    "mode_set",
+    "backup_restore",
+    "plan_approve",
+    "resolve_conflict",
+    "rule_enable",
+    "purge_file",
+    "gc_delete",
+    "sync_now",
+    "sync_secret_create",
+    "sync_secret_import",
+    "backup_verify",
+    "backup_snapshot",
+];
 
 impl WorkspaceTool {
     /// The person's entry point (the web interface through the host's `workspace` command). Everything the model can do, plus `USER_ACTIONS`.
@@ -249,7 +404,9 @@ impl WorkspaceTool {
                 let v = w.gc_blobs(true, 3600).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("removed")).with("count", Value::Num(v.len() as f64)))
             }
-            "sync_secret_create" => Ok(Value::obj().with("secret", Value::str(&net::secret_create(w.dir()).map_err(err)?)).with("note", Value::str("enter this on the other device (sync_secret_import); it is shown once; keep it private"))),
+            "sync_secret_create" => Ok(Value::obj()
+                .with("secret", Value::str(&net::secret_create(w.dir()).map_err(err)?))
+                .with("note", Value::str("enter this on the other device (sync_secret_import); it is shown once; keep it private"))),
             "sync_secret_import" => {
                 net::secret_import(w.dir(), s(input, "secret")).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("stored")))
@@ -269,11 +426,20 @@ impl WorkspaceTool {
                     return bad("dest is required: a folder that does not exist yet");
                 }
                 let r = Workspace::backup_restore(&PathBuf::from(s(input, "path")), &dest, flag(input, "same_device")).map_err(err)?;
-                Ok(Value::obj().with("outcome", Value::str("restored")).with("path", Value::str(&dest.to_string_lossy())).with("workspace_id", Value::str(&r.id)).with("verified", Value::Bool(r.verify_store().map_err(err)?)).with("note", Value::str("the live workspace was not touched; point the app at this folder to use the restored copy")))
+                Ok(Value::obj()
+                    .with("outcome", Value::str("restored"))
+                    .with("path", Value::str(&dest.to_string_lossy()))
+                    .with("workspace_id", Value::str(&r.id))
+                    .with("verified", Value::Bool(r.verify_store().map_err(err)?))
+                    .with("note", Value::str("the live workspace was not touched; point the app at this folder to use the restored copy")))
             }
             "backup_verify" => {
                 let v = Workspace::backup_verify(&PathBuf::from(s(input, "path"))).map_err(err)?;
-                Ok(Value::obj().with("ok", Value::Bool(v.ok)).with("problems", Value::Arr(v.problems.iter().map(|p| Value::str(p)).collect())).with("records", Value::Num(v.records as f64)).with("blobs", Value::Num(v.blobs as f64)))
+                Ok(Value::obj()
+                    .with("ok", Value::Bool(v.ok))
+                    .with("problems", Value::Arr(v.problems.iter().map(|p| Value::str(p)).collect()))
+                    .with("records", Value::Num(v.records as f64))
+                    .with("blobs", Value::Num(v.blobs as f64)))
             }
             "backup_snapshot" => {
                 let (i, removed) = w.backup_snapshot(&PathBuf::from(s(input, "path")), num(input, "keep", 5).max(1) as usize).map_err(err)?;

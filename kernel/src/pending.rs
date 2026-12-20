@@ -59,7 +59,24 @@ impl PState {
         }
     }
     fn from_name(n: &str) -> Option<PState> {
-        [PState::Created, PState::QuestionSent, PState::AwaitingUserReply, PState::ReplyReceived, PState::Revalidating, PState::Authorized, PState::Executing, PState::Verified, PState::DeniedByUser, PState::Expired, PState::Cancelled, PState::Superseded, PState::PolicyDenied, PState::Failed].into_iter().find(|s| s.name() == n)
+        [
+            PState::Created,
+            PState::QuestionSent,
+            PState::AwaitingUserReply,
+            PState::ReplyReceived,
+            PState::Revalidating,
+            PState::Authorized,
+            PState::Executing,
+            PState::Verified,
+            PState::DeniedByUser,
+            PState::Expired,
+            PState::Cancelled,
+            PState::Superseded,
+            PState::PolicyDenied,
+            PState::Failed,
+        ]
+        .into_iter()
+        .find(|s| s.name() == n)
     }
     pub fn is_terminal(self) -> bool {
         matches!(self, PState::Verified | PState::DeniedByUser | PState::Expired | PState::Cancelled | PState::Superseded | PState::PolicyDenied | PState::Failed)
@@ -154,8 +171,107 @@ fn normalise(t: &str) -> String {
     stripped.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-const YES: &[&str] = &["yes", "y", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "yes do it", "yes please", "please do", "i authorize", "i authorize it", "yes i authorize", "confirmed", "confirm", "approved", "approve", "نعم", "أجل", "اجل", "موافق", "أوافق", "اوافق", "تمام", "نفذ", "yes thanks", "yes thank you", "sure thing", "of course", "absolutely", "affirmative", "allow", "allow it", "allowed", "approve it", "go for it", "please go ahead", "yes go ahead", "alright", "ايوه", "أيوه", "ايوة", "أيوة", "اه", "أه", "اوكي", "أكيد", "اكيد", "نعم من فضلك", "اسمح", "اسمحله", "موافق عليه", "يلا", "ماشي"];
-const NO: &[&str] = &["no", "n", "nope", "cancel", "stop", "dont", "do not", "never mind", "nevermind", "abort", "deny", "denied", "no thanks", "nah", "negative", "not now", "no way", "dont do it", "do not do it", "decline", "declined", "refuse", "reject", "no thank you", "no thanks please", "لأ", "لاء", "لا شكرا", "لا شكراً", "مش موافق", "ارفض", "رفض", "مش عايز", "متنفذش", "لا", "الغ", "إلغاء", "الغاء", "ارفض", "توقف"];
+const YES: &[&str] = &[
+    "yes",
+    "y",
+    "yeah",
+    "yep",
+    "yup",
+    "sure",
+    "ok",
+    "okay",
+    "go ahead",
+    "do it",
+    "yes do it",
+    "yes please",
+    "please do",
+    "i authorize",
+    "i authorize it",
+    "yes i authorize",
+    "confirmed",
+    "confirm",
+    "approved",
+    "approve",
+    "نعم",
+    "أجل",
+    "اجل",
+    "موافق",
+    "أوافق",
+    "اوافق",
+    "تمام",
+    "نفذ",
+    "yes thanks",
+    "yes thank you",
+    "sure thing",
+    "of course",
+    "absolutely",
+    "affirmative",
+    "allow",
+    "allow it",
+    "allowed",
+    "approve it",
+    "go for it",
+    "please go ahead",
+    "yes go ahead",
+    "alright",
+    "ايوه",
+    "أيوه",
+    "ايوة",
+    "أيوة",
+    "اه",
+    "أه",
+    "اوكي",
+    "أكيد",
+    "اكيد",
+    "نعم من فضلك",
+    "اسمح",
+    "اسمحله",
+    "موافق عليه",
+    "يلا",
+    "ماشي",
+];
+const NO: &[&str] = &[
+    "no",
+    "n",
+    "nope",
+    "cancel",
+    "stop",
+    "dont",
+    "do not",
+    "never mind",
+    "nevermind",
+    "abort",
+    "deny",
+    "denied",
+    "no thanks",
+    "nah",
+    "negative",
+    "not now",
+    "no way",
+    "dont do it",
+    "do not do it",
+    "decline",
+    "declined",
+    "refuse",
+    "reject",
+    "no thank you",
+    "no thanks please",
+    "لأ",
+    "لاء",
+    "لا شكرا",
+    "لا شكراً",
+    "مش موافق",
+    "ارفض",
+    "رفض",
+    "مش عايز",
+    "متنفذش",
+    "لا",
+    "الغ",
+    "إلغاء",
+    "الغاء",
+    "ارفض",
+    "توقف",
+];
 
 /// An exact yes or an exact no. Anything with more words in it ("yes, but only a.txt", "no wait, also b.txt") is `Unclear` and approves nothing.
 pub fn classify_reply(text: &str) -> Reply {
@@ -291,7 +407,10 @@ impl Store {
         }
         let mut items = self.lock();
         if p.state == PState::AwaitingUserReply {
-            for o in items.iter_mut().filter(|o| o.state == PState::AwaitingUserReply && o.principal == p.principal && o.conversation == p.conversation && o.operation_id == p.operation_id && o.target == p.target) {
+            for o in items
+                .iter_mut()
+                .filter(|o| o.state == PState::AwaitingUserReply && o.principal == p.principal && o.conversation == p.conversation && o.operation_id == p.operation_id && o.target == p.target)
+            {
                 let _ = Self::step(o, PState::Superseded, "replaced by a newer question for the same operation");
             }
         }
@@ -362,7 +481,14 @@ impl Store {
             items
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.state == PState::AwaitingUserReply && p.principal == env.principal_ref && p.session == session && p.conversation == conversation && turn > p.asked_turn && named.map(|n| n == p.id).unwrap_or(true))
+                .filter(|(_, p)| {
+                    p.state == PState::AwaitingUserReply
+                        && p.principal == env.principal_ref
+                        && p.session == session
+                        && p.conversation == conversation
+                        && turn > p.asked_turn
+                        && named.map(|n| n == p.id).unwrap_or(true)
+                })
                 .map(|(i, _)| i)
                 .collect()
         };
@@ -545,7 +671,11 @@ impl Pending {
             task_id: s("task_id"),
             attempt_id: s("attempt_id"),
             state: PState::from_name(&s("state")?)?,
-            history: v.get("history").and_then(|h| h.as_array()).map(|h| h.iter().filter_map(|e| Some((PState::from_name(e.get("state")?.as_str()?)?, e.get("at")?.as_i64()? as u64, e.get("note")?.as_str()?.to_string()))).collect()).unwrap_or_default(),
+            history: v
+                .get("history")
+                .and_then(|h| h.as_array())
+                .map(|h| h.iter().filter_map(|e| Some((PState::from_name(e.get("state")?.as_str()?)?, e.get("at")?.as_i64()? as u64, e.get("note")?.as_str()?.to_string()))).collect())
+                .unwrap_or_default(),
         })
     }
 }
@@ -558,7 +688,24 @@ mod tests {
         Envelope::user("alice", "local-cli", "cli")
     }
     fn ask<'a>(env: &'a Envelope, op: &'a str, target: &'a str, turn: u64) -> NewPending<'a> {
-        NewPending { envelope: env, session: "s1", conversation: "c1", operation_id: op, operation_version: 1, params: Value::obj().with("path", Value::str(target)), target, scope: "workspace", capability: "workspace.file.delete", risk: "YELLOW", qtype: QuestionType::Permission, question: "I need permission to delete the file. Do you authorize this deletion?", asked_turn: turn, ttl_secs: 0, task_id: None, attempt_id: None }
+        NewPending {
+            envelope: env,
+            session: "s1",
+            conversation: "c1",
+            operation_id: op,
+            operation_version: 1,
+            params: Value::obj().with("path", Value::str(target)),
+            target,
+            scope: "workspace",
+            capability: "workspace.file.delete",
+            risk: "YELLOW",
+            qtype: QuestionType::Permission,
+            question: "I need permission to delete the file. Do you authorize this deletion?",
+            asked_turn: turn,
+            ttl_secs: 0,
+            task_id: None,
+            attempt_id: None,
+        }
     }
 
     #[test]

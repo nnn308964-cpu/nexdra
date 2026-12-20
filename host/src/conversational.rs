@@ -45,7 +45,15 @@ impl Conversational {
     pub fn new(state: Option<PathBuf>, channel: &str) -> Conversational {
         let store = state.and_then(|d| Store::open(d.join("pending-authorizations.json")).ok()).unwrap_or_else(Store::in_memory);
         let r = |n| nexdra_kernel::ossl::random_hex(n).unwrap_or_else(|_| "x".into());
-        Conversational { store, principal: "local-user".into(), channel: channel.into(), conversation: format!("conv_{}", r(6)), session: format!("sess_{}", r(6)), turn: AtomicU64::new(0), ids: Mutex::new(HashMap::new()) }
+        Conversational {
+            store,
+            principal: "local-user".into(),
+            channel: channel.into(),
+            conversation: format!("conv_{}", r(6)),
+            session: format!("sess_{}", r(6)),
+            turn: AtomicU64::new(0),
+            ids: Mutex::new(HashMap::new()),
+        }
     }
     fn envelope(&self) -> Envelope {
         Envelope::user(&self.principal, &self.channel, "host")
@@ -129,7 +137,11 @@ impl Conversational {
                 None => Settle::Notice("Declined.".into()),
             },
             ReplyOutcome::Unclear(_) => Settle::Notice("I did not take that as an answer, so nothing was approved. Reply \"yes\" to allow or \"no\" to decline.".into()),
-            ReplyOutcome::Ambiguous(q) => Settle::Notice(format!("{} questions are waiting, so \"yes\" is not clear enough. Answer the one you mean by its id: {}", q.len(), q.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", "))),
+            ReplyOutcome::Ambiguous(q) => Settle::Notice(format!(
+                "{} questions are waiting, so \"yes\" is not clear enough. Answer the one you mean by its id: {}",
+                q.len(),
+                q.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ")
+            )),
             ReplyOutcome::NoPending => Settle::Notice("No question is waiting for an answer, so nothing was approved.".into()),
             ReplyOutcome::Rejected(why) => Settle::Notice(format!("That reply was not accepted: {}.", why)),
         }
@@ -138,7 +150,17 @@ impl Conversational {
     /// The old card's buttons: settle the same record. A "session" grant is not allowed for operations that ask every time.
     pub fn card(&self, num: u64, approve: bool, session: bool) -> ApprovalScope {
         let pid = self.ids.lock().unwrap_or_else(|e| e.into_inner()).get(&num).cloned();
-        let Some(pid) = pid else { return if approve { if session { ApprovalScope::Session } else { ApprovalScope::Once } } else { ApprovalScope::Deny } };
+        let Some(pid) = pid else {
+            return if approve {
+                if session {
+                    ApprovalScope::Session
+                } else {
+                    ApprovalScope::Once
+                }
+            } else {
+                ApprovalScope::Deny
+            };
+        };
         let fresh = self.store.get(&pid).and_then(|p| operations::lookup(&p.operation_id)).map(|o| o.auth == AuthMode::FreshEachTime).unwrap_or(false);
         match self.typed_inner(Some(num), if approve { "yes" } else { "no" }, true) {
             Settle::Answer(_, ApprovalScope::Once) if session && !fresh => ApprovalScope::Session,
@@ -265,7 +287,15 @@ mod tests {
     #[test]
     fn with_a_judge_the_judges_reading_decides_and_unclear_keeps_the_question_open() {
         let c = Conversational::new(None, "stdio");
-        c.set_judge(Some(judge_of(|_q, r| Some(if r.contains("only") { Reply::Unclear } else if r.contains("sure") { Reply::Yes } else { Reply::No }))));
+        c.set_judge(Some(judge_of(|_q, r| {
+            Some(if r.contains("only") {
+                Reply::Unclear
+            } else if r.contains("sure") {
+                Reply::Yes
+            } else {
+                Reply::No
+            })
+        })));
         let p = ask(&c, 1, "WRITE", "a.txt");
         assert!(matches!(c.typed(None, "sure, but only a.txt"), Settle::Notice(_)), "a condition is unclear");
         assert_eq!(c.store().get(&p.id).unwrap().state, PState::AwaitingUserReply, "still open");
