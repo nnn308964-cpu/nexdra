@@ -36,6 +36,8 @@ Inside Nexdra:
 | `/mcp` · `/mcp catalog` | Lists your MCP servers / the servers Nexdra knows how to configure |
 | `/mcp suggest <task>` | Finds catalog servers that fit a task |
 | `/mcp add <id> [key=value]` | Writes the configuration for a catalog server |
+| `/mcp add-url <id> <https://address> [bearer=ENV_NAME]` | Configures a server reached over HTTP; only the variable's NAME is saved |
+| `/mcp fetch-catalog <name> <https://address> sha256=<digest>` or `key=<public key file>` | Downloads a catalog of servers and keeps it only if it matches the digest you give or the signature (`<address>.sig`) of the key you give; `/mcp drop-catalog <name>` forgets it. Nothing is installed |
 | `/mcp new <id> <purpose>` | Creates a custom MCP server project to fill in |
 | `/mcp remove <id>` | Removes it |
 | `/skills` · `/skills new <name> <description> -- <text>` | Lists / creates a skill |
@@ -126,6 +128,18 @@ Steps:
   }
 }
 ```
+
+A server reached over HTTP (MCP Streamable HTTP) uses `url` instead of `command`. Plain `http://` is accepted only for this machine; any other address must be `https://`, and it may not contain a user name or password. A bearer token is given as the NAME of an environment variable:
+
+```json
+"mcp": {
+  "url": "https://mcp.example.com/mcp",
+  "permissions": ["NETWORK", "EXTERNAL_SIDE_EFFECT"],
+  "bearer_env": "MY_REMOTE_TOKEN"
+}
+```
+
+The token is read from your environment when the server starts and is sent only to that address: a redirect is never followed, and the token is not an argument, not in the manifest and not in error messages. As with a local server, what the server says about its own tools is not trusted: every tool needs the permissions you declared.
 
 * `command` / `args`: what to run. On Windows `npx` resolves to `npx.cmd`; `python` and `python3` mean the interpreter that runs
   the adapter (so the Microsoft Store `python3` stub is never used).

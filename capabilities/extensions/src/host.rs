@@ -2,6 +2,7 @@
 //! Executor, so the kernel's permission engine authorizes the declared needs first; the module only
 //! receives the resolved, confined paths (never the raw input paths).
 
+use crate::mcp_policy::{McpGovernance, Verdict, now_secs};
 use crate::manifest::{Access, ExtensionManifest, ToolDecl};
 use nexdra_kernel::json::Value;
 use nexdra_kernel::permissions::{Category, Grant, Target};
@@ -56,6 +57,16 @@ pub struct ExternalTool {
     decl: ToolDecl,
     module_id: String,
     skill: Option<nexdra_tool_runtime::catalog::ToolSkill>,
+    /// MCP tools only: the shared inventory/policy handle and this tool's identity in it.
+    gov: Option<ToolGovernance>,
+}
+
+/// What ties one MCP tool to the per-tool policy: checked immediately before every call, by every caller.
+#[derive(Clone)]
+pub struct ToolGovernance {
+    pub gov: Arc<McpGovernance>,
+    pub schema_hash: String,
+    pub effect_hint: String,
 }
 
 pub fn spec_for(m: &ExtensionManifest, d: &ToolDecl) -> ToolSpec {
@@ -110,7 +121,23 @@ pub fn read_skill(dir: &std::path::Path, rel: &str, version: &str) -> Option<nex
 
 impl ExternalTool {
     pub fn new(m: &ExtensionManifest, d: &ToolDecl, host: Arc<ExtensionHost>) -> ExternalTool {
-        ExternalTool { spec: spec_for(m, d), host, decl: d.clone(), module_id: m.base.module_id.clone(), skill: load_skill(m, d) }
+        ExternalTool { spec: spec_for(m, d), host, decl: d.clone(), module_id: m.base.module_id.clone(), skill: load_skill(m, d), gov: None }
+    }
+
+    pub fn with_governance(mut self, g: ToolGovernance) -> ExternalTool {
+        self.gov = Some(g);
+        self
+    }
+
+    fn remote_name(&self) -> &str {
+        self.decl.remote_name.as_deref().unwrap_or(&self.decl.name)
+    }
+
+    fn verdict(&self, input: &Value, ctx: &ExecContext, consume: bool) -> Verdict {
+        match &self.gov {
+            None => Verdict::NoRule,
+            Some(g) => g.gov.policy.evaluate(&self.module_id, self.remote_name(), &g.schema_hash, &g.effect_hint, input, &g.gov.context(&ctx.principal.id()), now_secs(), consume),
+        }
     }
 }
 
@@ -133,6 +160,12 @@ impl Tool for ExternalTool {
                     let category = if p.access == Access::Read { Category::Read } else { Category::Write };
                     out.push(Need { category, target: Target::Path(s.into()), cwd: None });
                 }
+            }
+        }
+        if let Some(g) = &self.gov {
+            // Refuse before asking the person anything when a standing denial already covers this tool.
+            if let Verdict::Deny { reason, .. } = g.gov.policy.evaluate_before_call(&self.module_id, self.remote_name(), &g.schema_hash, &g.effect_hint, &g.gov.context(""), now_secs()) {
+                return Err(format!("not allowed: {}", reason));
             }
         }
         let label = format!("ext:{}:{}", self.module_id, self.decl.name);
@@ -162,9 +195,20 @@ impl Tool for ExternalTool {
                 }
             }
         }
+        // The per-tool policy is checked here, immediately before the call, for every caller: the model, a retry, a resumed task, a
+        // sub-agent. A revocation or a denial made a moment ago therefore applies to this call.
+        match self.verdict(input, ctx, true) {
+            Verdict::Deny { reason, .. } => return Err(ToolError::Failed(format!("not allowed: {}", reason))),
+            Verdict::Allow { rule } => {
+                if let Some(g) = &self.gov {
+                    let _ = nexdra_kernel::acs::audit(&g.gov.audit_dir, "mcp.tool_call_allowed", &format!("{}::{}", self.module_id, self.remote_name()), &format!("rule {}", rule), &ctx.principal.id());
+                }
+            }
+            Verdict::Ask { .. } | Verdict::NoRule => {}
+        }
         let remaining = ctx.deadline.saturating_duration_since(Instant::now());
         let timeout = remaining.min(Duration::from_millis(self.decl.timeout_ms));
-        let params = Value::obj().with("tool", Value::str(&self.decl.name)).with("input", args).with("correlation_id", Value::str(&ctx.correlation_id));
+        let params = Value::obj().with("tool", Value::str(self.remote_name())).with("input", args).with("correlation_id", Value::str(&ctx.correlation_id));
         match self.host.call("tool.call", params, timeout) {
             Ok(v) => match v.get("output") {
                 Some(o) if o.as_object().is_some() => Ok(o.clone()),

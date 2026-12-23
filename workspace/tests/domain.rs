@@ -24,13 +24,7 @@ fn obj(w: &Workspace, ty: &str, p: Option<&str>, fields: &str) -> Result<Done, W
     w.create_object(NewObject { actor: &user(), ty, project_id: p, fields: json::parse(fields).unwrap(), tags: vec![], label: Label::UserConfirmed, source: "test", op_key: None })
 }
 fn design(c: Complexity, folders: &[(&str, Option<&str>)], notes: usize) -> Design {
-    Design {
-        complexity: c,
-        rationale: "because the goal needs it".into(),
-        folders: folders.iter().map(|(n, p)| FolderSpec { name: n.to_string(), parent: p.map(String::from) }).collect(),
-        notes: (0..notes).map(|i| (format!("n{}", i), "x".into())).collect(),
-        types_used: vec![],
-    }
+    Design { complexity: c, rationale: "because the goal needs it".into(), folders: folders.iter().map(|(n, p)| FolderSpec { name: n.to_string(), parent: p.map(String::from) }).collect(), notes: (0..notes).map(|i| (format!("n{}", i), "x".into())).collect(), types_used: vec![] }
 }
 
 #[test]
@@ -71,15 +65,7 @@ fn validation_reports_every_problem_and_nothing_is_written_when_it_fails() {
 fn custom_types_use_the_same_machinery_and_versions_may_only_extend() {
     let (w, _) = ws("types");
     let a = user();
-    let exp = Schema {
-        name: "experiment".into(),
-        version: 1,
-        builtin: false,
-        fields: vec![
-            Field { name: "hypothesis".into(), ty: FieldType::Text, required: true },
-            Field { name: "state".into(), ty: FieldType::Select(vec!["planned".into(), "running".into()]), required: true },
-        ],
-    };
+    let exp = Schema { name: "experiment".into(), version: 1, builtin: false, fields: vec![Field { name: "hypothesis".into(), ty: FieldType::Text, required: true }, Field { name: "state".into(), ty: FieldType::Select(vec!["planned".into(), "running".into()]), required: true }] };
     w.define_type(&a, exp.clone()).unwrap();
     let p = project(&w, "Energy");
     let ok = obj(&w, "experiment", Some(&p), r#"{"hypothesis":"H1","state":"planned"}"#).unwrap();
@@ -118,30 +104,9 @@ fn an_agent_cannot_claim_the_person_confirmed_something_and_every_change_leaves_
     let (w, _) = ws("prov");
     let p = project(&w, "A");
     let agent = Actor::agent("planner");
-    let bad = w.create_object(NewObject {
-        actor: &agent,
-        ty: "decision",
-        project_id: Some(&p),
-        fields: json::parse(r#"{"statement":"use Rust","status":"accepted"}"#).unwrap(),
-        tags: vec![],
-        label: Label::UserConfirmed,
-        source: "model",
-        op_key: None,
-    });
+    let bad = w.create_object(NewObject { actor: &agent, ty: "decision", project_id: Some(&p), fields: json::parse(r#"{"statement":"use Rust","status":"accepted"}"#).unwrap(), tags: vec![], label: Label::UserConfirmed, source: "model", op_key: None });
     assert!(matches!(bad, Err(WsError::Refused(_))));
-    let id = w
-        .create_object(NewObject {
-            actor: &agent,
-            ty: "decision",
-            project_id: Some(&p),
-            fields: json::parse(r#"{"statement":"use Rust","status":"proposed"}"#).unwrap(),
-            tags: vec!["lang".into()],
-            label: Label::Proposed,
-            source: "model",
-            op_key: None,
-        })
-        .unwrap()
-        .id;
+    let id = w.create_object(NewObject { actor: &agent, ty: "decision", project_id: Some(&p), fields: json::parse(r#"{"statement":"use Rust","status":"proposed"}"#).unwrap(), tags: vec!["lang".into()], label: Label::Proposed, source: "model", op_key: None }).unwrap().id;
     let o = w.get(&id, &Scope::Workspace).unwrap();
     assert_eq!((o.label.as_str(), o.created_by.as_str()), ("proposed", "planner"));
     w.update_object(&user(), &id, &json::parse(r#"{"status":"accepted","decided_on":"2026-12-17"}"#).unwrap(), None, None, &Scope::Workspace).unwrap();
@@ -158,18 +123,7 @@ fn an_agent_cannot_claim_the_person_confirmed_something_and_every_change_leaves_
 fn a_retry_with_the_same_key_changes_nothing_and_a_stale_update_is_a_conflict() {
     let (w, _) = ws("idem");
     let p = project(&w, "A");
-    let mk = || {
-        w.create_object(NewObject {
-            actor: &user(),
-            ty: "note",
-            project_id: Some(&p),
-            fields: json::parse(r#"{"title":"once"}"#).unwrap(),
-            tags: vec![],
-            label: Label::UserConfirmed,
-            source: "t",
-            op_key: Some("req-1"),
-        })
-    };
+    let mk = || w.create_object(NewObject { actor: &user(), ty: "note", project_id: Some(&p), fields: json::parse(r#"{"title":"once"}"#).unwrap(), tags: vec![], label: Label::UserConfirmed, source: "t", op_key: Some("req-1") });
     let a = mk().unwrap();
     let b = mk().unwrap();
     assert!(!a.replayed && b.replayed && a.id == b.id);
@@ -237,8 +191,7 @@ fn relationships_are_validated_typed_acyclic_and_queryable() {
 fn a_project_with_a_design_is_created_whole_or_not_at_all_and_complexity_is_capped() {
     let (w, _) = ws("design");
     let u = user();
-    let np =
-        |name: &'static str, d: Option<Design>, key: Option<&'static str>| NewProject { actor: &u, name, purpose: "goal", design: d, label: Label::UserConfirmed, op_key: key, allow_same_name: false };
+    let np = |name: &'static str, d: Option<Design>, key: Option<&'static str>| NewProject { actor: &u, name, purpose: "goal", design: d, label: Label::UserConfirmed, op_key: key, allow_same_name: false };
     // a rich-but-valid medium design
     let d = design(Complexity::Medium, &[("Sources", None), ("Notes", None), ("Papers", Some("Sources"))], 2);
     let id = w.create_project(np("Energy storage", Some(d), Some("k1"))).unwrap();
@@ -272,17 +225,7 @@ fn a_project_with_a_design_is_created_whole_or_not_at_all_and_complexity_is_capp
     assert!(allowed.is_ok());
     // an agent's design is labelled as the agent's proposal, never as user-confirmed
     let agent = Actor::agent("architect");
-    let ap = w
-        .create_project(NewProject {
-            actor: &agent,
-            name: "Agent made",
-            purpose: "p",
-            design: Some(design(Complexity::Simple, &[("Docs", None)], 0)),
-            label: Label::Proposed,
-            op_key: None,
-            allow_same_name: false,
-        })
-        .unwrap();
+    let ap = w.create_project(NewProject { actor: &agent, name: "Agent made", purpose: "p", design: Some(design(Complexity::Simple, &[("Docs", None)], 0)), label: Label::Proposed, op_key: None, allow_same_name: false }).unwrap();
     let kids = w.list(&Filter { project_id: Some(ap.id.clone()), ..Default::default() }, &Scope::Workspace, None, 10).unwrap();
     assert_eq!(kids[0].label, "proposed");
     assert!(w.verify_store().unwrap());
@@ -409,8 +352,7 @@ fn listing_is_filtered_paged_and_stable_for_a_thousand_projects() {
     let u = user();
     let mut batch_ids = vec![];
     for i in 0..1000 {
-        let id =
-            w.create_project(NewProject { actor: &u, name: &format!("Project {:04}", i), purpose: "bulk", design: None, label: Label::UserConfirmed, op_key: None, allow_same_name: true }).unwrap().id;
+        let id = w.create_project(NewProject { actor: &u, name: &format!("Project {:04}", i), purpose: "bulk", design: None, label: Label::UserConfirmed, op_key: None, allow_same_name: true }).unwrap().id;
         batch_ids.push(id);
     }
     let f = Filter { ty: Some("project".into()), ..Default::default() };

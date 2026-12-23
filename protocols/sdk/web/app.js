@@ -13,6 +13,7 @@ import { paletteActive, filterCommands, groupByCategory, parseSlash, argContext,
 import { redact } from "./redact.js";
 import { createConnect, createAttachments, splitModel, isLongText } from "./connect.js";
 import { createMemory } from "./memory.js";
+import { createPermissions } from "./permissions.js";
 import { createWorkspace } from "./workspace.js";
 
 const $ = (id) => document.getElementById(id);
@@ -54,7 +55,7 @@ function paintStatic() {
   $("tagline").textContent = L("tagline"); $("recentLabel").textContent = L("recent");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
   const items = [["workspace", "folder", () => (S.conv ? filesDialog() : toast(L("needConversation"), "error")), null], ["agents", "agents", () => setInspector(true, "execution"), null], ["tools", "tools", () => setInspector(true, "tools"), null],
-    ["artifacts", "files", () => openArtifacts({ wm, L, toast, root: $("messages") }), null], ["wos", "folder", () => wos.open(), null], ["memory", "memory", () => mem.open(), null], ["commands", "command", () => openPalette("modal"), mac ? "⌘K" : "Ctrl K"], ["settings", "settings", () => settingsDialog(), null]];
+    ["artifacts", "files", () => openArtifacts({ wm, L, toast, root: $("messages") }), null], ["wos", "folder", () => wos.open(), null], ["memory", "memory", () => mem.open(), null], ["permissions", "shield", () => perms.open(), null], ["commands", "command", () => openPalette("modal"), mac ? "⌘K" : "Ctrl K"], ["settings", "settings", () => settingsDialog(), null]];
   const nav = $("nav"); nav.textContent = "";
   for (const [k, ic, fn, kbd] of items) nav.append(el("button", { type: "button", class: "nav-btn", title: L("nav_" + k), onclick: () => { closeDrawer(); fn(); } }, icon(ic, 18), el("span", { text: L("nav_" + k) }), kbd ? el("span", { class: "kbd", text: kbd }) : null));
   const cb = $("collapseBtn"); cb.textContent = ""; cb.append(icon("chevron", 16)); cb.setAttribute("aria-label", L(S.collapsed ? "expand" : "collapse")); cb.title = L(S.collapsed ? "expand" : "collapse"); cb.setAttribute("aria-expanded", String(!S.collapsed));
@@ -833,6 +834,7 @@ const wm = createWM({ host: $("wm"), bar: $("taskbar"), L });
 $("taskbar").setAttribute("aria-label", L("wmBar"));
 const about = createAbout({ L, version: () => S.version });
 const mem = createMemory({ api, L, redact });
+const perms = createPermissions({ api, L, redact });
 const wos = createWorkspace({ api, L, redact });
 const att = createAttachments({ api, L, onChange: () => renderAttach() });
 function renderAttach() { const r = $("attachRow"); r.textContent = ""; r.append(...att.chips()); r.hidden = att.count === 0; }

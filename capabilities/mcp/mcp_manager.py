@@ -13,8 +13,13 @@ import json
 import os
 import re
 import shutil
+import hashlib
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG = os.path.join(HERE, "catalog.json")
@@ -63,8 +68,136 @@ def _write_json(path, obj):
 
 # ---- catalog and suggestions -------------------------------------------------------------------------------------
 
-def catalog():
-    return _read_json(CATALOG)["servers"]
+def catalog(cfg=None):
+    """The bundled catalog, then any downloaded ones (already verified when they were saved). A downloaded entry can never
+    replace a bundled one or an earlier downloaded one with the same id."""
+    out = list(_read_json(CATALOG)["servers"])
+    seen = {s["id"] for s in out}
+    d = os.path.join(cfg or config_dir(), "catalogs")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.endswith(".json"):
+            doc = _read_json_or(os.path.join(d, f), {})
+            for e in doc.get("servers", []):
+                if e.get("id") not in seen:
+                    seen.add(e["id"])
+                    out.append(dict(e, from_catalog=f[:-5]))
+    return out
+
+
+MAX_CATALOG = 1_000_000
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+
+def _entry_problem(e):
+    """Why a downloaded catalog entry is refused, or None. Entries are only suggestions, but they would later be written as
+    manifests, so they must meet the same rules as one the person writes."""
+    if not isinstance(e, dict):
+        return "not an object"
+    for k in ("id", "name", "summary"):
+        if not isinstance(e.get(k), str) or not e[k] or len(e[k]) > 500:
+            return "'%s' is missing or too long" % k
+    if not ID_RE.match(e["id"]):
+        return "bad id"
+    if not isinstance(e.get("tags", []), list) or not all(isinstance(t, str) for t in e.get("tags", [])):
+        return "tags must be a list of text"
+    perms = e.get("permissions")
+    if not isinstance(perms, list) or not all(p in CATEGORIES for p in perms):
+        return "permissions must be a list of known categories"
+    env = e.get("env", [])
+    if not isinstance(env, list) or not all(isinstance(x, str) and ENV_RE.match(x) for x in env):
+        return "env must be a list of variable NAMES"
+    if ("url" in e) == ("command" in e):
+        return "needs exactly one of 'command' or 'url'"
+    if "url" in e:
+        try:
+            check_url(e["url"])
+        except ManagerError as x:
+            return str(x)
+        if "bearer_env" in e and not (isinstance(e["bearer_env"], str) and ENV_RE.match(e["bearer_env"])):
+            return "bearer_env must be a variable NAME"
+    else:
+        if not isinstance(e["command"], str) or not e["command"] or not isinstance(e.get("args", []), list) or not all(isinstance(a, str) for a in e.get("args", [])):
+            return "command and args must be text"
+        e.setdefault("args", [])
+    return None
+
+
+def _download(url, limit):
+    import mcp_adapter  # same directory; its redirect refusal keeps a catalogue address from handing us to another host
+    check_url(url)
+    opener = urllib.request.build_opener(mcp_adapter._NoRedirect)
+    try:
+        with opener.open(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=20) as r:
+            body = r.read(limit + 1)
+    except urllib.error.HTTPError as x:
+        raise ManagerError("the server answered HTTP %d%s" % (x.code, " (redirects are not followed)" if 300 <= x.code < 400 else ""))
+    except (urllib.error.URLError, OSError) as x:
+        raise ManagerError("cannot reach %s: %s" % (url, getattr(x, "reason", x)))
+    if len(body) > limit:
+        raise ManagerError("the download is larger than %d bytes" % limit)
+    return body
+
+
+def _verify_ed25519(pub_pem, data, sig):
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise ManagerError("OpenSSL is needed to check a signature and was not found; use --sha256 instead or install OpenSSL")
+    if len(sig) != 64:
+        return False
+    with tempfile.TemporaryDirectory() as t:
+        for n, b in (("d", data), ("s", sig)):
+            with open(os.path.join(t, n), "wb") as f:
+                f.write(b)
+        r = subprocess.run([openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", pub_pem, "-in", os.path.join(t, "d"), "-sigfile", os.path.join(t, "s")], capture_output=True, text=True)
+    if r.returncode == 0:
+        return True
+    if "Signature Verification Failure" in r.stdout + r.stderr:
+        return False
+    raise ManagerError("signature check could not run: " + (r.stderr or r.stdout).strip().splitlines()[0][:200])
+
+
+def fetch_catalog(name, url, sha256=None, key=None, cfg=None):
+    """Downloads a catalog of MCP servers and keeps it only if it is authentic. The person must give EITHER the SHA-256 of the
+    document (obtained some other way) OR an Ed25519 public key (the document must then have a signature at <url>.sig).
+    Nothing is installed or started; entries are suggestions that `add` can later turn into a manifest."""
+    if not NAME_RE.match(name or ""):
+        raise ManagerError("the catalog name must be lowercase letters, digits, - or _")
+    if bool(sha256) == bool(key):
+        raise ManagerError("give exactly one of --sha256 <digest> or --key <public key file>: an unchecked catalog is not accepted")
+    body = _download(url, MAX_CATALOG)
+    digest = hashlib.sha256(body).hexdigest()
+    if sha256:
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256) or digest != sha256.lower():
+            raise ManagerError("the downloaded catalog does not match the SHA-256 you gave; nothing was saved")
+    else:
+        if not os.path.isfile(key):
+            raise ManagerError("cannot read the public key file " + key)
+        if not _verify_ed25519(key, body, _download(url + ".sig", 4096)):
+            raise ManagerError("the catalog's signature is not valid for that key; nothing was saved")
+    try:
+        doc = json.loads(body.decode("utf-8"))
+        entries = doc["servers"]
+        assert isinstance(entries, list)
+    except (ValueError, KeyError, AssertionError, UnicodeDecodeError):
+        raise ManagerError("the catalog is not a JSON document with a 'servers' list; nothing was saved")
+    good, rejected = [], []
+    for e in entries:
+        why = _entry_problem(e)
+        (rejected.append("%s: %s" % (e.get("id", "?") if isinstance(e, dict) else "?", why)) if why else good.append(e))
+    if not good:
+        raise ManagerError("the catalog has no usable entries; nothing was saved" + (" (" + "; ".join(rejected[:3]) + ")" if rejected else ""))
+    _write_json(os.path.join(cfg or config_dir(), "catalogs", name + ".json"),
+                {"source": url, "sha256": digest, "fetched": int(time.time()), "checked_by": "sha256" if sha256 else "signature", "servers": good})
+    return {"saved": name, "entries": len(good), "rejected": rejected, "sha256": digest, "checked_by": "sha256" if sha256 else "signature",
+            "installs_nothing": True}
+
+
+def drop_catalog(name, cfg=None):
+    path = os.path.join(cfg or config_dir(), "catalogs", name + ".json")
+    if not NAME_RE.match(name or "") or not os.path.isfile(path):
+        raise ManagerError("no downloaded catalog called '%s'" % name)
+    os.remove(path)
+    return {"dropped": name}
 
 
 def _words(text):
@@ -97,6 +230,42 @@ def suggest(task, limit=5):
     return out
 
 
+TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "targets.json")
+
+
+def targets(query="", category=None, first_wave=False, limit=10):
+    """Searches the 500 integration TARGETS. A target is a service or capability Nexdra wants to reach, not proof that an MCP server for it
+    exists: `installable` is true only when the bundled/downloaded catalogue has a configured entry (`catalog_id`); everything else says
+    what is still to be done and carries no install command."""
+    data = _read_json(TARGETS_FILE)
+    limit = max(1, min(int(limit), 50))
+    have = {s["id"] for s in catalog()}
+    q = _words(query)
+    rows = []
+    pool = [dict(t, first_wave_rank=None) for t in data["targets"]]
+    rank = {t["slug"]: t["rank"] for t in data["first_wave"]}
+    for t in pool:
+        t["first_wave_rank"] = rank.get(t["slug"])
+    if first_wave:
+        pool = [dict(t, n=None, category="first-wave shortlist", status="unverified", first_wave_rank=t["rank"]) for t in data["first_wave"]]
+    for t in pool:
+        if category and category.lower() not in t["category"].lower():
+            continue
+        hay = set(_words(t["name"] + " " + t["category"] + " " + t.get("purpose", "")))
+        score = sum(3 if w in _words(t["name"]) else 1 for w in q if w in hay)
+        if q and not score:
+            continue
+        rows.append((-score, t.get("first_wave_rank") or 999, t.get("n") or 0, t))
+    rows.sort(key=lambda r: r[:3])
+    out = []
+    for _, _, _, t in rows[:limit]:
+        cid = t.get("catalog_id") if t.get("catalog_id") in have else None
+        out.append({"name": t["name"], "category": t["category"], "status": t.get("status", "unverified"), "first_wave_rank": t.get("first_wave_rank"),
+                    "installable": bool(cid), "catalog_id": cid,
+                    "next_step": "install it from the catalogue (id %s)" % cid if cid else "no configured server yet: find an implementation in the official MCP Registry or a reviewed catalogue and check it before use; if none exists it needs an adapter"})
+    return {"total_targets": len(data["targets"]), "matches": len(rows), "shown": len(out), "results": out, "note": data["note"]}
+
+
 # ---- installed extensions ----------------------------------------------------------------------------------------
 
 def installed(cfg=None):
@@ -116,8 +285,11 @@ def installed(cfg=None):
         item = {"id": m.get("module_id", name), "type": m.get("type", "?"), "name": m.get("name", name), "version": m.get("version", ""),
                 "permissions": m.get("permissions", []), "dir": os.path.join(root, name)}
         if m.get("type") == "mcp":
-            item["command"] = " ".join([m.get("mcp", {}).get("command", "")] + m.get("mcp", {}).get("args", []))
-            item["env"] = m.get("mcp", {}).get("env", [])
+            mm = m.get("mcp", {})
+            item["command"] = " ".join([mm.get("command", "")] + mm.get("args", []))
+            if mm.get("url"):
+                item["url"] = mm["url"]
+            item["env"] = list(mm.get("env", [])) + ([mm["bearer_env"]] if mm.get("bearer_env") and mm["bearer_env"] not in mm.get("env", []) else [])
             item["missing_env"] = [e for e in item["env"] if not os.environ.get(e)]
         if m.get("tools"):
             item["tools"] = [t.get("name") for t in m["tools"]]
@@ -185,10 +357,12 @@ def add(server_id, params=None, cfg=None):
     """Writes the extension.json for a catalog server. Nothing is installed or started; the first run of Nexdra asks to
     authorise starting it."""
     params = params or {}
-    found = [s for s in catalog() if s["id"] == server_id]
+    found = [s for s in catalog(cfg) if s["id"] == server_id]
     if not found:
         raise ManagerError("'%s' is not in the catalog. Use `suggest` to search, or `scaffold` to create a server." % server_id)
     s = found[0]
+    if "url" in s:
+        return add_url(server_id, s["url"], s.get("bearer_env"), s["permissions"], cfg)
     args = []
     for a in s["args"]:
         m = re.fullmatch(r"\{(\w+)\}", a)
@@ -206,6 +380,60 @@ def add(server_id, params=None, cfg=None):
     return {"installed": server_id, "dir": d, "permissions": s["permissions"], "env": s.get("env", []),
             "missing_env": [e for e in s.get("env", []) if not os.environ.get(e)], "missing_programs": missing_tools,
             "setup": s.get("setup", ""), "caution": s.get("caution", "")}
+
+
+def check_url(url):
+    """The same rule the host applies when it loads the manifest: https, or http only for this machine; no user name or password."""
+    m = re.fullmatch(r"(https?)://([^/?#\s]+)(?:[/?#]\S*)?", url or "")
+    if not m or len(url) > 2000:
+        raise ManagerError("the address must look like https://host/path (http:// is allowed only for localhost)")
+    scheme, authority = m.group(1), m.group(2)
+    if "@" in authority:
+        raise ManagerError("the address must not contain a user name or password; give the token with --bearer-env NAME")
+    host = authority[1:].split("]")[0] if authority.startswith("[") else authority.rsplit(":", 1)[0] if ":" in authority else authority
+    if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
+        raise ManagerError("plain http to another machine would send the token unprotected; use https")
+
+
+def add_url(server_id, url, bearer_env=None, perms=None, cfg=None):
+    """Configures an MCP server reached over HTTP. Nothing is contacted: the first run asks to authorise starting it.
+    The token itself is never written anywhere: only the NAME of the environment variable that holds it."""
+    if not ID_RE.match(server_id or ""):
+        raise ManagerError("the id must be lowercase letters, digits, - or _")
+    check_url(url)
+    perms = perms or ["EXTERNAL_SIDE_EFFECT", "NETWORK"]
+    unknown = [p for p in perms if p not in CATEGORIES]
+    if unknown:
+        raise ManagerError("unknown permission categories: " + ", ".join(unknown))
+    if bearer_env is not None and not ENV_RE.match(bearer_env):
+        raise ManagerError("environment variable names must look like MY_TOKEN: " + bearer_env)
+    if server_id in installed_ids(cfg):
+        raise ManagerError("'%s' is already installed (remove it first to change it)" % server_id)
+    mcp = {"url": url, "permissions": perms}
+    if bearer_env:
+        mcp["bearer_env"] = bearer_env
+    manifest = {"module_id": server_id, "name": server_id, "description": "MCP server at " + url, "version": "1.0.0", "type": "mcp", "runtime": "python",
+                "contract_version": "1", "entrypoint": "unused.py", "permissions": perms, "mcp": mcp}
+    d = os.path.join(ext_dir(cfg), server_id)
+    _write_json(os.path.join(d, "extension.json"), manifest)
+    return {"installed": server_id, "dir": d, "url": url, "permissions": perms, "bearer_env": bearer_env,
+            "missing_env": [bearer_env] if bearer_env and not os.environ.get(bearer_env) else [],
+            "caution": "Every tool of this server is treated as needing: " + ", ".join(perms) + ". The server's own claims about its tools are not trusted."}
+
+
+def configure(server_id, bearer_env=None, cfg=None):
+    """Changes which environment variable NAME holds an installed HTTP server's token. The token itself is never handled here."""
+    if not ID_RE.match(server_id or "") or server_id not in installed_ids(cfg):
+        raise ManagerError("no installed extension '%s'" % server_id)
+    if bearer_env is None or not ENV_RE.match(bearer_env):
+        raise ManagerError("environment variable names must look like MY_TOKEN")
+    path = os.path.join(ext_dir(cfg), server_id, "extension.json")
+    m = _read_json(path)
+    if m.get("type") != "mcp" or "url" not in m.get("mcp", {}):
+        raise ManagerError("only servers reached by address have a token name to change; this one gets its credentials from its own environment names")
+    m["mcp"]["bearer_env"] = bearer_env
+    _write_json(path, m)
+    return {"configured": server_id, "bearer_env": bearer_env, "missing_env": [] if os.environ.get(bearer_env) else [bearer_env]}
 
 
 def remove(ext_id, cfg=None):
@@ -402,7 +630,14 @@ HELP = """commands:
   list                         installed extensions, MCP servers and skills
   catalog                      the MCP servers Nexdra knows how to configure
   suggest <task words>         catalog servers that fit a task
+  targets [words] [--category C] [--first-wave] [--limit N]  search the 500 integration targets (not proof a server exists)
   add <id> [--param k=v ...]   configure a catalog server
+  configure <id> --bearer-env NAME  change the NAME of the variable holding an HTTP server's token
+  fetch-catalog <name> <https://...> (--sha256 <digest> | --key <public key>)
+                               download a catalog of servers; kept only if it matches the digest or signature
+  drop-catalog <name>          forget a downloaded catalog
+  add-url <id> <https://...> [--bearer-env NAME] [--perm CATEGORY ...]
+                               configure an MCP server reached over HTTP (the token stays in your environment)
   remove <id>                  delete an installed extension
   scaffold <id> [summary]      create a new custom MCP server project
   skill <name> <description>   create a skill (body read from stdin)
@@ -424,6 +659,19 @@ def main(argv):
             res = {"task": " ".join(rest), "suggestions": suggest(" ".join(rest))}
             if not res["suggestions"]:
                 res["note"] = "nothing in the catalog fits; `scaffold` creates a custom server"
+        elif cmd == "targets":
+            opts, words, i = {}, [], 0
+            while i < len(rest):
+                if rest[i] in ("--category", "--limit") and i + 1 < len(rest):
+                    opts[rest[i][2:]] = rest[i + 1]
+                    i += 2
+                elif rest[i] == "--first-wave":
+                    opts["first"] = True
+                    i += 1
+                else:
+                    words.append(rest[i])
+                    i += 1
+            res = targets(" ".join(words), opts.get("category"), bool(opts.get("first")), opts.get("limit", 10))
         elif cmd == "add":
             params, ids, i = {}, [], 0
             while i < len(rest):
@@ -437,6 +685,42 @@ def main(argv):
             if len(ids) != 1:
                 raise ManagerError("usage: add <id> [--param k=v]")
             res = add(ids[0], params)
+        elif cmd == "add-url":
+            pos, bearer, perms, i = [], None, [], 0
+            while i < len(rest):
+                if rest[i] == "--bearer-env" and i + 1 < len(rest):
+                    bearer, i = rest[i + 1], i + 2
+                elif rest[i] == "--perm" and i + 1 < len(rest):
+                    perms.append(rest[i + 1])
+                    i += 2
+                else:
+                    pos.append(rest[i])
+                    i += 1
+            if len(pos) != 2:
+                raise ManagerError("usage: add-url <id> <https://...> [--bearer-env NAME] [--perm CATEGORY ...]")
+            res = add_url(pos[0], pos[1], bearer, perms or None)
+        elif cmd == "fetch-catalog":
+            opts = {}
+            pos = []
+            i = 0
+            while i < len(rest):
+                if rest[i] in ("--sha256", "--key") and i + 1 < len(rest):
+                    opts[rest[i][2:]] = rest[i + 1]
+                    i += 2
+                else:
+                    pos.append(rest[i])
+                    i += 1
+            if len(pos) != 2:
+                raise ManagerError("usage: fetch-catalog <name> <https://address> (--sha256 <digest> | --key <public key file>)")
+            res = fetch_catalog(pos[0], pos[1], opts.get("sha256"), opts.get("key"))
+        elif cmd == "drop-catalog":
+            if len(rest) != 1:
+                raise ManagerError("usage: drop-catalog <name>")
+            res = drop_catalog(rest[0])
+        elif cmd == "configure":
+            if len(rest) != 3 or rest[1] != "--bearer-env":
+                raise ManagerError("usage: configure <id> --bearer-env NAME")
+            res = configure(rest[0], rest[2])
         elif cmd == "remove":
             if len(rest) != 1:
                 raise ManagerError("usage: remove <id>")

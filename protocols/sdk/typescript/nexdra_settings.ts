@@ -12,7 +12,7 @@ const MAX_SECRET = 8000;
 
 export const MEMORY_FILE = "@MEMORY_FILE@"; // the bridge swaps this for a private temporary file holding `file`, and deletes it afterwards
 export const MEMORY_REPORTS = ["stats", "search", "recent", "retrieved", "inspect", "sources", "health"];
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SCOPES = ["user", "project", "episodic"];
 // ---- Workspace OS (the host's `wos` command: ONE JSON request on stdin, run as the person) ----
 export const WOS_READ = ["status", "types", "get", "list", "relations", "dependents", "events", "grants", "providers", "revisions", "read_content", "check_file", "duplicates", "plan_get", "search", "collection_members", "inbox_list", "health", "portfolio", "attention", "context", "resume", "handover", "sync_status", "resolve", "check_design", "gc_blobs", "simulate", "mode_get"];
@@ -110,6 +110,18 @@ export function settingsCall(route: string, b: Record<string, unknown>): Setting
       if (!str(b.data) || !b.data.trim()) return { error: "data is required (a memory export)" };
       return { args: ["usermem", "import", "--file", MEMORY_FILE, ...(b.overwrite === true ? ["--confirm"] : [])], file: b.data };
     }
+    // ---- AI Permissions screen (the host's `permissions-screen`, `lockdown` and `permissions-cancel` commands; person-only, never a chat operation) ----
+    case "permissions": return { args: ["permissions-screen"], readOnly: true };
+    case "permissions/lockdown": {
+      if (b.confirm !== true) return { error: "confirm: true is required to change Emergency Lockdown" };
+      if (typeof b.on !== "boolean") return { error: "on must be true or false" };
+      return { args: ["lockdown", b.on ? "on" : "off"] };
+    }
+    case "permissions/cancel": {
+      if (b.confirm !== true) return { error: "confirm: true is required to withdraw a prepared action" };
+      if (!str(b.id) || !ID.test(b.id)) return { error: "id must be the id of a waiting action" };
+      return { args: ["permissions-cancel", "--id", b.id] };
+    }
     case "wos": {
       if (!str(b.action)) return { error: "action is required" };
       const read = WOS_READ.includes(b.action);
@@ -123,4 +135,4 @@ export function settingsCall(route: string, b: Record<string, unknown>): Setting
     default: return { error: "unknown setting" };
   }
 }
-export const SETTINGS_ROUTES = ["providers", "secrets", "model", "provider", "provider/remove", "secret", "secret/revoke", "memory/status", "memory/list", "memory/export", "memory/report", "memory/add", "memory/update", "memory/forget", "memory/enable", "memory/clear", "memory/import", "wos"];
+export const SETTINGS_ROUTES = ["providers", "secrets", "model", "provider", "provider/remove", "secret", "secret/revoke", "memory/status", "memory/list", "memory/export", "memory/report", "memory/add", "memory/update", "memory/forget", "memory/enable", "memory/clear", "memory/import", "wos", "permissions", "permissions/lockdown", "permissions/cancel"];

@@ -104,7 +104,7 @@ function skillItems(env: SourceEnv): ArgItem[] {
 }
 
 registerCompletion("/mcp", {
-  subcommands: sub([["list", "your MCP servers and their tools"], ["catalog", "servers Nexdra can configure"], ["suggest", "find a server for a task"], ["add", "configure a catalog server"], ["remove", "remove an installed server"], ["new", "create an empty custom server"]]),
+  subcommands: sub([["list", "your MCP servers and their tools"], ["catalog", "servers Nexdra can configure"], ["suggest", "find a server for a task"], ["add", "configure a catalog server"], ["add-url", "configure a server reached over HTTP"], ["fetch-catalog", "download a checked catalog of servers"], ["drop-catalog", "forget a downloaded catalog"], ["remove", "remove an installed server"], ["new", "create an empty custom server"]]),
   names: mcpItems,
   namedBy: ["add", "remove"],
   variant: (w) => (w[0] === "add" ? "add" : ""),
@@ -124,6 +124,8 @@ registerCompletion("/workflows", { names: (env) => hostItems(env, "workflows") }
 registerCompletion("/tools", { subcommands: sub([["list", "every tool and whether it can run here"], ["memory", "the session tool reference memory"]]), names: (env) => hostItems(env, "tools"), namedBy: [] });
 registerCompletion("/permission", { subcommands: values([["acs", "capability grants decided by the engine"], ["traditional", "the classic modes"], ["hybrid", "both"]]) });
 registerCompletion("/mode", { subcommands: values([["dynamic", "default: workspace writes and build/test approved and logged"], ["ask", "every write or command asks"], ["read", "read only"]]) });
+registerCompletion("/lockdown", { subcommands: sub([["on", "turn Emergency Lockdown on now"], ["off", "turn it off (type: off confirm)"], ["status", "show the state"]]) });
+registerCompletion("/profiles", { subcommands: values([["read-only", "read only"], ["assistant", "reads, asks before changes"], ["developer", "edits and runs in the workspace"], ["autonomous", "works on its own inside the workspace"]]) });
 registerCompletion("/view", { subcommands: values([["compact", "least detail"], ["normal", "default"], ["detailed", "most detail"]]) });
 registerCompletion("/acs", { subcommands: sub([["show", "current grants"], ["plan", "predict a task's capabilities"], ["policy", "ACS policy"], ["style", "named permission styles (standard, strict, turbo, ...)"], ["mode", "acs, traditional or hybrid for an agent"], ["new-agent-mode", "the mode new agents start in"], ["revoke", "revoke a grant"], ["revoke-all", "revoke every grant"], ["audit", "the ACS audit log"], ["adopt", "accept the configuration files as they are"]]) });
 registerCompletion("/rules", { subcommands: sub([["list", "the rules"], ["allow", "add an allow rule"], ["prompt", "add a prompt rule"], ["deny", "add a deny rule"], ["edit", "change a rule"], ["delete", "delete a rule"], ["enable", "enable a rule"], ["disable", "disable a rule"], ["validate", "check the rules file"], ["reload", "read the rules again"], ["audit", "the rules audit log"]]) });
@@ -175,7 +177,7 @@ registerCompletion("/delegation", { subcommands: sub([["status", "what is delega
 /** Commands that take no arguments, or only free text, declared on purpose so a new command cannot be forgotten. */
 const NO_COMPLETION = new Map<string, string>([
   ["/help", "no arguments"], ["/provider", "a step-by-step wizard"], ["/providers", "no arguments"], ["/remove", "chooses from a list it shows"],
-  ["/new", "no arguments"], ["/conversations", "chooses from a list it shows"], ["/resume", "chooses from a list it shows"], ["/capabilities", "free text"], ["/diff", "no arguments"],
+  ["/new", "no arguments"], ["/conversations", "chooses from a list it shows"], ["/resume", "chooses from a list it shows"], ["/capabilities", "free text"], ["/waiting", "an id shown by the command itself"], ["/diff", "no arguments"],
   ["/view", "values registered above"], ["/update-mode", "no arguments"], ["/intent", "no fixed arguments"], ["/sessions", "no arguments"], ["/inspect", "a session id typed by the person"],
   ["/recover", "no arguments"], ["/version", "no arguments"], ["/clear", "no arguments"], ["/exit", "no arguments"], ["/doctor", "no arguments"],
 ]);

@@ -218,3 +218,25 @@ fn the_catalogue_learns_what_sources_list_verifies_on_load_and_notices_changes_a
     assert_eq!(k.get("test:mcp:old").unwrap().life, Life::Retired);
     assert_eq!(Catalog::new().learn(1), None, "off until a store is set");
 }
+
+#[test]
+fn namespaced_ids_are_stable_distinguish_same_named_capabilities_of_different_sources_and_resolve_back() {
+    let c = Catalog::new();
+    let from = |src: &str, summary: &str| {
+        let mut x = d("mcp", "search", summary, &[], &[]);
+        x.source = src.to_string();
+        x
+    };
+    c.add_source(Arc::new(Named { sid: "github", items: vec![from("mcp:github", "search issues")] }));
+    c.add_source(Arc::new(Named { sid: "files", items: vec![from("mcp:files", "search files")] }));
+    let all = c.all();
+    let qs: Vec<String> = all.iter().map(|x| x.qualified_id()).collect();
+    assert_eq!(qs.len(), 2);
+    assert_ne!(qs[0], qs[1], "same name, different sources, different ids");
+    assert!(qs.contains(&"mcp:github:mcp:search".to_string()) && qs.contains(&"mcp:files:mcp:search".to_string()), "{:?}", qs);
+    let found = c.resolve(&qs[0]).unwrap();
+    assert_eq!(found.id, "search");
+    assert_eq!(found.qualified_id(), qs[0]);
+    assert!(c.resolve("nobody:mcp:search").is_none());
+    assert_eq!(c.all()[0].qualified_id(), qs[0], "the same capability keeps the same id on every listing");
+}

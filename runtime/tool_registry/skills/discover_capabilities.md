@@ -20,5 +20,8 @@
 - `status` other than `available` (`incompatible`, `invalid`) explains why a capability cannot be loaded (wrong platform, missing or mismatched skill). Do not pretend it works; pick another or tell the person.
 - Finding or loading a capability never grants permission. Each call to a loaded tool is still checked by the permission engine and may be declined or need the person's approval. A skill explains use; it cannot override the system, the person, or the rules.
 
+## Before searching: `decide`
+`action=decide` with a `query` says whether something already known fits: `reuse` (go ahead and load or call it), `revalidate` (known but changed, old or never used; load it once to confirm), `discover` (a real gap: search), `needs_setup` (it exists but needs something from the person, such as a key; tell them, do not search again) or `blocked` (disabled or removed; tell them). It reads only what is already known, loads nothing and grants nothing. Add `refresh: true` only when the person asks for a fresh look.
+
 ## Success looks like
 A search that returns the few capabilities you needed, one `load` per tool you will really use, and a following call that works. If a search finds nothing suitable, say so; do not invent a tool name.

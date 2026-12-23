@@ -37,7 +37,7 @@ refused honestly, not faked.
 - Final VERIFIED/FAILED of a generic engine approval is not recorded: the record ends EXECUTING after a yes. Memory operations verify by re-query inside the tool, but that result is not yet written back to the record.
 - The pending store is durable only for `run` and (in memory) for `serve` and `terminal`; a restart of `serve` forgets open questions (they time out anyway).
 - Typed replies work in the CLI, the web page (through `POST /v1/requests/<id>/approval` with `{"text": ...}`, or the WebSocket `approval` message with `text`) and the terminal screen. The web page was exercised end to end through the real bridge and host (unclear reply keeps the question open, yes allows, no declines) but not in a real browser.
-- Managers other than memory (config, tools, skills, agents, runtime, projects, updates, logs, live), and `memory.export` / `capture toggle` from conversation, are registered but not built.
+- Of the managers, two operations are deliberately not built: `agents.manage` and `updates.apply` (reasons in docs/UNIFIED_ROADMAP_STATUS.md). All other registered operations have a handler or an existing tool behind them.
 - Remote channels: no nonce/MAC on `approval_reply` beyond the existing authenticated bridge; request IDs and tokens are separate, IP is never identity.
 - The "Turbo profile" named in the spec was not found in the code base, so nothing was built for it.
 - Provenance labels exist (`envelope.rs`) but are not yet attached to every tool result in the agent loop.
@@ -46,3 +46,14 @@ refused honestly, not faked.
 ## How typed answers are read
 
 The host asks a short model call whether your reply means yes, no or unclear, given the question and your words. Only a clear, unconditional yes allows the action; a clear no declines; anything with a condition, a change, a question or a different request ("yes, but only a.txt") is unclear and the question stays open. If the model cannot be reached, only an exact "yes" or "no" counts. Your question and reply go to your model provider, as the rest of the run does. Set `NEXDRA_REPLY_JUDGE=0` to use exact words only. Not verified against a real provider in this release.
+
+## Registering a new operation (for developers)
+
+An operation is something the AI can ask to do by id. It exists only if every step below is done; the tests in `kernel/src/operations.rs` fail if one is missing.
+
+1. **Registry row** in `REGISTRY` (`kernel/src/operations.rs`): id, manager, title, capability, risk, how it is authorized, whether it can be undone, how the result is verified afterwards (read back, never trusted from the call's own return value), and `implemented`. If you change an existing row's meaning, raise its `version`: approvals given for the old version are then void (`Dispatcher::execute` cancels them).
+2. **Documentation row** in `DOCS`: aliases (English and Arabic), one example in each language, inputs as `name:type`, how approval works, and the handler as `Handler::Real { file, func }`. The test checks that the file really contains that function. Use `Handler::NotImplemented` and `implemented=false` if the work cannot be done yet; it is then refused honestly.
+3. **Handler**: register a function with `Dispatcher::register(id, handler)`; the host does this in `host/src/session.rs` (see `host/src/admin_ops.rs` for a complete example). The handler must do the real work and return an error when it did not happen. A handler that returns success for a refused action is a bug.
+4. **Tests**: one that runs it through `Dispatcher::execute` with a recorded approval, one for each refusal (wrong parameters, other principal, Emergency Lockdown), and one that reads the result back.
+
+`nexdra-host operations` lists the registry with its `registry_version`, a short digest that changes whenever any row is added, removed or redefined. Anything cached from the registry should store it and be dropped when it differs.

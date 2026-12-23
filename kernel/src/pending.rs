@@ -59,24 +59,7 @@ impl PState {
         }
     }
     fn from_name(n: &str) -> Option<PState> {
-        [
-            PState::Created,
-            PState::QuestionSent,
-            PState::AwaitingUserReply,
-            PState::ReplyReceived,
-            PState::Revalidating,
-            PState::Authorized,
-            PState::Executing,
-            PState::Verified,
-            PState::DeniedByUser,
-            PState::Expired,
-            PState::Cancelled,
-            PState::Superseded,
-            PState::PolicyDenied,
-            PState::Failed,
-        ]
-        .into_iter()
-        .find(|s| s.name() == n)
+        [PState::Created, PState::QuestionSent, PState::AwaitingUserReply, PState::ReplyReceived, PState::Revalidating, PState::Authorized, PState::Executing, PState::Verified, PState::DeniedByUser, PState::Expired, PState::Cancelled, PState::Superseded, PState::PolicyDenied, PState::Failed].into_iter().find(|s| s.name() == n)
     }
     pub fn is_terminal(self) -> bool {
         matches!(self, PState::Verified | PState::DeniedByUser | PState::Expired | PState::Cancelled | PState::Superseded | PState::PolicyDenied | PState::Failed)
@@ -171,107 +154,8 @@ fn normalise(t: &str) -> String {
     stripped.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-const YES: &[&str] = &[
-    "yes",
-    "y",
-    "yeah",
-    "yep",
-    "yup",
-    "sure",
-    "ok",
-    "okay",
-    "go ahead",
-    "do it",
-    "yes do it",
-    "yes please",
-    "please do",
-    "i authorize",
-    "i authorize it",
-    "yes i authorize",
-    "confirmed",
-    "confirm",
-    "approved",
-    "approve",
-    "نعم",
-    "أجل",
-    "اجل",
-    "موافق",
-    "أوافق",
-    "اوافق",
-    "تمام",
-    "نفذ",
-    "yes thanks",
-    "yes thank you",
-    "sure thing",
-    "of course",
-    "absolutely",
-    "affirmative",
-    "allow",
-    "allow it",
-    "allowed",
-    "approve it",
-    "go for it",
-    "please go ahead",
-    "yes go ahead",
-    "alright",
-    "ايوه",
-    "أيوه",
-    "ايوة",
-    "أيوة",
-    "اه",
-    "أه",
-    "اوكي",
-    "أكيد",
-    "اكيد",
-    "نعم من فضلك",
-    "اسمح",
-    "اسمحله",
-    "موافق عليه",
-    "يلا",
-    "ماشي",
-];
-const NO: &[&str] = &[
-    "no",
-    "n",
-    "nope",
-    "cancel",
-    "stop",
-    "dont",
-    "do not",
-    "never mind",
-    "nevermind",
-    "abort",
-    "deny",
-    "denied",
-    "no thanks",
-    "nah",
-    "negative",
-    "not now",
-    "no way",
-    "dont do it",
-    "do not do it",
-    "decline",
-    "declined",
-    "refuse",
-    "reject",
-    "no thank you",
-    "no thanks please",
-    "لأ",
-    "لاء",
-    "لا شكرا",
-    "لا شكراً",
-    "مش موافق",
-    "ارفض",
-    "رفض",
-    "مش عايز",
-    "متنفذش",
-    "لا",
-    "الغ",
-    "إلغاء",
-    "الغاء",
-    "ارفض",
-    "توقف",
-];
+const YES: &[&str] = &["yes", "y", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "yes do it", "yes please", "please do", "i authorize", "i authorize it", "yes i authorize", "confirmed", "confirm", "approved", "approve", "نعم", "أجل", "اجل", "موافق", "أوافق", "اوافق", "تمام", "نفذ", "yes thanks", "yes thank you", "sure thing", "of course", "absolutely", "affirmative", "allow", "allow it", "allowed", "approve it", "go for it", "please go ahead", "yes go ahead", "alright", "ايوه", "أيوه", "ايوة", "أيوة", "اه", "أه", "اوكي", "أكيد", "اكيد", "نعم من فضلك", "اسمح", "اسمحله", "موافق عليه", "يلا", "ماشي"];
+const NO: &[&str] = &["no", "n", "nope", "cancel", "stop", "dont", "do not", "never mind", "nevermind", "abort", "deny", "denied", "no thanks", "nah", "negative", "not now", "no way", "dont do it", "do not do it", "decline", "declined", "refuse", "reject", "no thank you", "no thanks please", "لأ", "لاء", "لا شكرا", "لا شكراً", "مش موافق", "ارفض", "رفض", "مش عايز", "متنفذش", "لا", "الغ", "إلغاء", "الغاء", "ارفض", "توقف"];
 
 /// An exact yes or an exact no. Anything with more words in it ("yes, but only a.txt", "no wait, also b.txt") is `Unclear` and approves nothing.
 pub fn classify_reply(text: &str) -> Reply {
@@ -306,6 +190,64 @@ pub enum ReplyOutcome {
 /// (no model, timeout, unusable answer). It is given the question text and the reply, and nothing else.
 pub type ReplyJudge = std::sync::Arc<dyn Fn(&str, &str) -> Option<Reply> + Send + Sync>;
 
+/// The guard of one change: the in-process mutex plus (for a durable store) the cross-process lock file.
+/// Field order matters: the mutex is released before the file lock.
+struct Guard<'a> {
+    items: std::sync::MutexGuard<'a, Vec<Pending>>,
+    _file: Option<FileLock>,
+}
+impl std::ops::Deref for Guard<'_> {
+    type Target = Vec<Pending>;
+    fn deref(&self) -> &Vec<Pending> {
+        &self.items
+    }
+}
+impl std::ops::DerefMut for Guard<'_> {
+    fn deref_mut(&mut self) -> &mut Vec<Pending> {
+        &mut self.items
+    }
+}
+
+/// A lock file created with `create_new` (atomic). A lock older than `STALE_SECS` belongs to a process that died and is taken over.
+pub struct FileLock(PathBuf);
+const STALE_SECS: u64 = 10;
+impl FileLock {
+    pub fn take(store: &std::path::Path) -> FileLock {
+        let lock = store.with_extension("lock");
+        if let Some(d) = lock.parent() {
+            let _ = crate::ossl::private_dir(d);
+        }
+        let started = std::time::Instant::now();
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    let _ = write!(f, "{}", std::process::id());
+                    return FileLock(lock);
+                }
+                Err(_) => {
+                    let old = std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|e| e.as_secs() >= STALE_SECS).unwrap_or(false);
+                    if old {
+                        let _ = std::fs::remove_file(&lock);
+                    } else if started.elapsed().as_secs() >= STALE_SECS + 2 {
+                        // Never wait forever; the change goes ahead (the file is still replaced atomically).
+                        return FileLock(PathBuf::from(""));
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+            }
+        }
+    }
+}
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
 pub struct Store {
     judge: Mutex<Option<ReplyJudge>>,
     items: Mutex<Vec<Pending>>,
@@ -330,18 +272,17 @@ impl Store {
 
     /// Opens (or creates) the durable store. Open questions that expired while the host was down are closed as EXPIRED, never revived.
     pub fn open(path: PathBuf) -> Result<Store, String> {
-        let mut items = vec![];
-        if let Ok(t) = std::fs::read_to_string(&path) {
-            let v = json::parse(&t).map_err(|e| format!("{}: {:?}", path.display(), e))?;
-            for p in v.get("pending").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
-                if let Some(x) = Pending::from_value(&p) {
-                    items.push(x);
-                }
-            }
-        }
+        let items = Self::load(&path)?.unwrap_or_default();
         let s = Store { judge: Mutex::new(None), items: Mutex::new(items), last_turn: Mutex::new(BTreeMap::new()), path: Some(path) };
         s.expire_due(crate::capability::now());
         Ok(s)
+    }
+
+    /// Reads the file. `None` when it does not exist (yet).
+    fn load(path: &std::path::Path) -> Result<Option<Vec<Pending>>, String> {
+        let Ok(t) = std::fs::read_to_string(path) else { return Ok(None) };
+        let v = json::parse(&t).map_err(|e| format!("{}: {:?}", path.display(), e))?;
+        Ok(Some(v.get("pending").and_then(|a| a.as_array()).cloned().unwrap_or_default().iter().filter_map(Pending::from_value).collect()))
     }
 
     fn save(&self, items: &[Pending]) {
@@ -356,8 +297,18 @@ impl Store {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Pending>> {
-        self.items.lock().unwrap_or_else(|e| e.into_inner())
+    /// Takes the store for one change. A durable store is shared by every process that opens the same file (the person's
+    /// command and the model's session): the file lock is held for the whole change and the records are re-read from disk
+    /// under it, so one process never overwrites another's approval, redemption or refusal.
+    fn lock(&self) -> Guard<'_> {
+        let file = self.path.as_ref().map(|p| FileLock::take(p));
+        let mut g = self.items.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = &self.path {
+            if let Ok(Some(fresh)) = Self::load(p) {
+                *g = fresh;
+            }
+        }
+        Guard { items: g, _file: file }
     }
 
     fn step(p: &mut Pending, to: PState, note: &str) -> Result<(), String> {
@@ -407,10 +358,7 @@ impl Store {
         }
         let mut items = self.lock();
         if p.state == PState::AwaitingUserReply {
-            for o in items
-                .iter_mut()
-                .filter(|o| o.state == PState::AwaitingUserReply && o.principal == p.principal && o.conversation == p.conversation && o.operation_id == p.operation_id && o.target == p.target)
-            {
+            for o in items.iter_mut().filter(|o| o.state == PState::AwaitingUserReply && o.principal == p.principal && o.conversation == p.conversation && o.operation_id == p.operation_id && o.target == p.target) {
                 let _ = Self::step(o, PState::Superseded, "replaced by a newer question for the same operation");
             }
         }
@@ -481,14 +429,7 @@ impl Store {
             items
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| {
-                    p.state == PState::AwaitingUserReply
-                        && p.principal == env.principal_ref
-                        && p.session == session
-                        && p.conversation == conversation
-                        && turn > p.asked_turn
-                        && named.map(|n| n == p.id).unwrap_or(true)
-                })
+                .filter(|(_, p)| p.state == PState::AwaitingUserReply && p.principal == env.principal_ref && p.session == session && p.conversation == conversation && turn > p.asked_turn && named.map(|n| n == p.id).unwrap_or(true))
                 .map(|(i, _)| i)
                 .collect()
         };
@@ -599,6 +540,13 @@ impl Store {
         n
     }
 
+    #[cfg(test)]
+    pub fn set_operation_version_for_test(&self, id: &str, v: u32) {
+        let mut items = self.lock();
+        if let Some(p) = items.iter_mut().find(|p| p.id == id) {
+            p.operation_version = v;
+        }
+    }
     pub fn get(&self, id: &str) -> Option<Pending> {
         self.lock().iter().find(|p| p.id == id).cloned()
     }
@@ -671,11 +619,7 @@ impl Pending {
             task_id: s("task_id"),
             attempt_id: s("attempt_id"),
             state: PState::from_name(&s("state")?)?,
-            history: v
-                .get("history")
-                .and_then(|h| h.as_array())
-                .map(|h| h.iter().filter_map(|e| Some((PState::from_name(e.get("state")?.as_str()?)?, e.get("at")?.as_i64()? as u64, e.get("note")?.as_str()?.to_string()))).collect())
-                .unwrap_or_default(),
+            history: v.get("history").and_then(|h| h.as_array()).map(|h| h.iter().filter_map(|e| Some((PState::from_name(e.get("state")?.as_str()?)?, e.get("at")?.as_i64()? as u64, e.get("note")?.as_str()?.to_string()))).collect()).unwrap_or_default(),
         })
     }
 }
@@ -688,24 +632,7 @@ mod tests {
         Envelope::user("alice", "local-cli", "cli")
     }
     fn ask<'a>(env: &'a Envelope, op: &'a str, target: &'a str, turn: u64) -> NewPending<'a> {
-        NewPending {
-            envelope: env,
-            session: "s1",
-            conversation: "c1",
-            operation_id: op,
-            operation_version: 1,
-            params: Value::obj().with("path", Value::str(target)),
-            target,
-            scope: "workspace",
-            capability: "workspace.file.delete",
-            risk: "YELLOW",
-            qtype: QuestionType::Permission,
-            question: "I need permission to delete the file. Do you authorize this deletion?",
-            asked_turn: turn,
-            ttl_secs: 0,
-            task_id: None,
-            attempt_id: None,
-        }
+        NewPending { envelope: env, session: "s1", conversation: "c1", operation_id: op, operation_version: 1, params: Value::obj().with("path", Value::str(target)), target, scope: "workspace", capability: "workspace.file.delete", risk: "YELLOW", qtype: QuestionType::Permission, question: "I need permission to delete the file. Do you authorize this deletion?", asked_turn: turn, ttl_secs: 0, task_id: None, attempt_id: None }
     }
 
     #[test]
@@ -955,5 +882,61 @@ mod tests {
         assert_eq!(s.get(&p.id).unwrap().state, PState::Authorized, "a refused redeem leaves the approval intact");
         s.redeem(&p.id, "workspace.delete", &same).unwrap();
         assert!(s.redeem(&p.id, "workspace.delete", &same).unwrap_err().contains("already used"), "once only");
+    }
+
+    fn tmp_file(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nx-pend-{}-{}-{}", tag, std::process::id(), rand(4)));
+        std::fs::create_dir_all(&d).unwrap();
+        d.join("pending.json")
+    }
+
+    #[test]
+    fn two_openers_of_one_file_share_one_approval_and_it_can_be_used_once_across_them() {
+        // Covers the central broker rule: the person's process and the model's session are two Stores on one file.
+        let f = tmp_file("share");
+        let (person, model) = (Store::open(f.clone()).unwrap(), Store::open(f.clone()).unwrap());
+        let same = Value::obj().with("path", Value::str("a.txt"));
+        let p = person.create(ask(&user(), "workspace.delete", "a.txt", 1), None).unwrap();
+        assert!(model.redeem(&p.id, "workspace.delete", &same).is_err(), "the model sees the question but it is not approved");
+        assert_eq!(person.reply(&user(), "s1", "c1", 2, "yes"), ReplyOutcome::Approved(p.id.clone()));
+        person.authorize(&p.id, Ok(())).unwrap();
+        assert_eq!(model.get(&p.id).unwrap().state, PState::Authorized, "the other opener sees the approval without a restart");
+        assert!(model.redeem(&p.id, "workspace.trash", &same).is_err() && model.redeem(&p.id, "workspace.delete", &Value::obj().with("path", Value::str("b.txt"))).is_err());
+        assert_eq!(person.get(&p.id).unwrap().state, PState::Authorized, "refusals by one opener leave the approval intact for the other");
+        model.redeem(&p.id, "workspace.delete", &same).unwrap();
+        assert!(person.redeem(&p.id, "workspace.delete", &same).unwrap_err().contains("already used"), "the same approval cannot run twice, from either opener");
+        let restarted = Store::open(f).unwrap();
+        assert_eq!(restarted.get(&p.id).unwrap().state, PState::Executing, "and it survives a restart");
+    }
+
+    #[test]
+    fn concurrent_changes_from_two_openers_never_overwrite_each_other() {
+        let f = tmp_file("race");
+        let stores = std::sync::Arc::new([Store::open(f.clone()).unwrap(), Store::open(f.clone()).unwrap()]);
+        let mut hs = vec![];
+        for t in 0..8usize {
+            let st = stores.clone();
+            hs.push(std::thread::spawn(move || {
+                for n in 0..10u64 {
+                    st[t % 2].create(ask_in(&user(), &format!("s{}", t), &format!("c{}-{}", t, n), "workspace.delete", &format!("f{}-{}", t, n), 1), None).unwrap();
+                }
+            }));
+        }
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(Store::open(f).unwrap().all().len(), 80, "every question from both openers is kept");
+    }
+
+    #[test]
+    fn a_dead_process_lock_is_taken_over_and_no_lock_is_left_behind() {
+        let f = tmp_file("stale");
+        let s = Store::open(f.clone()).unwrap();
+        let lock = f.with_extension("lock");
+        std::fs::write(&lock, "999999").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&lock).unwrap().set_modified(old).unwrap();
+        s.create(ask(&user(), "workspace.delete", "a.txt", 1), None).unwrap();
+        assert!(!lock.exists(), "the lock is released after the change");
     }
 }

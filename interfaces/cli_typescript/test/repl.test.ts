@@ -707,3 +707,39 @@ test("a delegation said in the person's own words is shown, needs a yes, then tr
   await handleLine(s, deps, "/delegation");
   assert.match(f.screen.lines().join("\n"), /No session delegation/);
 });
+
+test("/lockdown, /waiting and /profiles pass exactly the host's own commands; turning Lockdown off needs the typed word and a bad id never reaches the host", async () => {
+  const f = fakeTerminal(300);
+  const calls: string[][] = [];
+  const deps: Deps = {
+    hostCall: (args) => {
+      calls.push(args);
+      if (args[0] === "lockdown") return ok({ type: "lockdown", on: args[1] === "on", ...(args[1] === "on" ? { withdrawn_prepared_actions: 2 } : {}) } as never);
+      if (args[0] === "permissions-screen") return ok({ type: "permissions_screen", waiting_actions: [{ id: "pr_1", operation: "workspace.create_project", what: "Create project X?" }] } as never);
+      if (args[0] === "permissions-cancel") return ok({ type: "permissions-cancel", withdrawn: true } as never);
+      if (args[0] === "profiles") return ok({ type: "profiles", profiles: [{ profile: "read-only", summary: "Reads only", categories: [{ category: "WRITE", effect: "refused" }] }] } as never);
+      return ok({} as never);
+    },
+    runSession: async () => ({ code: 0, result: null }),
+  };
+  const s: ReplState = { term: new Terminal(f.input, f.output, false), out: f.output, err: f.output, workspace: mkdtempSync(join(tmpdir(), "nexdra-ws-")), allow: ["READ"], history: [], state: "/tmp/st" };
+  const screen = () => f.screen.lines().join("\n").replace(/\s+/g, "");
+  await handleLine(s, deps, "/lockdown off");
+  assert.deepEqual(calls, [], "turning it off without the typed word reaches nothing");
+  assert.match(screen(), /Type\/lockdownoffconfirm/);
+  await handleLine(s, deps, "/lockdown on");
+  assert.deepEqual(calls.pop(), ["lockdown", "on", "--state", "/tmp/st"]);
+  assert.match(screen(), /2waitingaction\(s\)werewithdrawnforgood/);
+  await handleLine(s, deps, "/lockdown off confirm");
+  assert.deepEqual(calls.pop(), ["lockdown", "off", "--state", "/tmp/st"]);
+  await handleLine(s, deps, "/waiting");
+  assert.deepEqual(calls.pop(), ["permissions-screen", "--state", "/tmp/st"]);
+  assert.match(screen(), /pr_1workspace\.create_project/);
+  await handleLine(s, deps, "/waiting withdraw --all");
+  assert.deepEqual(calls, [], "a malformed id is refused here");
+  await handleLine(s, deps, "/waiting withdraw pr_1");
+  assert.deepEqual(calls.pop(), ["permissions-cancel", "--id", "pr_1", "--state", "/tmp/st"]);
+  await handleLine(s, deps, "/profiles read-only");
+  assert.deepEqual(calls.pop(), ["profiles", "--profile", "read-only", "--state", "/tmp/st"]);
+  assert.match(screen(), /WRITE:refused/);
+});

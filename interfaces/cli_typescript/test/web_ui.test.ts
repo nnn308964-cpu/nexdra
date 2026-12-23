@@ -144,7 +144,7 @@ test("every text key used by the new web modules exists in both languages (cover
   const { readFileSync } = await import("node:fs");
   const tables = (await web("i18n.js")).STRINGS as Record<string, Record<string, string>>;
   const en = tables.en, ar = tables.ar; assert.ok(en && ar, "language tables found");
-  for (const f of ["about.js", "wm.js", "artifacts.js", "app.js", "connect.js", "memory.js"]) {
+  for (const f of ["about.js", "wm.js", "artifacts.js", "app.js", "connect.js", "memory.js", "permissions.js"]) {
     const src = readFileSync(new URL(`../../../protocols/sdk/web/${f}`, import.meta.url), "utf8");
     for (const m of src.matchAll(/\bL\("([A-Za-z0-9_]+)"\s*[,)]/g)) { assert.ok(m[1] in en, `${f}: ${m[1]} missing in en`); assert.ok(m[1] in ar, `${f}: ${m[1]} missing in ar`); }
   }

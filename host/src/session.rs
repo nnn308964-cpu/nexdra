@@ -65,6 +65,8 @@ pub trait Ui: Send + Sync {
     }
     /// Lets the interface have typed answers to permission questions read by the model (see `reply_judge`). Default: nothing.
     fn set_reply_judge(&self, _judge: nexdra_kernel::pending::ReplyJudge) {}
+    /// A tool call on the calling thread ended; closes the approvals it ran under (see `Conversational::settle_thread`).
+    fn approval_settled(&self, _ok: bool) {}
     fn cancelled(&self) -> bool;
 }
 
@@ -383,6 +385,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     // A refused call that only lacks an ACS delegation asks ACS for exactly that capability over the workspace (granted by the
     // policy or by the person) and is decided again, so an agent is not stuck with read access when its model never asks.
     // NEXDRA_ACS_AUTO_ACQUIRE=0 keeps the strict behaviour: the model must call request_capability itself.
+    let governance = Arc::new(nexdra_extensions::mcp_policy::McpGovernance::new(&state_dir, &workspace.display().to_string(), &session));
     engine.set_auto_acquire(std::env::var("NEXDRA_ACS_AUTO_ACQUIRE").map(|v| v != "0").unwrap_or(true));
     {
         let ui = ui.clone();
@@ -390,7 +393,15 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         let session_ok: Arc<Mutex<Vec<Category>>> = Arc::new(Mutex::new(Vec::new()));
         let delegated: Vec<Category> = o.delegated.iter().copied().filter(|c| delegable(*c)).collect();
         let audit_file = state_dir.join("delegation-audit.jsonl");
+        let gov = governance.clone();
         engine.set_approver(Some(Arc::new(move |req| {
+            // The person's standing per-tool decisions about an MCP tool answer first (they were made in conversation, in advance).
+            if req.category == Category::Execute && gov.start_open(&req.principal_id).is_some() {
+                return true;
+            }
+            if let Some(answer) = gov.approval_answer(&req.target, &req.principal_id, nexdra_kernel::permissions::is_relaxable(&req.reason)) {
+                return answer;
+            }
             if req.category == Category::Execute && req.target == trusted {
                 return true;
             }
@@ -566,11 +577,43 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     {
         // Workspace OS: projects, objects and relationships (docs/WORKSPACE_OS_AUDIT.md). Like memory, failure to open it never stops a session.
         let wdir = state_dir.join("workspace-os");
-        let opened =
-            if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
-        match opened.map_err(|e| e.to_string()).and_then(|w| nexdra_workspace::tool::register(&exec, w)) {
+        let opened = if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
+        match opened.map_err(|e| e.to_string()).and_then(|w| {
+            // permanent deletes by the model need the person's plan_approve, a single-use prepared action and Emergency Lockdown to be off
+            let eng = engine.clone();
+            nexdra_workspace::tool::register_guarded(&exec, w, Some(Box::new(move || eng.lockdown_on())))
+        }) {
             Ok(_) => {}
             Err(e) => eprintln!("[workspace] workspace tool unavailable: {}", e),
+        }
+    }
+    let mcp_ctl = crate::mcp_ops::McpControl::new(governance.clone(), &rules_dir, &repo_root, &nexdra_kernel::pyfind::find_python(Some(&o.python)));
+    {
+        // Operations by id: the person's yes (prepare_action) and a single-use run (execute_action). The prepared actions are kept in one
+        // durable file in the state folder, so an approval survives a restart and is used once. Handlers delegate to the tools that own each change.
+        let store = Arc::new(nexdra_kernel::pending::Store::open(state_dir.join("prepared-actions.json")).unwrap_or_else(|_| nexdra_kernel::pending::Store::in_memory()));
+        let eng = engine.clone();
+        let dispatcher = Arc::new(nexdra_kernel::dispatch::Dispatcher::new(store, Box::new(move || eng.lockdown_on())));
+        let cfg_for_admin = UserConfig::locate(o.config_dir.as_deref()).ok().map(|c| c.dir);
+        if let Err(e) = crate::permissions_view::register(&dispatcher, engine.clone(), &state_dir) {
+            eprintln!("[actions] permissions.inspect unavailable: {}", e);
+        }
+        if let Err(e) = crate::memory_ops::register(&dispatcher, &state_dir) {
+            eprintln!("[actions] memory operations unavailable: {}", e);
+        }
+        if let Err(e) = crate::mcp_ops::register(&dispatcher, &mcp_ctl) {
+            eprintln!("[actions] MCP operations unavailable: {}", e);
+        }
+        let admin = crate::admin_ops::register(&dispatcher, &state_dir, cfg_for_admin.as_deref());
+        if let Err(e) = &admin {
+            eprintln!("[actions] administrative operations unavailable: {}", e);
+        }
+        match crate::action_tool::register_handlers(&dispatcher, &exec) {
+            Ok(_) => {
+                exec.register(Arc::new(crate::action_tool::PrepareActionTool::new(engine.clone(), dispatcher.clone(), &exec)))?;
+                exec.register(Arc::new(crate::action_tool::ExecuteActionTool::new(dispatcher)))?;
+            }
+            Err(e) => eprintln!("[actions] operations by id unavailable: {}", e),
         }
     }
     {
@@ -736,6 +779,18 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         }
     };
 
+    {
+        let ui2 = ui.clone();
+        // Only the two end events settle an approval; "started" must not (a wildcard would have closed every approved question as failed).
+        bus.subscribe("tool.execution.*", Box::new(move |ev| {
+            match ev.event_type.as_str() {
+                "tool.execution.completed" => ui2.approval_settled(true),
+                "tool.execution.failed" => ui2.approval_settled(false),
+                _ => {}
+            }
+            Ok(())
+        }));
+    }
     if crate::model_assist::reply_judge_enabled() {
         ui.set_reply_judge(crate::reply_judge::model_judge(model.clone()));
     }
@@ -765,12 +820,18 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     hooks.attach_all(&exec);
     let registry = Arc::new(ModuleRegistry::new(bus.clone()));
     let mgr = Arc::new(ExtensionManager::new(exec.clone(), engine.clone(), bus.clone(), registry, hooks.clone(), Some(repo_root.join("capabilities/mcp/mcp_adapter.py"))));
+    mgr.set_governance(governance.clone());
+    mcp_ctl.attach(mgr.clone(), launcher.clone());
     if let Some(d) = &ext_root_canon {
         let (found, bad) = discover(d);
         for (p, why) in bad {
             warn(&ui, &format!("extension {} ignored: {}", p.display(), why));
         }
         for m in found {
+            // An MCP server set to "on demand" stays installed but is started only when the person asks.
+            if m.base.module_type == "mcp" && mcp_ctl.mode_of(&m.base.module_id) == "on_demand" {
+                continue;
+            }
             if let Err(e) = mgr.load(&m, &launcher) {
                 warn(&ui, &format!("extension {} not loaded: {}", m.base.module_id, e));
             }

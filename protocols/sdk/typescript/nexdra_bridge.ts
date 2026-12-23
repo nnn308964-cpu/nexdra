@@ -7,7 +7,7 @@
 //   * loopback only: it binds 127.0.0.1 and refuses requests whose Host or Origin is not local, so a web page on another site cannot drive it
 //   * replay: every message of a request gets a sequence number and is kept for a while; a client that lost its connection reconnects with
 //     `Last-Event-ID` (or ?after=N) and receives exactly the messages it missed
-//   * authority flags (--yes, --allow-system-edit, --delegate, ...) are refused unless the bridge is created with trustedClient: true
+//   * authority flags (--yes, --allow-system-edit, --delegate, --profile, ...) are refused unless the bridge is created with trustedClient: true
 //
 // It does NOT decide permissions: the host asks (approval_request) and the person's answer is relayed by POST .../approval.
 
@@ -101,7 +101,7 @@ function redactDeep(v: unknown): unknown {
   return v;
 }
 
-const FORBIDDEN_FLAGS = ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers", "--approve"];
+const FORBIDDEN_FLAGS = ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers", "--approve", "--profile"];
 const MAX_BODY = 1 << 20;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
@@ -295,7 +295,7 @@ export class Bridge {
     const route = parts.slice(2).join("/");
     if (!SETTINGS_ROUTES.includes(route)) return this.send(res, 404, { error: "unknown setting" });
     if (!this.o.admin) return this.send(res, 404, { error: "host commands are not enabled on this bridge" });
-    const getOnly = ["providers", "secrets", "memory/status"].includes(route);
+    const getOnly = ["providers", "secrets", "memory/status", "permissions"].includes(route);
     if (getOnly !== (req.method === "GET")) return this.send(res, 405, { error: getOnly ? "use GET" : "use POST" });
     const call = settingsCall(route, getOnly ? {} : await this.body(req, route === "memory/import" ? Infinity : route === "wos" ? 2_000_000 : MAX_BODY));
     if ("error" in call) return this.send(res, 400, { error: call.error });

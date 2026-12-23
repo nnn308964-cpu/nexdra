@@ -543,3 +543,17 @@ test("conversations: a new conversation gets its own project folder, an AI title
   assert.ok(!list().some((c) => c.conversation_id === one.conversation_id), "the conversation is gone from the list");
   assert.ok(list().length >= 1, "the other conversation is untouched");
 });
+
+test("run --profile: read-only refuses the write, developer allows it, and an unknown profile is refused by the host", () => {
+  const f = setup(WRITE_SCRIPT);
+  const ro = run(f, "write a file", ["--profile", "read-only", "--session", "p1"]);
+  assert.ok(!existsSync(join(f.ws, "out.txt")), "the read-only profile cannot write: " + ro.stderr + ro.stdout);
+  const g = setup(WRITE_SCRIPT);
+  const dev = run(g, "write a file", ["--profile", "developer", "--session", "p2"]);
+  assert.equal(dev.status, 0, dev.stderr + dev.stdout);
+  assert.equal(readFileSync(join(g.ws, "out.txt"), "utf8"), "from cli");
+  const h = setup(WRITE_SCRIPT);
+  const bad = run(h, "write a file", ["--profile", "nonsense", "--session", "p3"]);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr + bad.stdout, /profile/i);
+});

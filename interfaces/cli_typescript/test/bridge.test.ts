@@ -1,9 +1,9 @@
 // The HTTP + SSE bridge against the REAL host: authentication, loopback-only, authority flags refused, a streamed run, replay of missed messages,
 // approvals relayed, and limits. A browser page or another language talks to the same Core through it.
 import { test } from "node:test";
-import { spawnSync } from "node:child_process";
+import { spawnSync, execSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, utimesSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -138,6 +138,12 @@ for (const [reply, expectFile] of [["yes", true], ["no", false]] as const) {
       }
       assert.ok(asked && notices > 0 && sentFinal, `asked, refused the unclear words, then took the plain answer: asked=${!!asked} notices=${notices} final=${sentFinal} stream=${buf.slice(-1500)}`);
       assert.equal(existsSync(join(r.ws, "web.txt")), expectFile);
+      // the approval cycle is closed: once the tool has finished, the stored question is no longer "executing"
+      const pend = execSync(`find ${r.base} -name pending-authorizations.json`).toString().trim().split("\n")[0];
+      assert.ok(pend && existsSync(pend), "the host keeps its questions on disk");
+      const final = (JSON.parse(readFileSync(pend, "utf8")).pending as Array<{ state: string }>).map((x) => String(x.state).toUpperCase());
+      assert.ok(final.length > 0 && !final.includes("EXECUTING"), `no question is left executing: ${final}`);
+      assert.deepEqual(final, [expectFile ? "VERIFIED" : "DENIED_BY_USER"], "the approved write ends verified; the declined one ends denied");
       // malformed replies are refused by the bridge itself
       assert.equal((await post({ text: "x".repeat(5000) })).status, 400);
       assert.equal((await post({ id: "7", text: "yes" })).status, 400);
@@ -147,10 +153,194 @@ for (const [reply, expectFile] of [["yes", true], ["no", false]] as const) {
   });
 }
 
+// Covers: operations by id through the real host. Request 1: the (scripted) model loads the tools and calls prepare_action for
+// workspace.create_project; the person answers "yes" in chat; a prepared action is stored in the state folder. Request 2 (same state; the
+// model's script now carries that id): execute_action runs the operation, a second use of the same id runs nothing, and the stored record
+// ends VERIFIED. A request that executes with a made-up id changes nothing. The scripted model stands in for a real one.
+/** A real host behind the bridge with a scripted model, plus helpers to run requests, answer the person's questions "yes" in chat and read the stored prepared actions. */
+async function actionHarness() {
+  const call = (id: string, name: string, args: unknown) => ({ tool_calls: [{ id, name, arguments: args }], finish_reason: "tool_calls" });
+  const load = (id: string) => call("l" + id, "discover_capabilities", { action: "load", id });
+  const loads = [load("prepare_action"), load("execute_action"), load("workspace")];
+  const r = await rig([]);
+  const setScript = (script: unknown[]) => writeFileSync(join(r.base, "script.json"), JSON.stringify(script));
+  const run = async (prompt: string) => {
+    const args = [...r.args.map((a, i, all) => (all[i - 1] === "--allow" ? "READ,WRITE" : a)), "--mode", "ask"];
+    const start = await fetch(r.url("/v1/requests"), { method: "POST", headers: r.auth, body: JSON.stringify({ prompt, workspace: r.ws, args }) });
+    assert.equal(start.status, 202);
+    const { id } = await start.json();
+    const reader = (await fetch(r.url(`/v1/requests/${id}/events`), { headers: r.auth })).body!.getReader();
+    let buf = "", answered = 0;
+    const deadline = Date.now() + 40_000;
+    while (Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += new TextDecoder().decode(value);
+      const asks = buf.split("\n").filter((l) => l.includes('"approval_request"'));
+      if (asks.length > answered) {
+        const m = /"id":(\d+)/.exec(asks[asks.length - 1].replace(/"request_id":"[^"]*"/, ""));
+        answered = asks.length;
+        await fetch(r.url(`/v1/requests/${id}/approval`), { method: "POST", headers: r.auth, body: JSON.stringify({ id: Number(m?.[1]), text: "yes" }) });
+      }
+      if (buf.includes("request_done")) break;
+    }
+    return { buf, answered };
+  };
+  const pa = () => execSync(`find ${r.base} -name prepared-actions.json`).toString().trim().split("\n")[0];
+  const rec = () => (JSON.parse(readFileSync(pa(), "utf8")).pending as Array<{ pending_request_id: string; state: string; operation_id: string }>);
+  const wos = (a: unknown) => { const p = spawnSync(hostBinary(), ["wos", "--state", join(r.base, "state")], { input: JSON.stringify(a), env: { ...process.env, NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } }); return p; };
+  return { r, call, loads, setScript, run, rec, pa, wos };
+}
+
+test("operations by id: prepare_action asks the person in chat, execute_action runs it once, and the stored prepared action is used up", async () => {
+  const { r, call, loads, setScript, run, rec, wos: wosRaw } = await actionHarness();
+  const params = { name: "Launch Plan", explicit_new_project: true };
+  try {
+    // the person lets the model make ordinary workspace changes (the model cannot set this itself)
+    const mode = spawnSync(hostBinary(), ["wos", "--state", join(r.base, "state")], { input: JSON.stringify({ action: "mode_set", mode: "auto_safe" }), env: { ...process.env, NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } });
+    assert.equal(mode.status, 0, String(mode.stderr));
+    setScript([...loads, call("p1", "prepare_action", { operation: "workspace.create_project", params, reason: "the person asked for it" }), { text: "prepared", finish_reason: "stop" }]);
+    const one = await run("create a project called Launch Plan");
+    assert.ok(one.answered >= 1, `the person was asked in chat: ${one.buf.slice(-1500)}`);
+    assert.ok(execSync(`find ${r.base} -name prepared-actions.json`).toString().trim(), "the approval is stored in the state folder");
+    assert.equal(rec().length, 1);
+    assert.equal(rec()[0].state.toUpperCase(), "AUTHORIZED");
+    const pid = rec()[0].pending_request_id;
+    // a made-up id runs nothing and does not touch the real approval
+    setScript([...loads, call("e0", "execute_action", { operation: "workspace.create_project", params, prepared_id: "pend_made_up" }), { text: "tried", finish_reason: "stop" }]);
+    await run("go ahead");
+    assert.equal(rec()[0].state.toUpperCase(), "AUTHORIZED", "a refused attempt leaves the approval usable");
+    // other parameters than the ones the person approved: refused, approval intact
+    setScript([...loads, call("e1", "execute_action", { operation: "workspace.create_project", params: { name: "Something Else" }, prepared_id: pid }), { text: "tried", finish_reason: "stop" }]);
+    await run("go ahead");
+    assert.equal(rec()[0].state.toUpperCase(), "AUTHORIZED", "different parameters: refused, approval intact");
+    // the exact approved request runs, then the same id is used up
+    setScript([...loads, call("e2", "execute_action", { operation: "workspace.create_project", params, prepared_id: pid }), call("e3", "execute_action", { operation: "workspace.create_project", params, prepared_id: pid }), { text: "done", finish_reason: "stop" }]);
+    const two = await run("go ahead");
+    assert.equal(rec()[0].state.toUpperCase(), "VERIFIED", `used once and closed: ${two.buf.split("\n").filter((l) => /tool_result|"refused"|failed|status/.test(l)).join(" ").slice(0, 3000)}`);
+    // an operation the tool declines (here: no explicit_new_project) must end FAILED, never VERIFIED
+    const bare = { name: "Other Plan" };
+    setScript([...loads, call("p2", "prepare_action", { operation: "workspace.create_project", params: bare, reason: "x" }), { text: "prepared", finish_reason: "stop" }]);
+    await run("make another project");
+    const second = rec().find((x) => x.state.toUpperCase() === "AUTHORIZED")!;
+    setScript([...loads, call("e4", "execute_action", { operation: "workspace.create_project", params: bare, prepared_id: second.pending_request_id }), { text: "done", finish_reason: "stop" }]);
+    await run("go ahead");
+    assert.equal(rec().find((x) => x.pending_request_id === second.pending_request_id)!.state.toUpperCase(), "FAILED", "the tool declined, so the record says failed");
+    const wos = (a: unknown) => { const p = wosRaw(a); assert.equal(p.status, 0, String(p.stdout) + String(p.stderr)); return JSON.parse(p.stdout.toString()).output; };
+    r.stop(); // the workspace store allows one process at a time
+    for (let i = 0; i < 50 && wosRaw({ action: "status" }).status !== 0; i++) await new Promise((x) => setTimeout(x, 100));
+    assert.equal(wos({ action: "status" }).has_projects, true, "the project really exists (read back through the person's own workspace command)");
+  } finally {
+    r.stop();
+  }
+});
+
+// Covers the administrative operations through the real host: the person says yes in chat for each, and the effect is read back from disk.
+test("administrative operations by id: a retention setting, a skill package installed disabled then enabled, old files cleared, and every refusal leaves the approval intact", async () => {
+  const { r, call, loads, setScript, run, rec } = await actionHarness();
+  const prep = (op: string, params: unknown) => call("p" + op, "prepare_action", { operation: op, params, reason: "the person asked for it" });
+  const exe = (op: string, params: unknown, id: string) => call("e" + op, "execute_action", { operation: op, params, prepared_id: id });
+  const stop = { text: "ok", finish_reason: "stop" };
+  try {
+    // 1. a setting that is not on the allowed list is refused at execute time and leaves its approval usable
+    const bad = { key: "provider_key", value: "x" };
+    setScript([...loads, prep("config.change", bad), stop]);
+    await run("change a setting");
+    const badId = rec().find((x) => x.state.toUpperCase() === "AUTHORIZED")!.pending_request_id;
+    setScript([...loads, exe("config.change", bad, badId), stop]);
+    await run("go");
+    assert.equal(rec().find((x) => x.pending_request_id === badId)!.state.toUpperCase(), "FAILED", "the handler refused the key, so the record says failed");
+    // 2. an allowed setting is applied and read back from the retention file
+    const good = { key: "tasks_days", value: "7" };
+    setScript([...loads, prep("config.change", good), stop]);
+    await run("keep tasks for a week");
+    const id = rec().find((x) => x.state.toUpperCase() === "AUTHORIZED")!.pending_request_id;
+    setScript([...loads, exe("config.change", { key: "tasks_days", value: "9" }, id), stop]);
+    await run("go");
+    assert.equal(rec().find((x) => x.pending_request_id === id)!.state.toUpperCase(), "AUTHORIZED", "other parameters: refused, approval intact");
+    setScript([...loads, exe("config.change", good, id), stop]);
+    await run("go");
+    const file = execSync(`find ${r.base} -name retention.json`).toString().trim().split("\n")[0];
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { tasks_days: 7 }, "the setting is on disk");
+    assert.equal(rec().find((x) => x.pending_request_id === id)!.state.toUpperCase(), "VERIFIED");
+    // 3. logs.clear removes only what the policy calls old
+    const tasks = join(dirname(file), "tasks");
+    mkdirSync(tasks, { recursive: true });
+    writeFileSync(join(tasks, "old.json"), "{}");
+    writeFileSync(join(tasks, "new.json"), "{}");
+    const t = new Date(Date.now() - 40 * 86_400_000);
+    utimesSync(join(tasks, "old.json"), t, t);
+    setScript([...loads, prep("logs.clear", {}), stop]);
+    await run("clear old logs");
+    const lid = rec().find((x) => x.operation_id === "logs.clear")!.pending_request_id;
+    setScript([...loads, exe("logs.clear", {}, lid), stop]);
+    await run("go");
+    assert.equal(existsSync(join(tasks, "old.json")), false, "the old file is gone");
+    assert.equal(existsSync(join(tasks, "new.json")), true, "the recent one stays");
+    assert.equal(rec().find((x) => x.pending_request_id === lid)!.state.toUpperCase(), "VERIFIED");
+    // 4. a skill package: installed disabled; enabling is its own approval
+    const pkg = join(r.base, "pkg", "hello-pack");
+    const sc = spawnSync(hostBinary(), ["create", "scaffold", "--id", "hello-pack", "--dir", pkg], { env: { ...process.env, NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } });
+    assert.equal(sc.status, 0, String(sc.stderr) + String(sc.stdout));
+    setScript([...loads, prep("skills.install", { path: pkg }), stop]);
+    await run("install the hello pack");
+    const sid = rec().find((x) => x.operation_id === "skills.install")!.pending_request_id;
+    setScript([...loads, exe("skills.install", { path: pkg }, sid), stop]);
+    await run("go");
+    const featureList = () => JSON.parse(spawnSync(hostBinary(), ["features", "list"], { env: { ...process.env, NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } }).stdout.toString()).features as Array<{ id: string; enabled: boolean }>;
+    assert.deepEqual(featureList().map((f) => [f.id, f.enabled]), [["hello-pack", false]], "installed, and disabled");
+    setScript([...loads, prep("tools.enable_disable", { feature: "hello-pack", enabled: true }), stop]);
+    await run("turn it on");
+    const eid = rec().find((x) => x.operation_id === "tools.enable_disable")!.pending_request_id;
+    setScript([...loads, exe("tools.enable_disable", { feature: "hello-pack", enabled: true }, eid), stop]);
+    await run("go");
+    assert.deepEqual(featureList().map((f) => [f.id, f.enabled]), [["hello-pack", true]], "enabled only after its own approval");
+    // the two operations that have no handler are refused at prepare time: nobody is asked and nothing is stored
+    const before = rec().length;
+    setScript([...loads, prep("updates.apply", {}), prep("agents.manage", { agent: "a", action: "stop" }), stop]);
+    const none = await run("update everything");
+    assert.equal(none.answered, 0, "the person is not asked about something that cannot run");
+    assert.equal(rec().length, before);
+  } finally {
+    r.stop();
+  }
+});
+
+// Covers: starting profiles through the real host. The same scripted write is tried under each profile; an explicit flag beats the profile.
+test("profiles: read-only cannot write, developer can, and an explicit --allow overrides the profile", async () => {
+  const tryWrite = async (extra: string[]) => {
+    const r = await rig(WRITE);
+    try {
+      const args = r.args.filter((a, i, all) => a !== "--allow" && all[i - 1] !== "--allow").concat(extra);
+      const start = await fetch(r.url("/v1/requests"), { method: "POST", headers: r.auth, body: JSON.stringify({ prompt: "write a file", workspace: r.ws, args }) });
+      assert.equal(start.status, 202);
+      const { id } = await start.json();
+      const reader = (await fetch(r.url(`/v1/requests/${id}/events`), { headers: r.auth })).body!.getReader();
+      let buf = "";
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        const next = await Promise.race([reader.read(), new Promise<null>((x) => setTimeout(() => x(null), 3000))]);
+        if (next === null) continue;
+        if (next.done) break;
+        buf += new TextDecoder().decode(next.value);
+        if (buf.includes("request_done")) break;
+      }
+      return { wrote: existsSync(join(r.ws, "web.txt")), buf };
+    } finally {
+      r.stop();
+    }
+  };
+  assert.equal((await tryWrite(["--profile", "read-only"])).wrote, false, "read-only: the write is refused");
+  assert.equal((await tryWrite(["--profile", "developer"])).wrote, true, "developer: WRITE is allowed in the workspace");
+  assert.equal((await tryWrite(["--profile", "read-only", "--allow", "READ,WRITE"])).wrote, true, "an explicit --allow wins over the profile");
+  const bad = await tryWrite(["--profile", "root"]);
+  assert.equal(bad.wrote, false, "an unknown profile starts nothing");
+});
+
 test("flags that grant authority are refused unless the bridge is trusted; bad bodies and oversized bodies are refused", async () => {
   const r = await rig(WRITE, false);
   try {
-    for (const flag of ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers"]) {
+    for (const flag of ["--yes", "--allow-system-edit", "--delegate", "--allow-test-providers", "--profile"]) {
       const x = await fetch(r.url("/v1/requests"), { method: "POST", headers: r.auth, body: JSON.stringify({ prompt: "hi", workspace: r.ws, args: [flag, "WRITE"] }) });
       assert.equal(x.status, 403, flag);
       assert.match((await x.json()).error, /grants authority/);
@@ -421,6 +611,18 @@ test("web settings and attachments: typed calls only, every change confirmed, se
     assert.equal((await mem("report", { sub: "search", q: "tabs vs spaces" })).status, 200); assert.deepEqual(calls.pop()!.args, ["memory", "search", "tabs", "vs", "spaces"]);
     assert.equal((await fetch(u("/v1/settings/memory/status"), { headers: auth })).status, 200); assert.deepEqual(calls.pop()!.args, ["usermem", "status"]);
     assert.equal((await mem("export", {})).status, 200); calls.pop();
+    // AI Permissions screen: reading is free; lockdown and withdrawing need confirm; a malformed id never reaches the host
+    calls.length = 0;
+    const perm = (route: string, b: unknown) => post("/v1/settings/permissions/" + route, b);
+    assert.equal((await fetch(u("/v1/settings/permissions"), { headers: auth })).status, 200); assert.deepEqual(calls.pop()!.args, ["permissions-screen"]);
+    assert.equal((await perm("lockdown", { on: true })).status, 400, "lockdown needs confirm");
+    assert.equal((await perm("lockdown", { on: true, confirm: true })).status, 200); assert.deepEqual(calls.pop()!.args, ["lockdown", "on"]);
+    assert.equal((await perm("lockdown", { on: false, confirm: true })).status, 200); assert.deepEqual(calls.pop()!.args, ["lockdown", "off"]);
+    assert.equal((await perm("cancel", { id: "pr_1" })).status, 400, "withdrawing needs confirm");
+    assert.equal((await perm("cancel", { id: "--all; x", confirm: true })).status, 400, "a bad id is refused");
+    assert.equal((await perm("cancel", { id: "--all", confirm: true })).status, 400, "an id that looks like an option is refused");
+    assert.equal((await perm("cancel", { id: "pr_1", confirm: true })).status, 200); assert.deepEqual(calls.pop()!.args, ["permissions-cancel", "--id", "pr_1"]);
+    assert.deepEqual(calls, [], "nothing refused reached the host");
     // Workspace OS: reads are free, changes need confirm, unknown actions never reach the host, the request travels on stdin as JSON (never as options)
     calls.length = 0;
     const wos = (b: unknown) => post("/v1/settings/wos", b);
@@ -461,4 +663,90 @@ test("web settings and attachments: typed calls only, every change confirmed, se
     assert.equal(saved.pop()!.text.length, 3_000_000);
     assert.equal((await post("/v1/requests", { prompt: "x", workspace: "auto", attachments: ["a,b"] })).status, 400, "attachment names are validated");
   } finally { bridge.close(); nx.close(); }
+});
+
+test("in the default ask mode a prepared workspace change is refused BEFORE the person is asked (it could only end in a refusal), and nothing is stored", async () => {
+  const { r, call, loads, setScript, run, rec, pa } = await actionHarness();
+  const params = { name: "Never Asked", explicit_new_project: true };
+  try {
+    setScript([...loads, call("p1", "prepare_action", { operation: "workspace.create_project", params, reason: "asked for" }), { text: "prepared", finish_reason: "stop" }]);
+    const one = await run("create a project called Never Asked");
+    assert.equal(one.answered, 0, `the person is not asked a question that can only fail: ${one.buf.slice(-600)}`);
+    assert.ok(!pa() || rec().length === 0, "no approval record was created");
+  } finally {
+    r.stop();
+  }
+});
+
+test("memory operations by id: capture off then on, and an export written to a private file that is not shown to the model", async () => {
+  const { r, call, loads, setScript, run, rec } = await actionHarness();
+  const prep = (op: string, params: unknown) => call("p" + op, "prepare_action", { operation: op, params, reason: "the person asked for it" });
+  const exe = (op: string, params: unknown, id: string) => call("e" + op, "execute_action", { operation: op, params, prepared_id: id });
+  const stop = { text: "ok", finish_reason: "stop" };
+  const marker = () => execSync(`find ${r.base} -path '*user_memory/disabled'`).toString().trim();
+  try {
+    const off = { enabled: false };
+    setScript([...loads, prep("memory.capture_toggle", off), stop]);
+    await run("stop remembering things");
+    const id = rec().find((x) => x.operation_id === "memory.capture_toggle")!.pending_request_id;
+    setScript([...loads, exe("memory.capture_toggle", { enabled: true }, id), stop]);
+    await run("go");
+    assert.equal(marker(), "", "other parameters: refused, nothing changed");
+    assert.equal(rec().find((x) => x.pending_request_id === id)!.state.toUpperCase(), "AUTHORIZED", "the approval is intact");
+    setScript([...loads, exe("memory.capture_toggle", off, id), stop]);
+    await run("go");
+    assert.notEqual(marker(), "", "memory is switched off on disk");
+    assert.equal(rec().find((x) => x.pending_request_id === id)!.state.toUpperCase(), "VERIFIED");
+    setScript([...loads, exe("memory.capture_toggle", off, id), stop]);
+    await run("again");
+    assert.equal(rec().filter((x) => x.operation_id === "memory.capture_toggle").length, 1, "the same approval cannot run twice");
+    // export: written under the state folder as an owner-only file
+    setScript([...loads, prep("memory.export", {}), stop]);
+    await run("export my memories");
+    const eid = rec().find((x) => x.operation_id === "memory.export")!.pending_request_id;
+    setScript([...loads, exe("memory.export", {}, eid), stop]);
+    await run("go");
+    const files = execSync(`find ${r.base} -path '*exports/memory-*.json'`).toString().trim().split("\n").filter(Boolean);
+    assert.equal(files.length, 1, "one export file");
+    assert.equal(JSON.parse(readFileSync(files[0], "utf8")).schema, 1);
+    assert.equal(statSync(files[0]).mode & 0o777, 0o600);
+    assert.equal(rec().find((x) => x.pending_request_id === eid)!.state.toUpperCase(), "VERIFIED");
+  } finally {
+    r.stop();
+  }
+});
+
+test("MCP lifecycle by id: install and mode and a denial each need the person's yes in chat, persist on disk, and an uninstall removes the server and its decisions", async () => {
+  const { r, call, loads, setScript, run, rec } = await actionHarness();
+  const prep = (op: string, params: unknown) => call("p" + op, "prepare_action", { operation: op, params, reason: "the person asked for it" });
+  const exe = (op: string, params: unknown, id?: string) => call("e" + op, "execute_action", id ? { operation: op, params, prepared_id: id } : { operation: op, params });
+  const stop = { text: "ok", finish_reason: "stop" };
+  const cfg = join(r.base, "cfg");
+  const approved = async (op: string, params: unknown, prompt: string) => {
+    setScript([...loads, prep(op, params), stop]);
+    await run(prompt);
+    const id = rec().filter((x) => x.operation_id === op).pop()!.pending_request_id;
+    setScript([...loads, exe(op, params, id), stop]);
+    await run("go");
+    assert.equal(rec().find((x) => x.pending_request_id === id)!.state.toUpperCase(), "VERIFIED", op);
+  };
+  try {
+    await approved("mcp.install", { server: "fetch" }, "install the fetch server");
+    assert.ok(existsSync(join(cfg, "extensions", "fetch", "extension.json")), "installed on disk");
+    await approved("mcp.set_mode", { server: "fetch", mode: "on_demand" }, "start fetch only when needed");
+    assert.equal(JSON.parse(readFileSync(join(cfg, "mcp-servers.json"), "utf8")).servers.fetch.mode, "on_demand");
+    await approved("mcp.tool_restrict", { server: "fetch", decision: "deny", all_tools: true, instruction: "never use fetch" }, "never let fetch do anything");
+    const policy = () => execSync(`find ${r.base} -name mcp-tool-policy.json`).toString().trim().split("\n")[0];
+    const rules = () => JSON.parse(readFileSync(policy(), "utf8")).rules as Array<{ server: string; decision: string; revoked_at?: number }>;
+    assert.equal(rules().filter((x) => x.server === "fetch" && x.decision === "deny" && !x.revoked_at).length, 1);
+    // without the yes, an uninstall does nothing
+    setScript([...loads, exe("mcp.uninstall", { server: "fetch" }), stop]);
+    await run("remove fetch");
+    assert.ok(existsSync(join(cfg, "extensions", "fetch", "extension.json")), "still installed: no approval was used");
+    await approved("mcp.uninstall", { server: "fetch" }, "uninstall fetch completely");
+    assert.ok(!existsSync(join(cfg, "extensions", "fetch")), "gone from disk");
+    assert.equal(rules().filter((x) => x.server === "fetch" && !x.revoked_at).length, 0, "its decisions were revoked with it");
+  } finally {
+    r.stop();
+  }
 });

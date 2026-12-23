@@ -24,6 +24,8 @@ pub struct Conversational {
     session: String,
     turn: AtomicU64,
     ids: Mutex<HashMap<u64, String>>,
+    /// Approvals the person said yes to whose tool call has not finished yet, by the thread running that call.
+    running: Mutex<HashMap<std::thread::ThreadId, Vec<u64>>>,
 }
 
 /// What the interface must do after an inbound line.
@@ -45,15 +47,7 @@ impl Conversational {
     pub fn new(state: Option<PathBuf>, channel: &str) -> Conversational {
         let store = state.and_then(|d| Store::open(d.join("pending-authorizations.json")).ok()).unwrap_or_else(Store::in_memory);
         let r = |n| nexdra_kernel::ossl::random_hex(n).unwrap_or_else(|_| "x".into());
-        Conversational {
-            store,
-            principal: "local-user".into(),
-            channel: channel.into(),
-            conversation: format!("conv_{}", r(6)),
-            session: format!("sess_{}", r(6)),
-            turn: AtomicU64::new(0),
-            ids: Mutex::new(HashMap::new()),
-        }
+        Conversational { store, principal: "local-user".into(), channel: channel.into(), conversation: format!("conv_{}", r(6)), session: format!("sess_{}", r(6)), turn: AtomicU64::new(0), ids: Mutex::new(HashMap::new()), running: Mutex::new(HashMap::new()) }
     }
     fn envelope(&self) -> Envelope {
         Envelope::user(&self.principal, &self.channel, "host")
@@ -137,11 +131,7 @@ impl Conversational {
                 None => Settle::Notice("Declined.".into()),
             },
             ReplyOutcome::Unclear(_) => Settle::Notice("I did not take that as an answer, so nothing was approved. Reply \"yes\" to allow or \"no\" to decline.".into()),
-            ReplyOutcome::Ambiguous(q) => Settle::Notice(format!(
-                "{} questions are waiting, so \"yes\" is not clear enough. Answer the one you mean by its id: {}",
-                q.len(),
-                q.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ")
-            )),
+            ReplyOutcome::Ambiguous(q) => Settle::Notice(format!("{} questions are waiting, so \"yes\" is not clear enough. Answer the one you mean by its id: {}", q.len(), q.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", "))),
             ReplyOutcome::NoPending => Settle::Notice("No question is waiting for an answer, so nothing was approved.".into()),
             ReplyOutcome::Rejected(why) => Settle::Notice(format!("That reply was not accepted: {}.", why)),
         }
@@ -150,17 +140,7 @@ impl Conversational {
     /// The old card's buttons: settle the same record. A "session" grant is not allowed for operations that ask every time.
     pub fn card(&self, num: u64, approve: bool, session: bool) -> ApprovalScope {
         let pid = self.ids.lock().unwrap_or_else(|e| e.into_inner()).get(&num).cloned();
-        let Some(pid) = pid else {
-            return if approve {
-                if session {
-                    ApprovalScope::Session
-                } else {
-                    ApprovalScope::Once
-                }
-            } else {
-                ApprovalScope::Deny
-            };
-        };
+        let Some(pid) = pid else { return if approve { if session { ApprovalScope::Session } else { ApprovalScope::Once } } else { ApprovalScope::Deny } };
         let fresh = self.store.get(&pid).and_then(|p| operations::lookup(&p.operation_id)).map(|o| o.auth == AuthMode::FreshEachTime).unwrap_or(false);
         match self.typed_inner(Some(num), if approve { "yes" } else { "no" }, true) {
             Settle::Answer(_, ApprovalScope::Once) if session && !fresh => ApprovalScope::Session,
@@ -178,6 +158,23 @@ impl Conversational {
             return Err("the question expired".into());
         }
         Ok(())
+    }
+
+    /// The tool call that asked approval `num` was allowed and is now running on this thread. The executor reports when it ends,
+    /// and `settle_thread` then closes the record, so an approved question never stays "executing".
+    pub fn track(&self, num: u64, scope: ApprovalScope) {
+        if scope != ApprovalScope::Deny {
+            self.running.lock().unwrap_or_else(|e| e.into_inner()).entry(std::thread::current().id()).or_default().push(num);
+        }
+    }
+
+    /// A tool call on this thread ended: close every approval it was running under. `ok` is whether the call returned without error;
+    /// that is what is recorded, not an independent re-check of the result.
+    pub fn settle_thread(&self, ok: bool) {
+        let nums = self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&std::thread::current().id()).unwrap_or_default();
+        for n in nums {
+            self.close(n, ok, if ok { "the tool finished without error (the result was not re-checked)" } else { "the tool failed after it was approved" });
+        }
     }
 
     /// The engine finished (or refused) the approved action: close the record truthfully.
@@ -287,15 +284,7 @@ mod tests {
     #[test]
     fn with_a_judge_the_judges_reading_decides_and_unclear_keeps_the_question_open() {
         let c = Conversational::new(None, "stdio");
-        c.set_judge(Some(judge_of(|_q, r| {
-            Some(if r.contains("only") {
-                Reply::Unclear
-            } else if r.contains("sure") {
-                Reply::Yes
-            } else {
-                Reply::No
-            })
-        })));
+        c.set_judge(Some(judge_of(|_q, r| Some(if r.contains("only") { Reply::Unclear } else if r.contains("sure") { Reply::Yes } else { Reply::No }))));
         let p = ask(&c, 1, "WRITE", "a.txt");
         assert!(matches!(c.typed(None, "sure, but only a.txt"), Settle::Notice(_)), "a condition is unclear");
         assert_eq!(c.store().get(&p.id).unwrap().state, PState::AwaitingUserReply, "still open");
@@ -340,5 +329,23 @@ mod tests {
         ask(&c, 3, "WRITE", "c.txt");
         assert!(matches!(c.typed(None, "yes"), Settle::Notice(m) if m.contains("2 questions")));
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0, "a judge reading the wrong question is meaningless");
+    }
+
+    #[test]
+    fn an_approved_question_is_closed_when_the_tool_call_ends_and_a_denied_one_is_not_tracked() {
+        let c = Conversational::new(None, "stdio");
+        let p = ask(&c, 1, "WRITE", "a.txt");
+        assert_eq!(c.typed(None, "yes"), Settle::Answer(1, ApprovalScope::Once));
+        assert_eq!(c.store().get(&p.id).unwrap().state, PState::Executing);
+        c.track(1, ApprovalScope::Once);
+        c.settle_thread(true);
+        assert_eq!(c.store().get(&p.id).unwrap().state, PState::Verified, "closed, not left executing");
+        let q = ask(&c, 2, "WRITE", "b.txt");
+        assert_eq!(c.typed(None, "yes"), Settle::Answer(2, ApprovalScope::Once));
+        c.track(2, ApprovalScope::Once);
+        c.settle_thread(false);
+        assert_eq!(c.store().get(&q.id).unwrap().state, PState::Failed);
+        c.track(3, ApprovalScope::Deny);
+        c.settle_thread(true); // nothing tracked, nothing happens
     }
 }

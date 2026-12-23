@@ -1,0 +1,4223 @@
+{
+ "note": "500 integration TARGETS (services and capabilities), not 500 published MCP servers. Every entry is 'unverified': before use, an actual implementation must be found in the official MCP Registry or a reviewed catalogue and checked (publisher, maintenance, transport, tools, scopes). Where none exists the status stays 'adapter-required'. This file holds no install commands or endpoints on purpose; only entries with a catalog_id can be installed, from capabilities/mcp/catalog.json.",
+ "source": "nexdra-mcp-500-catalog-updated.md",
+ "statuses": [
+  "unverified",
+  "verified",
+  "adapter-required"
+ ],
+ "first_wave": [
+  {
+   "rank": 1,
+   "name": "GitHub",
+   "purpose": "repositories, issues, pull requests, code search, Actions",
+   "slug": "github",
+   "catalog_id": "github"
+  },
+  {
+   "rank": 2,
+   "name": "GitLab",
+   "purpose": "repositories, merge requests, CI/CD and issues",
+   "slug": "gitlab",
+   "catalog_id": null
+  },
+  {
+   "rank": 3,
+   "name": "Filesystem",
+   "purpose": "scoped read/write access to approved project folders",
+   "slug": "filesystem",
+   "catalog_id": "filesystem"
+  },
+  {
+   "rank": 4,
+   "name": "Git",
+   "purpose": "status, diff, branch, commit and history operations",
+   "slug": "git",
+   "catalog_id": null
+  },
+  {
+   "rank": 5,
+   "name": "Playwright",
+   "purpose": "browser automation and end-to-end testing",
+   "slug": "playwright",
+   "catalog_id": "playwright"
+  },
+  {
+   "rank": 6,
+   "name": "Context7",
+   "purpose": "current, version-aware library documentation",
+   "slug": "context7",
+   "catalog_id": "context7"
+  },
+  {
+   "rank": 7,
+   "name": "Fetch",
+   "purpose": "retrieve and normalize web pages",
+   "slug": "fetch",
+   "catalog_id": "fetch"
+  },
+  {
+   "rank": 8,
+   "name": "Firecrawl",
+   "purpose": "crawl websites and extract structured content",
+   "slug": "firecrawl",
+   "catalog_id": null
+  },
+  {
+   "rank": 9,
+   "name": "Exa Search",
+   "purpose": "web and code search for agents",
+   "slug": "exa-search",
+   "catalog_id": null
+  },
+  {
+   "rank": 10,
+   "name": "Tavily Search",
+   "purpose": "search and research workflows",
+   "slug": "tavily-search",
+   "catalog_id": null
+  },
+  {
+   "rank": 11,
+   "name": "Brave Search",
+   "purpose": "web, local and image search",
+   "slug": "brave-search",
+   "catalog_id": "brave-search"
+  },
+  {
+   "rank": 12,
+   "name": "Docker",
+   "purpose": "containers, images and isolated execution",
+   "slug": "docker",
+   "catalog_id": null
+  },
+  {
+   "rank": 13,
+   "name": "PostgreSQL",
+   "purpose": "schema inspection and controlled SQL",
+   "slug": "postgresql",
+   "catalog_id": null
+  },
+  {
+   "rank": 14,
+   "name": "SQLite",
+   "purpose": "local project data and lightweight databases",
+   "slug": "sqlite",
+   "catalog_id": "sqlite"
+  },
+  {
+   "rank": 15,
+   "name": "Supabase",
+   "purpose": "database, auth, storage and edge functions",
+   "slug": "supabase",
+   "catalog_id": null
+  },
+  {
+   "rank": 16,
+   "name": "Cloudflare",
+   "purpose": "Workers, D1, R2 and deployment",
+   "slug": "cloudflare",
+   "catalog_id": null
+  },
+  {
+   "rank": 17,
+   "name": "Vercel",
+   "purpose": "deployments, logs and project management",
+   "slug": "vercel",
+   "catalog_id": null
+  },
+  {
+   "rank": 18,
+   "name": "Sentry",
+   "purpose": "errors, traces and debugging context",
+   "slug": "sentry",
+   "catalog_id": null
+  },
+  {
+   "rank": 19,
+   "name": "Linear",
+   "purpose": "issue tracking and project planning",
+   "slug": "linear",
+   "catalog_id": null
+  },
+  {
+   "rank": 20,
+   "name": "Notion",
+   "purpose": "docs, structured knowledge and databases",
+   "slug": "notion",
+   "catalog_id": null
+  },
+  {
+   "rank": 21,
+   "name": "Google Drive",
+   "purpose": "cloud file search and retrieval",
+   "slug": "google-drive",
+   "catalog_id": null
+  },
+  {
+   "rank": 22,
+   "name": "Gmail",
+   "purpose": "email search and drafts",
+   "slug": "gmail",
+   "catalog_id": null
+  },
+  {
+   "rank": 23,
+   "name": "Google Calendar",
+   "purpose": "scheduling and availability",
+   "slug": "google-calendar",
+   "catalog_id": null
+  },
+  {
+   "rank": 24,
+   "name": "Slack",
+   "purpose": "channels, messages and team coordination",
+   "slug": "slack",
+   "catalog_id": "slack"
+  },
+  {
+   "rank": 25,
+   "name": "n8n",
+   "purpose": "workflow automation and service orchestration",
+   "slug": "n8n",
+   "catalog_id": null
+  },
+  {
+   "rank": 26,
+   "name": "MCP Inspector",
+   "purpose": "inspect, test and debug MCP servers",
+   "slug": "mcp-inspector",
+   "catalog_id": null
+  },
+  {
+   "rank": 27,
+   "name": "Qdrant",
+   "purpose": "vector search and RAG retrieval",
+   "slug": "qdrant",
+   "catalog_id": null
+  },
+  {
+   "rank": 28,
+   "name": "Ollama",
+   "purpose": "local model runtime integration",
+   "slug": "ollama",
+   "catalog_id": null
+  },
+  {
+   "rank": 29,
+   "name": "OpenAI API",
+   "purpose": "model and tool integration",
+   "slug": "openai-api",
+   "catalog_id": null
+  },
+  {
+   "rank": 30,
+   "name": "Google Gemini API",
+   "purpose": "model and tool integration",
+   "slug": "google-gemini-api",
+   "catalog_id": null
+  }
+ ],
+ "targets": [
+  {
+   "n": 1,
+   "name": "GitHub",
+   "category": "Core developer platforms & source control",
+   "slug": "github",
+   "status": "unverified",
+   "catalog_id": "github"
+  },
+  {
+   "n": 2,
+   "name": "GitLab",
+   "category": "Core developer platforms & source control",
+   "slug": "gitlab",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 3,
+   "name": "Bitbucket",
+   "category": "Core developer platforms & source control",
+   "slug": "bitbucket",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 4,
+   "name": "Azure DevOps",
+   "category": "Core developer platforms & source control",
+   "slug": "azure-devops",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 5,
+   "name": "Gitea",
+   "category": "Core developer platforms & source control",
+   "slug": "gitea",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 6,
+   "name": "Forgejo",
+   "category": "Core developer platforms & source control",
+   "slug": "forgejo",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 7,
+   "name": "Gerrit",
+   "category": "Core developer platforms & source control",
+   "slug": "gerrit",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 8,
+   "name": "SourceHut",
+   "category": "Core developer platforms & source control",
+   "slug": "sourcehut",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 9,
+   "name": "Codeberg",
+   "category": "Core developer platforms & source control",
+   "slug": "codeberg",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 10,
+   "name": "GitKraken",
+   "category": "Core developer platforms & source control",
+   "slug": "gitkraken",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 11,
+   "name": "Linear (developer issues)",
+   "category": "Core developer platforms & source control",
+   "slug": "linear-developer-issues",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 12,
+   "name": "Jira Software",
+   "category": "Core developer platforms & source control",
+   "slug": "jira-software",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 13,
+   "name": "YouTrack",
+   "category": "Core developer platforms & source control",
+   "slug": "youtrack",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 14,
+   "name": "Phabricator",
+   "category": "Core developer platforms & source control",
+   "slug": "phabricator",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 15,
+   "name": "Launchpad",
+   "category": "Core developer platforms & source control",
+   "slug": "launchpad",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 16,
+   "name": "GitHub Discussions",
+   "category": "Core developer platforms & source control",
+   "slug": "github-discussions",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 17,
+   "name": "GitHub Projects",
+   "category": "Core developer platforms & source control",
+   "slug": "github-projects",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 18,
+   "name": "GitHub Actions",
+   "category": "Core developer platforms & source control",
+   "slug": "github-actions",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 19,
+   "name": "GitLab CI",
+   "category": "Core developer platforms & source control",
+   "slug": "gitlab-ci",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 20,
+   "name": "Azure Repos",
+   "category": "Core developer platforms & source control",
+   "slug": "azure-repos",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 21,
+   "name": "GitHub Copilot platform",
+   "category": "Core developer platforms & source control",
+   "slug": "github-copilot-platform",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 22,
+   "name": "OpenVSX",
+   "category": "Core developer platforms & source control",
+   "slug": "openvsx",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 23,
+   "name": "Visual Studio Code",
+   "category": "Core developer platforms & source control",
+   "slug": "visual-studio-code",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 24,
+   "name": "JetBrains IDEs",
+   "category": "Core developer platforms & source control",
+   "slug": "jetbrains-ides",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 25,
+   "name": "Eclipse IDE",
+   "category": "Core developer platforms & source control",
+   "slug": "eclipse-ide",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 26,
+   "name": "Neovim",
+   "category": "Core developer platforms & source control",
+   "slug": "neovim",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 27,
+   "name": "Emacs",
+   "category": "Core developer platforms & source control",
+   "slug": "emacs",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 28,
+   "name": "Zed Editor",
+   "category": "Core developer platforms & source control",
+   "slug": "zed-editor",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 29,
+   "name": "Warp Terminal",
+   "category": "Core developer platforms & source control",
+   "slug": "warp-terminal",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 30,
+   "name": "Replit",
+   "category": "Core developer platforms & source control",
+   "slug": "replit",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 31,
+   "name": "Context7",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "context7",
+   "status": "unverified",
+   "catalog_id": "context7"
+  },
+  {
+   "n": 32,
+   "name": "Ref Tools",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "ref-tools",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 33,
+   "name": "Svelte",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "svelte",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 34,
+   "name": "Next.js",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "next-js",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 35,
+   "name": "Nuxt",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "nuxt",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 36,
+   "name": "Astro",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "astro",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 37,
+   "name": "Remix",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "remix",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 38,
+   "name": "React",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "react",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 39,
+   "name": "Vue.js",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "vue-js",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 40,
+   "name": "Angular",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "angular",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 41,
+   "name": "SolidJS",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "solidjs",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 42,
+   "name": "Qwik",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "qwik",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 43,
+   "name": "Tailwind CSS",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "tailwind-css",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 44,
+   "name": "shadcn/ui",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "shadcn-ui",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 45,
+   "name": "21st.dev Magic",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "21st-dev-magic",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 46,
+   "name": "Storybook",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "storybook",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 47,
+   "name": "Vite",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "vite",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 48,
+   "name": "Webpack",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "webpack",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 49,
+   "name": "esbuild",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "esbuild",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 50,
+   "name": "Turborepo",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "turborepo",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 51,
+   "name": "Prisma",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "prisma",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 52,
+   "name": "Drizzle ORM",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "drizzle-orm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 53,
+   "name": "TypeORM",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "typeorm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 54,
+   "name": "SQLAlchemy",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "sqlalchemy",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 55,
+   "name": "Django",
+   "category": "Languages, frameworks, docs & code quality",
+   "slug": "django",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 56,
+   "name": "AWS",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "aws",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 57,
+   "name": "Microsoft Azure",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "microsoft-azure",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 58,
+   "name": "Google Cloud Platform",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "google-cloud-platform",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 59,
+   "name": "Cloudflare",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "cloudflare",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 60,
+   "name": "Vercel",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "vercel",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 61,
+   "name": "Netlify",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "netlify",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 62,
+   "name": "Render",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "render",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 63,
+   "name": "Railway",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "railway",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 64,
+   "name": "Fly.io",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "fly-io",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 65,
+   "name": "Heroku",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "heroku",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 66,
+   "name": "DigitalOcean",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "digitalocean",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 67,
+   "name": "Hetzner Cloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "hetzner-cloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 68,
+   "name": "OVHcloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "ovhcloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 69,
+   "name": "Linode / Akamai Cloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "linode-akamai-cloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 70,
+   "name": "Oracle Cloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "oracle-cloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 71,
+   "name": "Alibaba Cloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "alibaba-cloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 72,
+   "name": "Tencent Cloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "tencent-cloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 73,
+   "name": "IBM Cloud",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "ibm-cloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 74,
+   "name": "Firebase",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "firebase",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 75,
+   "name": "Supabase",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "supabase",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 76,
+   "name": "Appwrite",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "appwrite",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 77,
+   "name": "Nhost",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "nhost",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 78,
+   "name": "Convex",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "convex",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 79,
+   "name": "Neon",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "neon",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 80,
+   "name": "PlanetScale",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "planetscale",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 81,
+   "name": "Docker",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "docker",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 82,
+   "name": "Docker Hub",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "docker-hub",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 83,
+   "name": "Kubernetes",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "kubernetes",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 84,
+   "name": "Helm",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "helm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 85,
+   "name": "Terraform",
+   "category": "Cloud, hosting, containers & DevOps",
+   "slug": "terraform",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 86,
+   "name": "Playwright",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "playwright",
+   "status": "unverified",
+   "catalog_id": "playwright"
+  },
+  {
+   "n": 87,
+   "name": "Puppeteer",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "puppeteer",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 88,
+   "name": "Chrome DevTools Protocol",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "chrome-devtools-protocol",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 89,
+   "name": "Firefox DevTools",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "firefox-devtools",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 90,
+   "name": "Browserbase",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "browserbase",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 91,
+   "name": "Browser Use",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "browser-use",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 92,
+   "name": "BrowserStack",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "browserstack",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 93,
+   "name": "Apify",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "apify",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 94,
+   "name": "Firecrawl",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "firecrawl",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 95,
+   "name": "Crawl4AI",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "crawl4ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 96,
+   "name": "Bright Data",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "bright-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 97,
+   "name": "Oxylabs",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "oxylabs",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 98,
+   "name": "Scrapfly",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "scrapfly",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 99,
+   "name": "ScrapingBee",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "scrapingbee",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 100,
+   "name": "Scrapeless",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "scrapeless",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 101,
+   "name": "Hyperbrowser",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "hyperbrowser",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 102,
+   "name": "Browserless",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "browserless",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 103,
+   "name": "Steel.dev",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "steel-dev",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 104,
+   "name": "Stagehand",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "stagehand",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 105,
+   "name": "AgentQL",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "agentql",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 106,
+   "name": "Exa Search",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "exa-search",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 107,
+   "name": "Tavily Search",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "tavily-search",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 108,
+   "name": "Brave Search",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "brave-search",
+   "status": "unverified",
+   "catalog_id": "brave-search"
+  },
+  {
+   "n": 109,
+   "name": "Kagi Search",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "kagi-search",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 110,
+   "name": "SerpAPI",
+   "category": "Web browsers, search, scraping & extraction",
+   "slug": "serpapi",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 111,
+   "name": "PostgreSQL",
+   "category": "Databases, caches & vector stores",
+   "slug": "postgresql",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 112,
+   "name": "MySQL",
+   "category": "Databases, caches & vector stores",
+   "slug": "mysql",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 113,
+   "name": "MariaDB",
+   "category": "Databases, caches & vector stores",
+   "slug": "mariadb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 114,
+   "name": "SQLite",
+   "category": "Databases, caches & vector stores",
+   "slug": "sqlite",
+   "status": "unverified",
+   "catalog_id": "sqlite"
+  },
+  {
+   "n": 115,
+   "name": "Microsoft SQL Server",
+   "category": "Databases, caches & vector stores",
+   "slug": "microsoft-sql-server",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 116,
+   "name": "Oracle Database",
+   "category": "Databases, caches & vector stores",
+   "slug": "oracle-database",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 117,
+   "name": "MongoDB",
+   "category": "Databases, caches & vector stores",
+   "slug": "mongodb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 118,
+   "name": "Redis",
+   "category": "Databases, caches & vector stores",
+   "slug": "redis",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 119,
+   "name": "Apache Cassandra",
+   "category": "Databases, caches & vector stores",
+   "slug": "apache-cassandra",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 120,
+   "name": "CockroachDB",
+   "category": "Databases, caches & vector stores",
+   "slug": "cockroachdb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 121,
+   "name": "ClickHouse",
+   "category": "Databases, caches & vector stores",
+   "slug": "clickhouse",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 122,
+   "name": "DuckDB",
+   "category": "Databases, caches & vector stores",
+   "slug": "duckdb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 123,
+   "name": "MotherDuck",
+   "category": "Databases, caches & vector stores",
+   "slug": "motherduck",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 124,
+   "name": "Snowflake",
+   "category": "Databases, caches & vector stores",
+   "slug": "snowflake",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 125,
+   "name": "BigQuery",
+   "category": "Databases, caches & vector stores",
+   "slug": "bigquery",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 126,
+   "name": "Amazon Redshift",
+   "category": "Databases, caches & vector stores",
+   "slug": "amazon-redshift",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 127,
+   "name": "Databricks SQL",
+   "category": "Databases, caches & vector stores",
+   "slug": "databricks-sql",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 128,
+   "name": "Elasticsearch",
+   "category": "Databases, caches & vector stores",
+   "slug": "elasticsearch",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 129,
+   "name": "OpenSearch",
+   "category": "Databases, caches & vector stores",
+   "slug": "opensearch",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 130,
+   "name": "Meilisearch",
+   "category": "Databases, caches & vector stores",
+   "slug": "meilisearch",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 131,
+   "name": "Typesense",
+   "category": "Databases, caches & vector stores",
+   "slug": "typesense",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 132,
+   "name": "Qdrant",
+   "category": "Databases, caches & vector stores",
+   "slug": "qdrant",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 133,
+   "name": "Pinecone",
+   "category": "Databases, caches & vector stores",
+   "slug": "pinecone",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 134,
+   "name": "Weaviate",
+   "category": "Databases, caches & vector stores",
+   "slug": "weaviate",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 135,
+   "name": "Milvus",
+   "category": "Databases, caches & vector stores",
+   "slug": "milvus",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 136,
+   "name": "Notion",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "notion",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 137,
+   "name": "Obsidian",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "obsidian",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 138,
+   "name": "Anytype",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "anytype",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 139,
+   "name": "AppFlowy",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "appflowy",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 140,
+   "name": "AFFiNE",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "affine",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 141,
+   "name": "Outline Wiki",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "outline-wiki",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 142,
+   "name": "Confluence",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "confluence",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 143,
+   "name": "Coda",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "coda",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 144,
+   "name": "Airtable",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "airtable",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 145,
+   "name": "Baserow",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "baserow",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 146,
+   "name": "NocoDB",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "nocodb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 147,
+   "name": "ClickUp",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "clickup",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 148,
+   "name": "Asana",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "asana",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 149,
+   "name": "Trello",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "trello",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 150,
+   "name": "monday.com",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "monday-com",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 151,
+   "name": "Linear",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "linear",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 152,
+   "name": "Jira",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "jira",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 153,
+   "name": "Todoist",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "todoist",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 154,
+   "name": "TickTick",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "ticktick",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 155,
+   "name": "Microsoft Planner",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "microsoft-planner",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 156,
+   "name": "Microsoft To Do",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "microsoft-to-do",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 157,
+   "name": "Wrike",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "wrike",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 158,
+   "name": "Height",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "height",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 159,
+   "name": "Basecamp",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "basecamp",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 160,
+   "name": "Taiga",
+   "category": "Project management, productivity & knowledge work",
+   "slug": "taiga",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 161,
+   "name": "Slack",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "slack",
+   "status": "unverified",
+   "catalog_id": "slack"
+  },
+  {
+   "n": 162,
+   "name": "Microsoft Teams",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "microsoft-teams",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 163,
+   "name": "Discord",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "discord",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 164,
+   "name": "Telegram",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "telegram",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 165,
+   "name": "WhatsApp Business Platform",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "whatsapp-business-platform",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 166,
+   "name": "Matrix / Element",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "matrix-element",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 167,
+   "name": "Mattermost",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "mattermost",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 168,
+   "name": "Rocket.Chat",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "rocket-chat",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 169,
+   "name": "Zulip",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "zulip",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 170,
+   "name": "Google Chat",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "google-chat",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 171,
+   "name": "Gmail",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "gmail",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 172,
+   "name": "Microsoft Outlook Mail",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "microsoft-outlook-mail",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 173,
+   "name": "Google Calendar",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "google-calendar",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 174,
+   "name": "Microsoft Outlook Calendar",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "microsoft-outlook-calendar",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 175,
+   "name": "Cal.com",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "cal-com",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 176,
+   "name": "Calendly",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "calendly",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 177,
+   "name": "Zoom",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "zoom",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 178,
+   "name": "Google Meet",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "google-meet",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 179,
+   "name": "Microsoft Teams Meetings",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "microsoft-teams-meetings",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 180,
+   "name": "Jitsi",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "jitsi",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 181,
+   "name": "Twilio",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "twilio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 182,
+   "name": "Vonage",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "vonage",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 183,
+   "name": "Telnyx",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "telnyx",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 184,
+   "name": "SendGrid",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "sendgrid",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 185,
+   "name": "Resend",
+   "category": "Communication, email, calendar & meetings",
+   "slug": "resend",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 186,
+   "name": "Google Drive",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "google-drive",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 187,
+   "name": "Microsoft OneDrive",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "microsoft-onedrive",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 188,
+   "name": "SharePoint",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "sharepoint",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 189,
+   "name": "Dropbox",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "dropbox",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 190,
+   "name": "Box",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "box",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 191,
+   "name": "Nextcloud",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "nextcloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 192,
+   "name": "ownCloud",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "owncloud",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 193,
+   "name": "S3 / Amazon S3",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "s3-amazon-s3",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 194,
+   "name": "Cloudflare R2",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "cloudflare-r2",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 195,
+   "name": "Google Cloud Storage",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "google-cloud-storage",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 196,
+   "name": "Azure Blob Storage",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "azure-blob-storage",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 197,
+   "name": "MinIO",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "minio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 198,
+   "name": "Backblaze B2",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "backblaze-b2",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 199,
+   "name": "Wasabi",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "wasabi",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 200,
+   "name": "Synology NAS",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "synology-nas",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 201,
+   "name": "QNAP NAS",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "qnap-nas",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 202,
+   "name": "Local Filesystem",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "local-filesystem",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 203,
+   "name": "PDF Tools",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "pdf-tools",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 204,
+   "name": "Docling",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "docling",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 205,
+   "name": "Unstructured",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "unstructured",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 206,
+   "name": "Apache Tika",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "apache-tika",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 207,
+   "name": "LibreOffice",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "libreoffice",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 208,
+   "name": "Microsoft 365 Documents",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "microsoft-365-documents",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 209,
+   "name": "Google Docs",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "google-docs",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 210,
+   "name": "Google Sheets",
+   "category": "Files, documents, storage & e-signature",
+   "slug": "google-sheets",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 211,
+   "name": "OpenAI API",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "openai-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 212,
+   "name": "Anthropic API",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "anthropic-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 213,
+   "name": "Google Gemini API",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "google-gemini-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 214,
+   "name": "Google Vertex AI",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "google-vertex-ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 215,
+   "name": "Azure OpenAI",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "azure-openai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 216,
+   "name": "AWS Bedrock",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "aws-bedrock",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 217,
+   "name": "Mistral AI",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "mistral-ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 218,
+   "name": "Cohere",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "cohere",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 219,
+   "name": "Groq",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "groq",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 220,
+   "name": "Together AI",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "together-ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 221,
+   "name": "Fireworks AI",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "fireworks-ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 222,
+   "name": "OpenRouter",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "openrouter",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 223,
+   "name": "Hugging Face",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "hugging-face",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 224,
+   "name": "Ollama",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "ollama",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 225,
+   "name": "LM Studio",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "lm-studio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 226,
+   "name": "vLLM",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "vllm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 227,
+   "name": "LiteLLM",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "litellm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 228,
+   "name": "Replicate",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "replicate",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 229,
+   "name": "fal.ai",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "fal-ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 230,
+   "name": "RunPod",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "runpod",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 231,
+   "name": "Modal",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "modal",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 232,
+   "name": "Baseten",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "baseten",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 233,
+   "name": "Cerebras Inference",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "cerebras-inference",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 234,
+   "name": "DeepSeek API",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "deepseek-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 235,
+   "name": "xAI Grok API",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "xai-grok-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 236,
+   "name": "Voyage AI",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "voyage-ai",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 237,
+   "name": "Jina Embeddings",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "jina-embeddings",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 238,
+   "name": "Cohere Rerank",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "cohere-rerank",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 239,
+   "name": "LangSmith",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "langsmith",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 240,
+   "name": "Langfuse",
+   "category": "AI models, agents, memory & model gateways",
+   "slug": "langfuse",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 241,
+   "name": "PostHog",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "posthog",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 242,
+   "name": "Sentry",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "sentry",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 243,
+   "name": "Datadog",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "datadog",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 244,
+   "name": "New Relic",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "new-relic",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 245,
+   "name": "Grafana",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "grafana",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 246,
+   "name": "Prometheus",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "prometheus",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 247,
+   "name": "Loki",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "loki",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 248,
+   "name": "Tempo",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "tempo",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 249,
+   "name": "OpenTelemetry",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "opentelemetry",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 250,
+   "name": "Honeycomb",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "honeycomb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 251,
+   "name": "Better Stack",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "better-stack",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 252,
+   "name": "Axiom",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "axiom",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 253,
+   "name": "Highlight.io",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "highlight-io",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 254,
+   "name": "Bugsnag",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "bugsnag",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 255,
+   "name": "Rollbar",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "rollbar",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 256,
+   "name": "Elastic Observability",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "elastic-observability",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 257,
+   "name": "Splunk",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "splunk",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 258,
+   "name": "Dynatrace",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "dynatrace",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 259,
+   "name": "AppDynamics",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "appdynamics",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 260,
+   "name": "Logtail",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "logtail",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 261,
+   "name": "Metabase",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "metabase",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 262,
+   "name": "Apache Superset",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "apache-superset",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 263,
+   "name": "Tableau",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "tableau",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 264,
+   "name": "Power BI",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "power-bi",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 265,
+   "name": "Looker",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "looker",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 266,
+   "name": "Looker Studio",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "looker-studio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 267,
+   "name": "Mode Analytics",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "mode-analytics",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 268,
+   "name": "Hex",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "hex",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 269,
+   "name": "Evidence.dev",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "evidence-dev",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 270,
+   "name": "Lightdash",
+   "category": "Analytics, BI, telemetry & observability",
+   "slug": "lightdash",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 271,
+   "name": "1Password",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "1password",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 272,
+   "name": "Bitwarden",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "bitwarden",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 273,
+   "name": "Doppler",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "doppler",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 274,
+   "name": "Infisical",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "infisical",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 275,
+   "name": "HashiCorp Vault",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "hashicorp-vault",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 276,
+   "name": "Okta",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "okta",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 277,
+   "name": "Auth0",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "auth0",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 278,
+   "name": "Clerk",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "clerk",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 279,
+   "name": "WorkOS",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "workos",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 280,
+   "name": "Keycloak",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "keycloak",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 281,
+   "name": "Microsoft Entra ID",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "microsoft-entra-id",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 282,
+   "name": "Google Cloud IAM",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "google-cloud-iam",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 283,
+   "name": "AWS IAM",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "aws-iam",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 284,
+   "name": "Cloudflare Zero Trust",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "cloudflare-zero-trust",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 285,
+   "name": "Tailscale",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "tailscale",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 286,
+   "name": "Snyk",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "snyk",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 287,
+   "name": "Semgrep",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "semgrep",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 288,
+   "name": "SonarQube",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "sonarqube",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 289,
+   "name": "CodeQL",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "codeql",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 290,
+   "name": "Trivy",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "trivy",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 291,
+   "name": "Grype",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "grype",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 292,
+   "name": "OWASP ZAP",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "owasp-zap",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 293,
+   "name": "Burp Suite (authorized testing only)",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "burp-suite-authorized-testing-only",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 294,
+   "name": "Nuclei",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "nuclei",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 295,
+   "name": "Nmap (authorized inventory only)",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "nmap-authorized-inventory-only",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 296,
+   "name": "Shodan (authorized asset discovery only)",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "shodan-authorized-asset-discovery-only",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 297,
+   "name": "VirusTotal",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "virustotal",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 298,
+   "name": "AbuseIPDB",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "abuseipdb",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 299,
+   "name": "OSV.dev",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "osv-dev",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 300,
+   "name": "Socket.dev",
+   "category": "Security, identity, compliance & defensive testing",
+   "slug": "socket-dev",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 301,
+   "name": "Stripe",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "stripe",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 302,
+   "name": "PayPal",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "paypal",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 303,
+   "name": "Adyen",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "adyen",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 304,
+   "name": "Square",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "square",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 305,
+   "name": "Checkout.com",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "checkout-com",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 306,
+   "name": "Braintree",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "braintree",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 307,
+   "name": "Paddle",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "paddle",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 308,
+   "name": "Lemon Squeezy",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "lemon-squeezy",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 309,
+   "name": "Polar",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "polar",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 310,
+   "name": "Razorpay",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "razorpay",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 311,
+   "name": "Paymob",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "paymob",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 312,
+   "name": "Fawry",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "fawry",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 313,
+   "name": "PayTabs",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "paytabs",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 314,
+   "name": "Mollie",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "mollie",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 315,
+   "name": "Wise",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "wise",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 316,
+   "name": "Plaid",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "plaid",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 317,
+   "name": "Teller",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "teller",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 318,
+   "name": "TrueLayer",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "truelayer",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 319,
+   "name": "Xero",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "xero",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 320,
+   "name": "QuickBooks",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "quickbooks",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 321,
+   "name": "FreshBooks",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "freshbooks",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 322,
+   "name": "Wave Accounting",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "wave-accounting",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 323,
+   "name": "Zoho Books",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "zoho-books",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 324,
+   "name": "Odoo Accounting",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "odoo-accounting",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 325,
+   "name": "ERPNext",
+   "category": "Finance, payments, accounting & commerce",
+   "slug": "erpnext",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 326,
+   "name": "HubSpot",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "hubspot",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 327,
+   "name": "Salesforce",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "salesforce",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 328,
+   "name": "Pipedrive",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "pipedrive",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 329,
+   "name": "Zoho CRM",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "zoho-crm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 330,
+   "name": "Freshsales",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "freshsales",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 331,
+   "name": "Microsoft Dynamics 365",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "microsoft-dynamics-365",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 332,
+   "name": "Attio",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "attio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 333,
+   "name": "Close CRM",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "close-crm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 334,
+   "name": "Twenty CRM",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "twenty-crm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 335,
+   "name": "Intercom",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "intercom",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 336,
+   "name": "Zendesk",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "zendesk",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 337,
+   "name": "Freshdesk",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "freshdesk",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 338,
+   "name": "Help Scout",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "help-scout",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 339,
+   "name": "Front",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "front",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 340,
+   "name": "Gorgias",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "gorgias",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 341,
+   "name": "Crisp",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "crisp",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 342,
+   "name": "LiveChat",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "livechat",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 343,
+   "name": "Tawk.to",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "tawk-to",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 344,
+   "name": "Salesloft",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "salesloft",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 345,
+   "name": "Apollo.io",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "apollo-io",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 346,
+   "name": "Clay",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "clay",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 347,
+   "name": "Lemlist",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "lemlist",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 348,
+   "name": "Instantly",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "instantly",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 349,
+   "name": "Outreach",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "outreach",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 350,
+   "name": "Customer.io",
+   "category": "CRM, marketing, sales & customer support",
+   "slug": "customer-io",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 351,
+   "name": "Figma",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "figma",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 352,
+   "name": "Canva",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "canva",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 353,
+   "name": "Miro",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "miro",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 354,
+   "name": "tldraw",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "tldraw",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 355,
+   "name": "Excalidraw",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "excalidraw",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 356,
+   "name": "Lucidchart",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "lucidchart",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 357,
+   "name": "draw.io / diagrams.net",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "draw-io-diagrams-net",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 358,
+   "name": "Penpot",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "penpot",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 359,
+   "name": "Framer",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "framer",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 360,
+   "name": "Webflow",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "webflow",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 361,
+   "name": "Adobe Photoshop",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "adobe-photoshop",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 362,
+   "name": "Adobe Illustrator",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "adobe-illustrator",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 363,
+   "name": "Adobe InDesign",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "adobe-indesign",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 364,
+   "name": "Adobe Express",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "adobe-express",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 365,
+   "name": "Blender",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "blender",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 366,
+   "name": "FreeCAD",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "freecad",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 367,
+   "name": "OpenSCAD",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "openscad",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 368,
+   "name": "Onshape",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "onshape",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 369,
+   "name": "Autodesk Fusion",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "autodesk-fusion",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 370,
+   "name": "SketchUp",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "sketchup",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 371,
+   "name": "Godot Engine",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "godot-engine",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 372,
+   "name": "Unity",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "unity",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 373,
+   "name": "Unreal Engine",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "unreal-engine",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 374,
+   "name": "Krita",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "krita",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 375,
+   "name": "GIMP",
+   "category": "Design, 3D, image, audio & video production",
+   "slug": "gimp",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 376,
+   "name": "arXiv",
+   "category": "Research, science, education & datasets",
+   "slug": "arxiv",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 377,
+   "name": "Semantic Scholar",
+   "category": "Research, science, education & datasets",
+   "slug": "semantic-scholar",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 378,
+   "name": "Crossref",
+   "category": "Research, science, education & datasets",
+   "slug": "crossref",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 379,
+   "name": "OpenAlex",
+   "category": "Research, science, education & datasets",
+   "slug": "openalex",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 380,
+   "name": "PubMed",
+   "category": "Research, science, education & datasets",
+   "slug": "pubmed",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 381,
+   "name": "Europe PMC",
+   "category": "Research, science, education & datasets",
+   "slug": "europe-pmc",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 382,
+   "name": "ClinicalTrials.gov",
+   "category": "Research, science, education & datasets",
+   "slug": "clinicaltrials-gov",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 383,
+   "name": "WHO Data",
+   "category": "Research, science, education & datasets",
+   "slug": "who-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 384,
+   "name": "World Bank Data",
+   "category": "Research, science, education & datasets",
+   "slug": "world-bank-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 385,
+   "name": "OECD Data",
+   "category": "Research, science, education & datasets",
+   "slug": "oecd-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 386,
+   "name": "UN Data",
+   "category": "Research, science, education & datasets",
+   "slug": "un-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 387,
+   "name": "NASA APIs",
+   "category": "Research, science, education & datasets",
+   "slug": "nasa-apis",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 388,
+   "name": "USGS Earthquake Data",
+   "category": "Research, science, education & datasets",
+   "slug": "usgs-earthquake-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 389,
+   "name": "NOAA",
+   "category": "Research, science, education & datasets",
+   "slug": "noaa",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 390,
+   "name": "Copernicus Data Space",
+   "category": "Research, science, education & datasets",
+   "slug": "copernicus-data-space",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 391,
+   "name": "OpenAQ",
+   "category": "Research, science, education & datasets",
+   "slug": "openaq",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 392,
+   "name": "Our World in Data",
+   "category": "Research, science, education & datasets",
+   "slug": "our-world-in-data",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 393,
+   "name": "Wikidata",
+   "category": "Research, science, education & datasets",
+   "slug": "wikidata",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 394,
+   "name": "Wikipedia",
+   "category": "Research, science, education & datasets",
+   "slug": "wikipedia",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 395,
+   "name": "OpenStreetMap",
+   "category": "Research, science, education & datasets",
+   "slug": "openstreetmap",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 396,
+   "name": "Kaggle",
+   "category": "Research, science, education & datasets",
+   "slug": "kaggle",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 397,
+   "name": "Hugging Face Datasets",
+   "category": "Research, science, education & datasets",
+   "slug": "hugging-face-datasets",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 398,
+   "name": "Google Dataset Search",
+   "category": "Research, science, education & datasets",
+   "slug": "google-dataset-search",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 399,
+   "name": "Zenodo",
+   "category": "Research, science, education & datasets",
+   "slug": "zenodo",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 400,
+   "name": "Figshare",
+   "category": "Research, science, education & datasets",
+   "slug": "figshare",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 401,
+   "name": "Google Maps Platform",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "google-maps-platform",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 402,
+   "name": "Mapbox",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "mapbox",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 403,
+   "name": "HERE Technologies",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "here-technologies",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 404,
+   "name": "TomTom",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "tomtom",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 405,
+   "name": "OpenStreetMap / Overpass",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "openstreetmap-overpass",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 406,
+   "name": "Geocoding API",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "geocoding-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 407,
+   "name": "OpenRouteService",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "openrouteservice",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 408,
+   "name": "GraphHopper",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "graphhopper",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 409,
+   "name": "OSRM",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "osrm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 410,
+   "name": "Valhalla Routing",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "valhalla-routing",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 411,
+   "name": "FlightAware",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "flightaware",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 412,
+   "name": "Amadeus Travel APIs",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "amadeus-travel-apis",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 413,
+   "name": "Duffel",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "duffel",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 414,
+   "name": "Skyscanner",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "skyscanner",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 415,
+   "name": "Kiwi.com",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "kiwi-com",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 416,
+   "name": "Rome2Rio",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "rome2rio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 417,
+   "name": "Tripadvisor Content API",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "tripadvisor-content-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 418,
+   "name": "Booking.com Connectivity",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "booking-com-connectivity",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 419,
+   "name": "Airbnb partner/API integrations (where access exists)",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "airbnb-partner-api-integrations-where-access-exists",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 420,
+   "name": "Uber API",
+   "category": "Maps, travel, mobility & geospatial",
+   "slug": "uber-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 421,
+   "name": "Home Assistant",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "home-assistant",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 422,
+   "name": "openHAB",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "openhab",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 423,
+   "name": "Node-RED",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "node-red",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 424,
+   "name": "Mosquitto MQTT",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "mosquitto-mqtt",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 425,
+   "name": "EMQX",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "emqx",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 426,
+   "name": "ThingsBoard",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "thingsboard",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 427,
+   "name": "AWS IoT Core",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "aws-iot-core",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 428,
+   "name": "Azure IoT Hub",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "azure-iot-hub",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 429,
+   "name": "Particle IoT",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "particle-iot",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 430,
+   "name": "Shelly",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "shelly",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 431,
+   "name": "Philips Hue",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "philips-hue",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 432,
+   "name": "Zigbee2MQTT",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "zigbee2mqtt",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 433,
+   "name": "Z-Wave JS",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "z-wave-js",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 434,
+   "name": "ESPHome",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "esphome",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 435,
+   "name": "Arduino CLI",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "arduino-cli",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 436,
+   "name": "PlatformIO",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "platformio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 437,
+   "name": "Raspberry Pi GPIO",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "raspberry-pi-gpio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 438,
+   "name": "GPIO Zero",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "gpio-zero",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 439,
+   "name": "ROS 2",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "ros-2",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 440,
+   "name": "MoveIt",
+   "category": "IoT, hardware, robotics & local device control",
+   "slug": "moveit",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 441,
+   "name": "Clio",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "clio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 442,
+   "name": "LegalZoom",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "legalzoom",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 443,
+   "name": "CourtListener",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "courtlistener",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 444,
+   "name": "PACER (authorized access only)",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "pacer-authorized-access-only",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 445,
+   "name": "EUR-Lex",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "eur-lex",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 446,
+   "name": "CourtListener RECAP",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "courtlistener-recap",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 447,
+   "name": "Thomson Reuters CoCounsel",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "thomson-reuters-cocounsel",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 448,
+   "name": "Westlaw (licensed access)",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "westlaw-licensed-access",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 449,
+   "name": "LexisNexis (licensed access)",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "lexisnexis-licensed-access",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 450,
+   "name": "Docusign CLM",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "docusign-clm",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 451,
+   "name": "DocuSeal",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "docuseal",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 452,
+   "name": "Ironclad",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "ironclad",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 453,
+   "name": "Lexion",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "lexion",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 454,
+   "name": "Workday",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "workday",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 455,
+   "name": "BambooHR",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "bamboohr",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 456,
+   "name": "Rippling",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "rippling",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 457,
+   "name": "Deel",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "deel",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 458,
+   "name": "Personio",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "personio",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 459,
+   "name": "Gusto",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "gusto",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 460,
+   "name": "Greenhouse",
+   "category": "Legal, HR, recruiting & public services",
+   "slug": "greenhouse",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 461,
+   "name": "Reddit",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "reddit",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 462,
+   "name": "YouTube Data API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "youtube-data-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 463,
+   "name": "YouTube Transcript",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "youtube-transcript",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 464,
+   "name": "Mastodon",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "mastodon",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 465,
+   "name": "Bluesky",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "bluesky",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 466,
+   "name": "X API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "x-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 467,
+   "name": "LinkedIn API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "linkedin-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 468,
+   "name": "Instagram Graph API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "instagram-graph-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 469,
+   "name": "Facebook Graph API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "facebook-graph-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 470,
+   "name": "TikTok for Developers",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "tiktok-for-developers",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 471,
+   "name": "Pinterest API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "pinterest-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 472,
+   "name": "Tumblr API",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "tumblr-api",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 473,
+   "name": "Medium",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "medium",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 474,
+   "name": "Substack feeds/API integrations (where access exists)",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "substack-feeds-api-integrations-where-access-exists",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 475,
+   "name": "WordPress",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "wordpress",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 476,
+   "name": "Ghost",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "ghost",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 477,
+   "name": "Strapi",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "strapi",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 478,
+   "name": "Directus",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "directus",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 479,
+   "name": "Contentful",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "contentful",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 480,
+   "name": "Sanity",
+   "category": "Social, publishing, news & community platforms",
+   "slug": "sanity",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 481,
+   "name": "Zapier",
+   "category": "General utilities, automation & developer operations",
+   "slug": "zapier",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 482,
+   "name": "Pipedream",
+   "category": "General utilities, automation & developer operations",
+   "slug": "pipedream",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 483,
+   "name": "Make.com",
+   "category": "General utilities, automation & developer operations",
+   "slug": "make-com",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 484,
+   "name": "IFTTT",
+   "category": "General utilities, automation & developer operations",
+   "slug": "ifttt",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 485,
+   "name": "n8n",
+   "category": "General utilities, automation & developer operations",
+   "slug": "n8n",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 486,
+   "name": "Activepieces",
+   "category": "General utilities, automation & developer operations",
+   "slug": "activepieces",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 487,
+   "name": "Windmill",
+   "category": "General utilities, automation & developer operations",
+   "slug": "windmill",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 488,
+   "name": "Kestra",
+   "category": "General utilities, automation & developer operations",
+   "slug": "kestra",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 489,
+   "name": "Temporal",
+   "category": "General utilities, automation & developer operations",
+   "slug": "temporal",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 490,
+   "name": "Prefect",
+   "category": "General utilities, automation & developer operations",
+   "slug": "prefect",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 491,
+   "name": "Apache Airflow",
+   "category": "General utilities, automation & developer operations",
+   "slug": "apache-airflow",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 492,
+   "name": "Dagster",
+   "category": "General utilities, automation & developer operations",
+   "slug": "dagster",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 493,
+   "name": "Cron / system scheduler",
+   "category": "General utilities, automation & developer operations",
+   "slug": "cron-system-scheduler",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 494,
+   "name": "MCP Inspector",
+   "category": "General utilities, automation & developer operations",
+   "slug": "mcp-inspector",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 495,
+   "name": "MCP Registry",
+   "category": "General utilities, automation & developer operations",
+   "slug": "mcp-registry",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 496,
+   "name": "Docker MCP Toolkit",
+   "category": "General utilities, automation & developer operations",
+   "slug": "docker-mcp-toolkit",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 497,
+   "name": "Cloudflare Browser Rendering",
+   "category": "General utilities, automation & developer operations",
+   "slug": "cloudflare-browser-rendering",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 498,
+   "name": "JSON Schema tools",
+   "category": "General utilities, automation & developer operations",
+   "slug": "json-schema-tools",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 499,
+   "name": "OpenAPI tools",
+   "category": "General utilities, automation & developer operations",
+   "slug": "openapi-tools",
+   "status": "unverified",
+   "catalog_id": null
+  },
+  {
+   "n": 500,
+   "name": "Swagger / Stoplight",
+   "category": "General utilities, automation & developer operations",
+   "slug": "swagger-stoplight",
+   "status": "unverified",
+   "catalog_id": null
+  }
+ ]
+}

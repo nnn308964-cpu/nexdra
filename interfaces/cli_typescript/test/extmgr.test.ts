@@ -80,3 +80,40 @@ test("/skills new creates a skill and /extensions lists everything; apps lists t
   extensionsCommand(say, "apps");
   assert.match(said[0], /application\(s\) \(method: /);
 });
+
+test("/mcp add-url saves the address and only the token's variable NAME, refuses an unsafe address without writing, and /mcp list shows the address", () => {
+  const { dir, say, said } = rig();
+  delete process.env.MY_REMOTE_TOKEN;
+  mcpCommand(say, "add-url remote https://mcp.example.com/mcp bearer=MY_REMOTE_TOKEN");
+  assert.match(said[0], /Configured "remote" at https:\/\/mcp\.example\.com\/mcp/);
+  assert.match(said[0], /set MY_REMOTE_TOKEN/);
+  const manifest = JSON.parse(readFileSync(join(dir, "extensions", "remote", "extension.json"), "utf8"));
+  assert.equal(manifest.mcp.url, "https://mcp.example.com/mcp");
+  assert.equal(manifest.mcp.bearer_env, "MY_REMOTE_TOKEN");
+  said.length = 0;
+  mcpCommand(say, "add-url bad http://example.com/mcp");
+  assert.match(said[0], /error: .*https/);
+  assert.equal(existsSync(join(dir, "extensions", "bad")), false, "nothing was written");
+  said.length = 0;
+  mcpCommand(say, "add-url bad2 https://user:pw@example.com/mcp");
+  assert.match(said[0], /error: .*user name or password/);
+  said.length = 0;
+  mcpCommand(say, "list");
+  assert.match(said[0], /remote/);
+  assert.match(said[0], /NEEDS environment variable\(s\): MY_REMOTE_TOKEN/);
+});
+
+test("/mcp fetch-catalog refuses an unchecked catalog and an unsafe address before any download, and drop-catalog says when there is nothing to drop", () => {
+  const { say, said } = rig();
+  mcpCommand(say, "fetch-catalog team https://catalog.example.com/c.json");
+  assert.match(said[0], /error: .*--sha256/);
+  said.length = 0;
+  mcpCommand(say, "fetch-catalog team http://catalog.example.com/c.json sha256=" + "a".repeat(64));
+  assert.match(said[0], /error: .*https/);
+  said.length = 0;
+  mcpCommand(say, "drop-catalog team");
+  assert.match(said[0], /error: no downloaded catalog/);
+  said.length = 0;
+  mcpCommand(say, "fetch-catalog team");
+  assert.match(said[0], /Usage: \/mcp fetch-catalog/);
+});

@@ -83,11 +83,7 @@ impl SessionState {
 pub fn state_from_status(status: &str, stop_requested: bool) -> SessionState {
     let s = status.trim();
     if s == "running" {
-        if stop_requested {
-            SessionState::Stopping
-        } else {
-            SessionState::Running
-        }
+        if stop_requested { SessionState::Stopping } else { SessionState::Running }
     } else if s == "exited 0" {
         SessionState::Completed
     } else if s.starts_with("exited") {
@@ -160,14 +156,7 @@ pub struct TermChannel {
 impl TermChannel {
     pub fn new(timeout: Duration) -> Arc<TermChannel> {
         let (tx, rx) = channel();
-        Arc::new(TermChannel {
-            tx: Mutex::new(tx),
-            rx: Mutex::new(rx),
-            cancel: AtomicBool::new(false),
-            timeout,
-            next: Mutex::new(0),
-            conv: crate::conversational::Conversational::new(None, "terminal"),
-        })
+        Arc::new(TermChannel { tx: Mutex::new(tx), rx: Mutex::new(rx), cancel: AtomicBool::new(false), timeout, next: Mutex::new(0), conv: crate::conversational::Conversational::new(None, "terminal") })
     }
     fn answer(&self, id: u64, scope: ApprovalScope) {
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send((id, scope));
@@ -182,6 +171,9 @@ impl Ui for TerminalUi {
     }
     fn set_reply_judge(&self, judge: nexdra_kernel::pending::ReplyJudge) {
         self.0.conv.set_judge(Some(judge));
+    }
+    fn approval_settled(&self, ok: bool) {
+        self.0.conv.settle_thread(ok);
     }
     fn approve(&self, a: &ApprovalAsk) -> bool {
         self.approve_scope(a) != ApprovalScope::Deny
@@ -213,7 +205,10 @@ impl Ui for TerminalUi {
                 return ApprovalScope::Deny;
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok((got, scope)) if got == id => return scope,
+                Ok((got, scope)) if got == id => {
+                    self.0.conv.track(id, scope);
+                    return scope;
+                }
                 Ok(_) => continue, // an answer to another prompt: one-time, never reused
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(_) => {
@@ -270,7 +265,11 @@ pub fn tool_for(op: &str) -> Option<&'static str> {
 }
 
 fn error_line(r: &str, e: &ExecError) -> Value {
-    Value::obj().with("type", Value::str("terminal_error")).with("ref", Value::str(r)).with("error", Value::str(&e.to_string())).with("denied", Value::Bool(matches!(e, ExecError::Denied(_))))
+    Value::obj()
+        .with("type", Value::str("terminal_error"))
+        .with("ref", Value::str(r))
+        .with("error", Value::str(&e.to_string()))
+        .with("denied", Value::Bool(matches!(e, ExecError::Denied(_))))
 }
 
 /// The input of a tool call: the message without the protocol keys.
@@ -296,20 +295,7 @@ pub fn serve(chan: Arc<TermChannel>, exec: Arc<Executor>, principal: Arc<Princip
     let tracker = Arc::new(Mutex::new(Tracker::default()));
     let cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::new(Mutex::new(HashMap::new()));
     let pty = exec.spec_of("pty_start").is_some();
-    emit_line(
-        &Value::obj()
-            .with("type", Value::str("terminal_ready"))
-            .with("pty", Value::Bool(pty))
-            .with(
-                "pty_detail",
-                Value::str(&match PTY_PROBE.get() {
-                    Some(Ok(m)) => m.clone(),
-                    Some(Err(e)) => e.clone(),
-                    None => "not checked".to_string(),
-                }),
-            )
-            .with("max_line", Value::Num(MAX_LINE as f64)),
-    );
+    emit_line(&Value::obj().with("type", Value::str("terminal_ready")).with("pty", Value::Bool(pty)).with("pty_detail", Value::str(&match PTY_PROBE.get() { Some(Ok(m)) => m.clone(), Some(Err(e)) => e.clone(), None => "not checked".to_string() })).with("max_line", Value::Num(MAX_LINE as f64)));
     let done = Arc::new(AtomicBool::new(false));
     // Completion of a session is reported even while the person looks at another one: a once-a-second status check, only while one runs.
     let poller = {
@@ -330,14 +316,7 @@ pub fn serve(chan: Arc<TermChannel>, exec: Arc<Executor>, principal: Arc<Princip
                         let (Some(id), Some(st)) = (c.get("id").and_then(|x| x.as_str()), c.get("status").and_then(|x| x.as_str())) else { continue };
                         let changed = tracker.lock().unwrap_or_else(|e| e.into_inner()).observe(id, st);
                         if let Some(s) = changed {
-                            emit_line(
-                                &Value::obj()
-                                    .with("type", Value::str("terminal_state"))
-                                    .with("session", Value::str(id))
-                                    .with("state", Value::str(s.name()))
-                                    .with("status", Value::str(st))
-                                    .with("io_mode", Value::str(mode)),
-                            );
+                            emit_line(&Value::obj().with("type", Value::str("terminal_state")).with("session", Value::str(id)).with("state", Value::str(s.name())).with("status", Value::str(st)).with("io_mode", Value::str(mode)));
                         }
                     }
                 }

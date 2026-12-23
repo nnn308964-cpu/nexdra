@@ -3,8 +3,13 @@
 (newline-delimited JSON-RPC 2.0, towards the server). Standard library only.
 
 Usage: mcp_adapter.py --id <module_id> -- <server command> [args...]
+       mcp_adapter.py --id <module_id> --url <https://server/mcp> [--bearer-env NAME]
 
-Methods: tools.list -> {"tools":[{name, description, input_schema}]}
+With --url the server is reached over MCP Streamable HTTP (one POST per message; the reply is JSON or a text/event-stream).
+A bearer token is read from the environment variable NAME, never from an argument, and is sent only to the URL given
+(redirects are not followed, so it cannot be handed to another address).
+
+Methods: tools.list -> {"tools":[{name, description, input_schema, annotations, title?, output_schema?}], "complete", "pages", "incomplete_reason"?}
          tool.call  {tool, input} -> {"output": {"text": str, "is_error": bool}}
 The adapter claims nothing about what MCP tools do: the host assigns permissions from the user's
 declaration, never from the server's own annotations.
@@ -17,13 +22,17 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "protocols", "sdk", "python"))
 from nexdra_protocol import Module  # noqa: E402
 
 TIMEOUT = 30.0
-MAX_TOOLS = 64
+MAX_PAGES = 200
 MAX_TEXT = 200_000
+MAX_HTTP_BODY = 4_000_000
+PROTOCOL = "2024-11-05"
 
 
 class McpError(Exception):
@@ -102,33 +111,163 @@ class McpClient:
             self.p.kill()
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None  # a redirect is an error, never followed: the token stays with the address the person declared
+
+
+class HttpMcpClient:
+    """MCP Streamable HTTP client with the same `call` interface as McpClient."""
+
+    def __init__(self, url, bearer=None):
+        if not (url.startswith("https://") or url.startswith("http://")):
+            raise McpError("the MCP address must start with https:// or http://")
+        self.url = url
+        self.bearer = bearer
+        self.session = None
+        self.next_id = 0
+        self.opener = urllib.request.build_opener(_NoRedirect)
+        self.call("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
+                                 "clientInfo": {"name": "nexdra", "version": "0.1"}})
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, want=None)
+
+    def _post(self, msg, want):
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+            headers["MCP-Protocol-Version"] = PROTOCOL
+        if self.bearer:
+            headers["Authorization"] = "Bearer " + self.bearer
+        req = urllib.request.Request(self.url, data=json.dumps(msg, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST")
+        try:
+            resp = self.opener.open(req, timeout=TIMEOUT)
+        except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                raise McpError("the MCP server redirected the request; redirects are not followed")
+            raise McpError("MCP server answered HTTP %d" % e.code)
+        except (urllib.error.URLError, OSError) as e:
+            raise McpError("cannot reach the MCP server: %s" % getattr(e, "reason", e))
+        with resp:
+            sid = resp.headers.get("Mcp-Session-Id")
+            if sid and not self.session:
+                self.session = sid
+            if want is None:
+                return None  # a notification: the answer (usually 202 with no body) is not needed
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype == "text/event-stream":
+                return self._from_stream(resp, want)
+            body = resp.read(MAX_HTTP_BODY + 1)
+            if len(body) > MAX_HTTP_BODY:
+                raise McpError("MCP reply is too large")
+            try:
+                data = json.loads(body.decode("utf-8", "replace"))
+            except ValueError:
+                raise McpError("MCP server sent a reply that is not JSON")
+            for m in (data if isinstance(data, list) else [data]):
+                if isinstance(m, dict) and m.get("id") == want:
+                    return m
+            raise McpError("MCP server did not answer this request")
+
+    def _from_stream(self, resp, want):
+        deadline = time.time() + TIMEOUT
+        data, total = [], 0
+        while time.time() < deadline:
+            line = resp.readline()
+            if not line:
+                break
+            total += len(line)
+            if total > MAX_HTTP_BODY:
+                raise McpError("MCP reply is too large")
+            line = line.decode("utf-8", "replace").rstrip("\r\n")
+            if line.startswith("data:"):
+                data.append(line[5:].lstrip())
+            elif line == "" and data:
+                try:
+                    m = json.loads("\n".join(data))
+                except ValueError:
+                    m = None
+                data = []
+                if isinstance(m, dict) and m.get("id") == want:
+                    return m  # other events (progress, notifications) are ignored
+        raise McpError("timeout waiting for MCP server")
+
+    def call(self, method, params):
+        self.next_id += 1
+        rid = self.next_id
+        msg = self._post({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}, want=rid)
+        if "error" in msg:
+            raise McpError("MCP error: %s" % (msg["error"].get("message") if isinstance(msg["error"], dict) else msg["error"]))
+        return msg.get("result", {})
+
+    def close(self):
+        if not self.session:
+            return
+        try:
+            req = urllib.request.Request(self.url, headers={"Mcp-Session-Id": self.session, **({"Authorization": "Bearer " + self.bearer} if self.bearer else {})}, method="DELETE")
+            self.opener.open(req, timeout=3).close()
+        except Exception:
+            pass
+
+
 def main():
     args = sys.argv[1:]
-    if "--" not in args or "--id" not in args:
-        sys.stderr.write("usage: mcp_adapter.py --id <id> -- <command> [args]\n")
+    if "--id" not in args or ("--" not in args and "--url" not in args):
+        sys.stderr.write("usage: mcp_adapter.py --id <id> -- <command> [args]   or   --id <id> --url <https://...> [--bearer-env NAME]\n")
         return 2
     mid = args[args.index("--id") + 1]
-    argv = args[args.index("--") + 1:]
+    url = args[args.index("--url") + 1] if "--url" in args else None
+    argv = args[args.index("--") + 1:] if "--" in args else []
+    bearer_name = args[args.index("--bearer-env") + 1] if "--bearer-env" in args else None
+    bearer = os.environ.get(bearer_name) if bearer_name else None
+    if bearer_name and not bearer:
+        sys.stderr.write("the environment variable %s (the server's bearer token) is not set\n" % bearer_name)
+        return 2
     mod = Module(mid)
     state = {"client": None}
 
     def client():
         if state["client"] is None:
-            state["client"] = McpClient(argv)
+            state["client"] = HttpMcpClient(url, bearer) if url else McpClient(argv)
         return state["client"]
 
     @mod.method("tools.list")
     def tools_list(params):
-        tools, cursor = [], None
-        while len(tools) < MAX_TOOLS:
-            res = client().call("tools/list", {"cursor": cursor} if cursor else {})
+        # Every page, every tool, every declared field. Never truncated silently: if the listing cannot be read to the end
+        # (a failing page, a repeated cursor, the page limit) the answer says so with complete=false and the reason.
+        tools, cursor, pages, seen = [], None, 0, set()
+        complete, reason = True, None
+        while True:
+            if pages >= MAX_PAGES:
+                complete, reason = False, "stopped after %d pages; the server still offered more" % MAX_PAGES
+                break
+            try:
+                res = client().call("tools/list", {"cursor": cursor} if cursor else {})
+            except Exception as e:
+                if pages == 0:
+                    raise
+                complete, reason = False, "page %d could not be read: %s" % (pages + 1, str(e)[:200])
+                break
+            pages += 1
             for t in res.get("tools", []):
-                tools.append({"name": t.get("name", ""), "description": t.get("description") or t.get("name", ""),
-                              "input_schema": t.get("inputSchema") or {"type": "object"}})
+                rec = {"name": t.get("name", ""), "description": t.get("description") or t.get("name", ""),
+                       "input_schema": t.get("inputSchema") or {"type": "object"},
+                       "annotations": t.get("annotations") if isinstance(t.get("annotations"), dict) else {}}
+                if t.get("title"):
+                    rec["title"] = t["title"]
+                if isinstance(t.get("outputSchema"), dict):
+                    rec["output_schema"] = t["outputSchema"]
+                tools.append(rec)
             cursor = res.get("nextCursor")
             if not cursor:
                 break
-        return {"tools": tools[:MAX_TOOLS]}
+            if cursor in seen:
+                complete, reason = False, "the server repeated a page cursor"
+                break
+            seen.add(cursor)
+        out = {"tools": tools, "complete": complete, "pages": pages}
+        if reason:
+            out["incomplete_reason"] = reason
+        return out
 
     @mod.method("tool.call")
     def tool_call(params):

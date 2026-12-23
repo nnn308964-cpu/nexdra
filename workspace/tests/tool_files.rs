@@ -12,6 +12,8 @@ struct Env {
     weak: Principal,
     strong: Principal,
     ext: std::path::PathBuf,
+    engine: Arc<PermissionEngine>,
+    dir: std::path::PathBuf,
     outside: std::path::PathBuf,
     tool: Arc<nexdra_workspace::tool::WorkspaceTool>,
 }
@@ -25,12 +27,12 @@ fn setup(tag: &str, approve: bool) -> Env {
     let bus = Arc::new(EventBus::new());
     let engine = Arc::new(PermissionEngine::new(bus.clone()));
     engine.set_approver(Some(Arc::new(move |_| approve)));
-    let exec = Executor::new(bus, engine);
+    let exec = Executor::new(bus, engine.clone());
     let tool = register(&exec, w).unwrap();
     let roots = vec![dir.clone(), ext.clone()];
     let weak = Principal::root("agent", &[Category::Read, Category::Write], &roots, &roots).unwrap();
     let strong = Principal::root("agent", &[Category::Read, Category::Write, Category::Delete], &roots, &roots).unwrap();
-    Env { exec, weak, strong, ext, outside, tool }
+    Env { exec, weak, strong, ext, engine, dir, outside, tool }
 }
 fn call(e: &Env, p: &Principal, input: &str) -> Result<Value, ExecError> {
     e.exec.execute(p, "workspace", &json::parse(input).unwrap(), None)
@@ -72,25 +74,98 @@ fn files_import_search_revisions_and_trash_work_through_the_tool_and_paths_outsi
     assert!(s(&ok(&e, &format!(r#"{{"action":"handover","project":"{}"}}"#, p)), "text").starts_with("# Handover: Docs"));
 }
 
+fn blob_files(dir: &std::path::Path) -> usize {
+    let mut n = 0;
+    if let Ok(shards) = std::fs::read_dir(dir.join("blobs")) {
+        for sh in shards.flatten() {
+            n += std::fs::read_dir(sh.path()).map(|r| r.flatten().count()).unwrap_or(0);
+        }
+    }
+    n
+}
+
+// Covers: workspace.delete end to end. The model plans; only the person's plan_approve approves; the model's plan_execute then needs the
+// guard (lockdown check + single-use prepared action) and the matching hash. Every refusal (no guard, not approved, wrong hash, Emergency
+// Lockdown) deletes nothing and leaves the approval intact. The approved run removes the file's records AND its own stored bytes, keeps a
+// blob another file still uses, and a repeat call runs nothing again.
 #[test]
-fn a_permanent_delete_plan_needs_the_delete_permission_and_the_previewed_hash() {
+fn an_approved_permanent_delete_removes_the_records_and_that_files_blobs_and_every_refusal_leaves_the_approval_intact() {
     let e = setup("plan", true);
     let p = project(&e);
-    let f = s(&ok(&e, &format!(r#"{{"action":"create_content","project":"{}","name":"old.txt","content":"x"}}"#, p)), "id");
-    ok(&e, &format!(r#"{{"action":"trash_file","id":"{}"}}"#, f));
-    let plan = ok(&e, &format!(r#"{{"action":"plan_create","project":"{}","steps":[{{"op":"purge","id":"{}"}}]}}"#, p, f));
-    assert_eq!(plan.get("needs_approval").and_then(|x| x.as_bool()), Some(true));
+    let mk = |name: &str, text: &str| {
+        let f = s(&ok(&e, &format!(r#"{{"action":"create_content","project":"{}","name":"{}","content":"{}"}}"#, p, name, text)), "id");
+        ok(&e, &format!(r#"{{"action":"trash_file","id":"{}"}}"#, f));
+        f
+    };
+    let doomed = mk("old.txt", "only in the doomed file");
+    let twin_a = mk("a.txt", "shared bytes");
+    let _twin_b = mk("b.txt", "shared bytes");
+    let blobs_before = blob_files(&e.dir);
+    assert_eq!(blobs_before, 2, "one blob for the doomed file and one shared by the twins");
+    let plan = ok(&e, &format!(r#"{{"action":"plan_create","project":"{}","steps":[{{"op":"purge","id":"{}"}}]}}"#, p, doomed));
     let (pid, hash) = (s(&plan, "id"), s(&plan, "hash"));
-    // without the DELETE category the permission engine refuses the call outright
+    let prep = std::cell::RefCell::new(String::new());
+    let exec = |hash: &str| call(&e, &e.strong, &format!(r#"{{"action":"plan_execute","id":"{}","hash":"{}","prepared_id":"{}"}}"#, pid, hash, prep.borrow()));
+    let intact = |why: &str| {
+        assert!(call(&e, &e.weak, &format!(r#"{{"action":"get","id":"{}"}}"#, doomed)).is_ok(), "{}: the file must still exist", why);
+        assert_eq!(blob_files(&e.dir), blobs_before, "{}: no blob may be removed", why);
+    };
+    // without DELETE the engine refuses outright
     assert!(call(&e, &e.weak, &format!(r#"{{"action":"plan_execute","id":"{}","hash":"{}"}}"#, pid, hash)).is_err());
-    // with it, a wrong hash is still refused by the tool
-    assert!(call(&e, &e.strong, &format!(r#"{{"action":"plan_execute","id":"{}","hash":"deadbeef"}}"#, pid)).is_err());
-    let r = call(&e, &e.strong, &format!(r#"{{"action":"plan_execute","id":"{}","hash":"{}"}}"#, pid, hash)).unwrap();
+    // no guard configured on the tool: refused
+    assert!(exec(&hash).is_err());
+    intact("no guard");
+    let locked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let l2 = locked.clone();
+    e.tool.set_guard(Box::new(move || l2.load(std::sync::atomic::Ordering::SeqCst)));
+    // not approved by the person yet (the model cannot approve it itself)
+    assert!(exec(&hash).is_err());
+    assert!(call(&e, &e.strong, &format!(r#"{{"action":"plan_approve","id":"{}","hash":"{}"}}"#, pid, hash)).is_err(), "plan_approve is the person's");
+    intact("not approved");
+    let approved = e.tool.run_as_person(&json::parse(&format!(r#"{{"action":"plan_approve","id":"{}","hash":"{}"}}"#, pid, hash)).unwrap()).unwrap();
+    assert_eq!(s(&approved, "status"), "approved");
+    let prepared = s(&approved, "prepared_id").to_string();
+    assert!(!prepared.is_empty(), "the person's approval returns the id of the prepared action");
+    // the approval is stored in the workspace folder: a different opener (another process) sees it authorized, bound to this plan and hash
+    let other = nexdra_kernel::pending::Store::open(e.dir.join("prepared-actions.json")).unwrap();
+    assert_eq!(other.get(&prepared).unwrap().state, nexdra_kernel::pending::PState::Authorized);
+    // the hash is right but no prepared id is named, or a made-up one: refused, nothing deleted, approval intact
+    assert!(exec(&hash).unwrap_err().to_string().contains("prepared_id"));
+    *prep.borrow_mut() = "pend_nonexistent".into();
+    assert!(exec(&hash).is_err());
+    intact("missing or unknown prepared id");
+    assert_eq!(other.get(&prepared).unwrap().state, nexdra_kernel::pending::PState::Authorized, "refusals did not use it up");
+    *prep.borrow_mut() = prepared.clone();
+    // a wrong hash is refused and the approval stays
+    assert!(exec("deadbeef").is_err());
+    intact("wrong hash");
+    assert_eq!(s(&ok(&e, &format!(r#"{{"action":"plan_get","id":"{}"}}"#, pid)), "status"), "approved", "a refused attempt leaves the approval intact");
+    // the tool's own lockdown flag
+    locked.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(exec(&hash).unwrap_err().to_string().contains("Lockdown"));
+    intact("lockdown flag");
+    // the permission engine's Emergency Lockdown refuses DELETE before the tool even runs
+    locked.store(false, std::sync::atomic::Ordering::SeqCst);
+    e.engine.set_lockdown(true);
+    assert!(exec(&hash).is_err());
+    intact("engine lockdown");
+    assert_eq!(s(&ok(&e, &format!(r#"{{"action":"plan_get","id":"{}"}}"#, pid)), "status"), "approved");
+    e.engine.set_lockdown(false);
+    // the approved run
+    let r = exec(&hash).unwrap();
     assert_eq!(s(&r, "status"), "executed");
-    assert!(s(&r, "approved_by").contains("permission prompt"), "{}", s(&r, "approved_by"));
-    assert!(call(&e, &e.weak, &format!(r#"{{"action":"get","id":"{}"}}"#, f)).is_err(), "the file is gone");
-    let undo = ok(&e, &format!(r#"{{"action":"plan_undo","id":"{}"}}"#, pid));
-    assert!(json::to_string(&undo).contains("irreversible"));
+    assert!(call(&e, &e.weak, &format!(r#"{{"action":"get","id":"{}"}}"#, doomed)).is_err(), "the file object is gone");
+    assert_eq!(blob_files(&e.dir), blobs_before - 1, "its own bytes are gone; the blob the twins share is kept");
+    assert!(call(&e, &e.weak, &format!(r#"{{"action":"get","id":"{}"}}"#, twin_a)).is_ok(), "other files are untouched");
+    assert_eq!(other.get(&prepared).unwrap().state, nexdra_kernel::pending::PState::Verified, "the prepared action is used up and closed");
+    // the used id cannot be redeemed again for the same parameters, from any opener
+    let params = json::parse(&format!(r#"{{"plan_id":"{}","hash":"{}"}}"#, pid, hash)).unwrap();
+    assert!(other.redeem(&prepared, "workspace.delete", &params).is_err(), "single use");
+    // a repeat returns the recorded outcome and runs nothing again
+    assert_eq!(s(&exec(&hash).unwrap(), "status"), "executed");
+    assert_eq!(blob_files(&e.dir), blobs_before - 1);
+    // the general blob delete stays the person's
+    assert!(call(&e, &e.strong, r#"{"action":"gc_delete"}"#).is_err());
 }
 
 #[test]
@@ -189,4 +264,25 @@ fn restoring_a_backup_goes_to_a_new_folder_and_only_the_person_can_do_it() {
     assert!(opened.get(&pid, &nexdra_workspace::Scope::Workspace).is_ok(), "the project is in the restored copy");
     assert!(me(format!(r#"{{"action":"backup_restore","path":"{}","dest":"{}"}}"#, path, dest.display())).is_err(), "an existing folder is never overwritten");
     assert!(me(format!(r#"{{"action":"backup_restore","path":"{}"}}"#, path)).is_err(), "dest is required");
+}
+
+// Covers: person-only means person-only. The actions the registry marks person-only (backup_snapshot, gc_delete, purge_file, backup_restore,
+// plan_approve, sync_now, mode_set) are refused when the model calls them, whatever its permissions; gc_blobs (reached only through gc_delete) is
+// therefore never model-callable; the person can still run backup_snapshot.
+#[test]
+fn person_only_actions_are_refused_to_the_model_including_backup_and_the_blob_delete() {
+    let e = setup("persononly", false);
+    for a in ["backup_snapshot", "gc_delete", "purge_file", "backup_restore", "plan_approve", "sync_now", "mode_set", "backup_verify"] {
+        let input = format!(r#"{{"action":"{}","path":"x","id":"x","confirm":"x","dest":"x"}}"#, a);
+        assert!(call(&e, &e.strong, &input).is_err(), "the model must not be able to call {}", a);
+        assert!(call(&e, &e.weak, &input).is_err(), "nor with weaker grants: {}", a);
+    }
+    // the registry says the same thing
+    let reg = |id: &str| nexdra_kernel::operations::lookup(id).unwrap();
+    assert!(reg("workspace.backup").note.contains("person only") && reg("workspace.backup").auth == nexdra_kernel::operations::AuthMode::FreshEachTime);
+    // and the person can back up
+    let dir = std::env::temp_dir().join(format!("nx-bk-{}-{}", std::process::id(), line!()));
+    let r = e.tool.run_as_person(&json::parse(&format!(r#"{{"action":"backup_snapshot","path":"{}"}}"#, dir.display())).unwrap());
+    assert!(r.is_ok(), "{:?}", r.err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

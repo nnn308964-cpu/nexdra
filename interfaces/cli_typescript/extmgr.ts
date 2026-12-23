@@ -107,6 +107,23 @@ export function mcpCommand(say: Say, arg: string): void {
     case "add":
       if (!w[1]) return say("Usage: /mcp add <id> [key=value ...]   (/mcp catalog lists ids)");
       return show(runManager(addArgs(w.slice(1))), renderAdd);
+    case "add-url": {
+      if (!w[1] || !w[2]) return say("Usage: /mcp add-url <id> <https://address> [bearer=ENV_NAME]   (the token stays in your environment; only its name is saved)");
+      const bearer = w.slice(3).find((x) => x.startsWith("bearer="))?.slice(7);
+      return show(runManager(["add-url", w[1], w[2], ...(bearer ? ["--bearer-env", bearer] : [])]), (d) =>
+        `Configured "${d.installed}" at ${d.url}. Nothing was contacted; the first run asks before starting it.\n  every tool is treated as needing: ${list(d.permissions).join(", ")}` +
+        (list(d.missing_env).length ? `\n  set ${list(d.missing_env).join(", ")} in your environment before starting` : ""));
+    }
+    case "fetch-catalog": {
+      if (!w[1] || !w[2]) return say("Usage: /mcp fetch-catalog <name> <https://address> sha256=<digest> | key=<public key file>");
+      const opt = w.slice(3).map((x) => x.match(/^(sha256|key)=(.+)$/)).find(Boolean);
+      return show(runManager(["fetch-catalog", w[1], w[2], ...(opt ? ["--" + opt[1], opt[2]] : [])]), (d) =>
+        `Saved catalog "${d.saved}": ${d.entries} server(s), checked by ${d.checked_by}. Nothing was installed. See /mcp catalog.` +
+        (list(d.rejected).length ? `\n  refused: ${list(d.rejected).join("; ")}` : ""));
+    }
+    case "drop-catalog":
+      if (!w[1]) return say("Usage: /mcp drop-catalog <name>");
+      return show(runManager(["drop-catalog", w[1]]), (d) => `Dropped catalog "${d.dropped}".`);
     case "remove":
       if (!w[1]) return say("Usage: /mcp remove <id>");
       return show(runManager(["remove", w[1]]), (d) => `Removed "${d.removed}". Restart Nexdra to unload it.`);
@@ -114,7 +131,7 @@ export function mcpCommand(say: Say, arg: string): void {
       if (!w[1]) return say("Usage: /mcp new <id> <what the server should do>");
       return show(runManager(["scaffold", w[1], ...w.slice(2)]), (d) => `Created "${d.created}" in ${d.dir}\n  files: ${list(d.files).join(", ")}\n  ${d.next}`);
     default:
-      return say("Usage: /mcp [list|catalog|suggest <task>|add <id>|remove <id>|new <id> <purpose>]");
+      return say("Usage: /mcp [list|catalog|suggest <task>|add <id>|add-url <id> <address>|fetch-catalog <name> <address>|drop-catalog <name>|remove <id>|new <id> <purpose>]");
   }
 }
 

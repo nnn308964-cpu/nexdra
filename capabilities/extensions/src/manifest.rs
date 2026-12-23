@@ -35,6 +35,8 @@ pub struct ToolDecl {
     /// Relative path (inside the extension directory) of this tool's own usage skill. Guidance text only; without it
     /// the tool can run but is never offered as loadable in discovery mode.
     pub skill: Option<String>,
+    /// The tool's exact name on the server when it differs from `name` (MCP names are sanitized for local use; calls use this one).
+    pub remote_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,8 +54,14 @@ pub struct HookDecl {
 pub struct McpDecl {
     /// Categories every tool of this server is assumed to need (user-declared, never discovered).
     pub permissions: Vec<String>,
+    /// The program to start (stdio servers). Empty when the server is reached by `url` instead.
     pub command: String,
     pub args: Vec<String>,
+    /// A server reached over HTTP (MCP Streamable HTTP) instead of started as a program. Plain `http` is accepted only for this
+    /// machine (loopback); anything else must be `https`, and the address may not carry a user name or password.
+    pub url: Option<String>,
+    /// Name of the environment variable that holds a bearer token for `url`. Only the NAME is in the manifest.
+    pub bearer_env: Option<String>,
     /// Names of environment variables the server needs (tokens, keys). Only the NAMES are in the manifest; the values
     /// are read from the host's own environment when the server starts and are never stored or logged.
     pub env: Vec<String>,
@@ -78,6 +86,33 @@ fn strs(v: &Value, key: &str) -> Result<Vec<String>, String> {
         Some(a) => {
             a.as_array().ok_or_else(|| format!("'{}' must be an array", key))?.iter().map(|x| x.as_str().map(|s| s.to_string()).ok_or_else(|| format!("'{}' must contain strings", key))).collect()
         }
+    }
+}
+
+fn check_env_name(e: &str, what: &str) -> Result<(), String> {
+    if e.is_empty() || e.len() > 64 || !e.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') || e.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return Err(format!("{} '{}' must be an environment variable NAME such as MY_TOKEN", what, e));
+    }
+    Ok(())
+}
+
+/// An MCP server address: https, or http only for this machine; no user name or password in it (a secret in a manifest would be stored and shown).
+pub fn check_mcp_url(u: &str) -> Result<(), String> {
+    let (scheme, rest) = u.split_once("://").ok_or("mcp.url must start with https:// (or http:// for this machine)")?;
+    if u.len() > 2000 || u.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("mcp.url is not a valid address".into());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("mcp.url must name a host and carry no user name or password (use mcp.bearer_env for a token)".into());
+    }
+    let host = if let Some(h) = authority.strip_prefix('[') { h.split(']').next().unwrap_or("") } else { authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority) };
+    let local = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    match scheme {
+        "https" => Ok(()),
+        "http" if local => Ok(()),
+        "http" => Err("mcp.url uses plain http to another machine; use https (http is allowed only for localhost)".into()),
+        _ => Err("mcp.url must start with https:// (or http:// for this machine)".into()),
     }
 }
 
@@ -162,7 +197,23 @@ impl ExtensionManifest {
                         return Err(format!("mcp permission {} is not in the manifest permissions", p));
                     }
                 }
-                let command = m.get("command").and_then(|c| c.as_str()).filter(|c| !c.is_empty()).ok_or("mcp.command is required")?.to_string();
+                let url = m.get("url").and_then(|c| c.as_str()).map(|u| u.to_string());
+                let command = match (&url, m.get("command").and_then(|c| c.as_str()).filter(|c| !c.is_empty())) {
+                    (Some(_), Some(_)) => return Err("mcp needs either 'command' or 'url', not both".into()),
+                    (Some(_), None) => String::new(),
+                    (None, Some(c)) => c.to_string(),
+                    (None, None) => return Err("mcp.command (or mcp.url) is required".into()),
+                };
+                if let Some(u) = &url {
+                    check_mcp_url(u)?;
+                }
+                let bearer_env = m.get("bearer_env").and_then(|c| c.as_str()).map(|b| b.to_string());
+                if let Some(b) = &bearer_env {
+                    if url.is_none() {
+                        return Err("mcp.bearer_env only applies to an mcp.url server".into());
+                    }
+                    check_env_name(b, "mcp.bearer_env")?;
+                }
                 let mut skills = Vec::new();
                 if let Some(obj) = m.get("skills").and_then(|x| x.as_object()) {
                     for (tool, rel) in obj {
@@ -174,13 +225,16 @@ impl ExtensionManifest {
                         skills.push((tool.clone(), rel.to_string()));
                     }
                 }
-                let env = strs(m, "env")?;
+                let mut env = strs(m, "env")?;
                 for e in &env {
-                    if e.is_empty() || e.len() > 64 || !e.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') || e.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-                        return Err(format!("mcp.env entry '{}' must be an environment variable NAME such as MY_TOKEN", e));
+                    check_env_name(e, "mcp.env entry")?;
+                }
+                if let Some(b) = &bearer_env {
+                    if !env.contains(b) {
+                        env.push(b.clone());
                     }
                 }
-                Some(McpDecl { permissions: perms, command, args: strs(m, "args")?, env, skills })
+                Some(McpDecl { permissions: perms, command, args: strs(m, "args")?, url, bearer_env, env, skills })
             }
         };
         match base.module_type.as_str() {
@@ -256,7 +310,7 @@ fn parse_tool(t: &Value, allowed: &[String]) -> Result<ToolDecl, String> {
             Some(rel.to_string())
         }
     };
-    Ok(ToolDecl { name, description, input_schema, read_only, paths, network, side_effects, timeout_ms: timeout_ms as u64, skill })
+    Ok(ToolDecl { name, description, input_schema, read_only, paths, network, side_effects, timeout_ms: timeout_ms as u64, skill, remote_name: None })
 }
 
 /// Reads every `<dir>/<name>/extension.json` below `root`. Invalid manifests are reported, not loaded.

@@ -4,7 +4,8 @@
 //! every call is authorized by the kernel. Nothing here changes the kernel's rules.
 
 use crate::hooks::{ExternalHook, HookEvent, HookRegistry};
-use crate::host::{ExtensionHost, ExternalTool};
+use crate::host::{ExtensionHost, ExternalTool, ToolGovernance};
+use crate::mcp_policy::{now_secs, Changes, Inventory, McpGovernance, ToolRecord};
 use crate::manifest::{ExtensionManifest, ToolDecl};
 use nexdra_kernel::acs::CapabilityKind;
 use nexdra_kernel::event::Event;
@@ -38,6 +39,8 @@ pub struct LoadReport {
     /// Tools the extension offered but that were not registered, with the reason.
     pub skipped: Vec<(String, String)>,
     pub hooks: usize,
+    /// MCP servers: what the stored tool inventory gained, lost or changed with this listing, and whether the listing was complete.
+    pub inventory: Option<(bool, Changes)>,
 }
 
 /// Variables passed to every MCP server process so that `npx`, `uvx` and similar launchers can find their caches and
@@ -53,16 +56,21 @@ pub struct ExtensionManager {
     hooks: Arc<HookRegistry>,
     mcp_adapter: Option<PathBuf>,
     loaded: Mutex<HashMap<String, Loaded>>,
+    governance: Mutex<Option<Arc<McpGovernance>>>,
 }
 
 fn sanitize(name: &str) -> String {
-    let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-' { c } else { '_' }).collect();
-    s.chars().take(40).collect()
+    crate::mcp_policy::local_name(name)
 }
 
 impl ExtensionManager {
     pub fn new(exec: Arc<Executor>, engine: Arc<PermissionEngine>, bus: Arc<EventBus>, registry: Arc<ModuleRegistry>, hooks: Arc<HookRegistry>, mcp_adapter: Option<PathBuf>) -> ExtensionManager {
-        ExtensionManager { exec, engine, bus, registry, hooks, mcp_adapter, loaded: Mutex::new(HashMap::new()) }
+        ExtensionManager { exec, engine, bus, registry, hooks, mcp_adapter, loaded: Mutex::new(HashMap::new()), governance: Mutex::new(None) }
+    }
+
+    /// Turns on the per-tool policy and the stored tool inventory for MCP servers loaded from now on.
+    pub fn set_governance(&self, g: Arc<McpGovernance>) {
+        *lock(&self.governance) = Some(g);
     }
 
     fn emit(&self, t: &str, id: &str, extra: Option<(&str, &str)>) {
@@ -96,8 +104,16 @@ impl ExtensionManager {
         if m.base.module_type == "mcp" {
             let adapter = self.mcp_adapter.clone().ok_or("no MCP adapter configured")?;
             let d = m.mcp.as_ref().ok_or("missing mcp section")?;
-            let mut args = vec![adapter.to_string_lossy().to_string(), "--id".into(), m.base.module_id.clone(), "--".into(), d.command.clone()];
-            args.extend(d.args.iter().cloned());
+            let mut args = vec![adapter.to_string_lossy().to_string(), "--id".into(), m.base.module_id.clone()];
+            if let Some(url) = &d.url {
+                args.extend(["--url".into(), url.clone()]);
+                if let Some(b) = &d.bearer_env {
+                    args.extend(["--bearer-env".into(), b.clone()]); // the NAME only; the adapter reads the value from its environment
+                }
+            } else {
+                args.extend(["--".into(), d.command.clone()]);
+                args.extend(d.args.iter().cloned());
+            }
             // The server's own variables (named in the manifest) come from the host's environment; a few variables every
             // Node/uv based server needs just to start (home folder, Windows system paths) are passed as well.
             let mut env: Vec<(String, String)> = Vec::new();
@@ -153,6 +169,9 @@ impl ExtensionManager {
             return fail(&host, "extension declares hooks but does not implement 'hook.run'".into());
         }
         // Tool declarations: from the manifest, or (MCP) from the server, always with the user's permissions.
+        let gov = lock(&self.governance).clone();
+        let mut inv_result: Option<(bool, Changes)> = None;
+        let mut records: HashMap<String, ToolRecord> = HashMap::new();
         let mut decls: Vec<ToolDecl> = m.tools.clone();
         let mut skipped: Vec<(String, String)> = Vec::new();
         if m.base.module_type == "mcp" {
@@ -164,6 +183,17 @@ impl ExtensionManager {
                 Ok(v) => v,
                 Err(e) => return fail(&host, format!("tools.list failed: {}", e)),
             };
+            if let Some(g) = &gov {
+                let inv = Inventory::from_listing(&id, &listed, "not reported", if d.url.is_some() { "streamable-http" } else { "stdio" }, now_secs());
+                let complete = inv.complete;
+                match g.inventory.save(&inv) {
+                    Ok(changes) => inv_result = Some((complete, changes)),
+                    Err(e) => skipped.push(("(inventory)".into(), format!("the tool inventory could not be saved: {}", e))),
+                }
+                for t in &inv.tools {
+                    records.insert(t.name.clone(), t.clone());
+                }
+            }
             for t in listed.get("tools").and_then(|t| t.as_array()).cloned().unwrap_or_default() {
                 let raw_name = t.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
                 let name = sanitize(&raw_name);
@@ -188,12 +218,17 @@ impl ExtensionManager {
                     side_effects: true,
                     timeout_ms: 30_000,
                     skill,
+                    remote_name: if raw_name != sanitize(&raw_name) { Some(raw_name.clone()) } else { None },
                 });
             }
         }
         let mut registered: Vec<String> = Vec::new();
         for d in &decls {
-            let tool = Arc::new(ExternalTool::new(m, d, host.clone()));
+            let mut et = ExternalTool::new(m, d, host.clone());
+            if let (Some(g), Some(r)) = (&gov, records.get(d.remote_name.as_deref().unwrap_or(&d.name))) {
+                et = et.with_governance(ToolGovernance { gov: g.clone(), schema_hash: r.schema_hash.clone(), effect_hint: r.effect_hint.clone() });
+            }
+            let tool = Arc::new(et);
             let tid = m.tool_id(&d.name);
             let wrapped = self.hooks.wrap(tool);
             match self.exec.register(wrapped) {
@@ -257,7 +292,7 @@ impl ExtensionManager {
         let acs_kind = self.register_acs_kind(&id, "", &registered);
         lock(&self.loaded).insert(id.clone(), Loaded { host, manifest: m.clone(), tool_ids: registered.clone(), acs_kind });
         self.emit("extension.loaded", &id, None);
-        Ok(LoadReport { module_id: id, tools: registered, skipped, hooks: nhooks })
+        Ok(LoadReport { module_id: id, tools: registered, skipped, hooks: nhooks, inventory: inv_result })
     }
 
     /// Offers the extension to ACS as the capability `service.<id>`: category EXTERNAL_SIDE_EFFECT (the person is asked,

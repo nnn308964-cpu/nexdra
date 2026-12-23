@@ -154,19 +154,7 @@ fn managed_blob_damage_is_detected_and_blocks_copy_and_restore() {
 fn rename_move_copy_validate_names_folders_and_share_blobs() {
     let e = env("ops");
     let a = user();
-    let fld =
-        e.w.create_object(NewObject {
-            actor: &a,
-            ty: "folder",
-            project_id: Some(&e.p),
-            fields: Value::obj().with("name", Value::str("Reports")),
-            tags: vec![],
-            label: Label::UserConfirmed,
-            source: "t",
-            op_key: None,
-        })
-        .unwrap()
-        .id;
+    let fld = e.w.create_object(NewObject { actor: &a, ty: "folder", project_id: Some(&e.p), fields: Value::obj().with("name", Value::str("Reports")), tags: vec![], label: Label::UserConfirmed, source: "t", op_key: None }).unwrap().id;
     let id = e.w.create_content(&a, &e.p, None, "x.md", b"# hi", None).unwrap().id;
     assert!(matches!(e.w.rename_asset(&a, &id, "a/b", &WS), Err(WsError::Invalid(_))));
     assert!(matches!(e.w.rename_asset(&a, &id, "..", &WS), Err(WsError::Invalid(_))));
@@ -206,19 +194,7 @@ fn duplicates_are_suggested_in_three_strengths_and_never_removed() {
     let x = e.w.create_content(&a, &e.p, None, "report.txt", b"same", None).unwrap().id;
     let y = e.w.create_content(&a, &e.p, None, "copy of.txt", b"same", None).unwrap().id;
     let p1 = e.w.create_content(&a, &e.p, None, "plan.txt", b"aaaa", None).unwrap().id;
-    let fld =
-        e.w.create_object(NewObject {
-            actor: &a,
-            ty: "folder",
-            project_id: Some(&e.p),
-            fields: Value::obj().with("name", Value::str("Sub")),
-            tags: vec![],
-            label: Label::UserConfirmed,
-            source: "t",
-            op_key: None,
-        })
-        .unwrap()
-        .id;
+    let fld = e.w.create_object(NewObject { actor: &a, ty: "folder", project_id: Some(&e.p), fields: Value::obj().with("name", Value::str("Sub")), tags: vec![], label: Label::UserConfirmed, source: "t", op_key: None }).unwrap().id;
     let p2 = e.w.create_content(&a, &e.p, Some(&fld), "plan.txt", b"bbbb", None).unwrap().id;
     let s1 = e.w.create_content(&a, &e.p, None, "budget.txt", b"1", None).unwrap().id;
     let s2 = e.w.create_content(&a, &e.p, None, "Budget (1).txt", b"22", None).unwrap().id;

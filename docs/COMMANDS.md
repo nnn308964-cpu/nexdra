@@ -189,7 +189,7 @@ request to the agent. Requests in a row continue one conversation until `/new`.
 | `nexdra update selftest, pending, done` | The update system's own checks; what the last update still asks of you (rebuild, restart); clear that reminder. Update mode and updating the updater: [UPDATES.md](UPDATES.md) |
 | `/update` | One step: checks, shows installed and available versions, shows what is new and asks before installing |
 | `/update [status\|check\|retry\|diff\|apply\|rollback\|source ...]` | The same as `nexdra update`; `/update apply` shows what will change and asks first. `/update status` also shows a GitHub rate-limit wait, if there is one; `/update retry` checks again once the wait is over (before that it only shows the time left and sends nothing) |
-| `/mcp [list\|catalog\|suggest <task>\|add <id>\|remove <id>\|new <id> <purpose>]` | MCP servers: list yours, browse the catalog, find one for a task, configure one, create a custom one ([CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md)) |
+| `/mcp [list\|catalog\|suggest <task>\|add <id>\|add-url <id> <address>\|fetch-catalog <name> <address>\|drop-catalog <name>\|remove <id>\|new <id> <purpose>]` | MCP servers: list yours, browse the catalog, find one for a task, configure one (`add-url` for a server reached over HTTP; `bearer=NAME` names the environment variable holding its token; `fetch-catalog` downloads a catalog only when it matches a SHA-256 or signature you give), create a custom one ([CREATING_EXTENSIONS.md](CREATING_EXTENSIONS.md)) |
 | `/extensions [list\|remove <id>\|apps [running] [text]]` | Installed extensions, MCP servers and skills; applications installed on or running on this device (read-only) |
 | `/skills [new <name> <description> -- <text>]` | List or create skills |
 | `/tokens [on\|off]` | Token usage of the last request: provider-reported input/output, attributed per model; "unavailable" when the provider reported nothing |
@@ -240,8 +240,22 @@ offers `repair` and `rebuild`. The menu lists every command with its description
 - Changing permission mode, policy or rules is possible only through these commands; the model cannot do it.
 - `nexdra diff` is not a top-level command; use `/diff` or `nexdra-host diff --session ID`.
 
+## profiles
+
+`nexdra-host profiles [--profile read-only|assistant|developer|autonomous]` prints the starting profiles and, per category, whether the AI is allowed, must ask you, is refused or can never have it. Use one with `run --profile NAME`; it fills in only the `--mode`, `--allow` and `--ask` you did not pass.
+
+`nexdra run <prompt> --profile NAME` (terminal) starts a run with that profile's settings; flags you pass yourself win. The web bridge refuses `--profile` from a browser client unless the bridge was created as trusted: picking a broader profile grants authority, so it is not a web request option.
+
 ## lockdown and recommend
 
 `nexdra-host lockdown on|off|status --state DIR` switches Emergency Lockdown (only reading is allowed while it is on). Person-only.
 
 `nexdra-host recommend --file catalog.json --query "work with issues"` lists suggestions from a catalogue document. It reads the file only; it installs nothing and uses no network.
+
+## permissions-screen and permissions-cancel
+
+`nexdra-host permissions-screen --state DIR` prints what the web AI Permissions screen shows. `nexdra-host permissions-cancel --id ID --state DIR` withdraws one waiting prepared action for good. `lockdown on` also withdraws all of them.
+
+## Slash commands for permission controls
+
+In the terminal chat: `/lockdown` shows Emergency Lockdown, `/lockdown on` turns it on, `/lockdown off confirm` turns it off. `/waiting` lists approved actions that have not run; `/waiting withdraw <id>` withdraws one for good. `/profiles [name]` shows the starting profiles. Only you can type these; the AI cannot call them.

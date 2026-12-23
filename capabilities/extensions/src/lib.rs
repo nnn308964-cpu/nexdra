@@ -3,6 +3,7 @@ pub mod hooks;
 pub mod host;
 pub mod manager;
 pub mod manifest;
+pub mod mcp_policy;
 pub mod skills;
 
 pub use hooks::{Hook, HookEvent, HookInfo, HookRegistry, HookSource, HookVerdict};

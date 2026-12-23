@@ -54,6 +54,9 @@ export const COMMANDS: Command[] = [
   { name: "/mode", description: "Traditional modes: dynamic, ask or read (apply when the agent runs in traditional or hybrid permission mode)", takesArgs: true },
   { name: "/capabilities", description: "Predict which capabilities a task will need and how each would be handled: /capabilities <task>", takesArgs: true },
   { name: "/permission", description: "The agent's permission mode (acs, traditional, hybrid): show, or /permission acs|traditional|hybrid -- why", takesArgs: true },
+  { name: "/lockdown", description: "Emergency Lockdown: /lockdown (state), /lockdown on, /lockdown off confirm. Only you can change it", takesArgs: true },
+  { name: "/waiting", description: "Actions you approved that have not run yet: /waiting, /waiting withdraw <id>", takesArgs: true },
+  { name: "/profiles", description: "Starting permission profiles and what each allows: /profiles [read-only|assistant|developer|autonomous]", takesArgs: true },
   { name: "/rules", description: "Policy rules (each has a reason): list, allow|prompt|deny, edit, delete, enable, disable, validate, reload, audit", takesArgs: true },
   { name: "/diff", description: "Show what the agent changed in the last request (a diff per file)" },
   { name: "/rollback", description: "Undo the file changes the agent made in the last request (/rollback preview to see them first)", takesArgs: true },
@@ -634,6 +637,45 @@ Stopped because ${String(t.reason)}; ${String(t.steps)} step(s) ran. /execution 
     return chat(s, d, `Continue the previous task from where it stopped. Do not repeat work that is already done; check the files and results you already have first.${objective}`);
   }
   say(s, "Usage: /execution status | /execution resume | /execution stop");
+}
+
+/** /lockdown, /waiting, /profiles: the person's own controls over what the AI may do. They run the host's own commands (the same ones the web
+ * AI Permissions screen uses); nothing here is ever offered to the model. Turning Lockdown on is immediate; turning it off must be typed with "confirm". */
+export function permissionsControlCommand(s: ReplState, d: Deps, which: "lockdown" | "waiting" | "profiles", arg: string): void {
+  const w = splitWords(arg);
+  const st = s.state ? ["--state", s.state] : [];
+  const fail = (r: HostReply) => say(s, renderCommandError(String(r.error)));
+  if (which === "lockdown") {
+    const sub = w[0] ?? "status";
+    if (!["status", "on", "off"].includes(sub)) return say(s, "Use /lockdown, /lockdown on, or /lockdown off confirm.");
+    if (sub === "off" && w[1] !== "confirm") return say(s, "Turning Lockdown off lets the AI work again within its permissions. Actions withdrawn earlier stay withdrawn. Type /lockdown off confirm to do it.");
+    const r = d.hostCall(["lockdown", sub, ...st]);
+    if (!r.ok) return fail(r);
+    const on = r.line?.on === true;
+    const n = Number(r.line?.withdrawn_prepared_actions ?? 0);
+    return say(s, `Emergency Lockdown is ${on ? "on: the AI can only read" : "off"}.${n > 0 ? ` ${n} waiting action(s) were withdrawn for good.` : ""}`);
+  }
+  if (which === "profiles") {
+    const r = d.hostCall(["profiles", ...(w[0] ? ["--profile", w[0]] : []), ...st]);
+    if (!r.ok) return fail(r);
+    const list = ((r.line?.profiles as Record<string, unknown>[] | undefined) ?? (r.line?.profile ? [r.line as Record<string, unknown>] : []));
+    if (!list.length) return say(s, "No such profile.");
+    for (const p of list) {
+      say(s, `${String(p.profile)}: ${String(p.summary)}`);
+      if (w[0]) for (const c of (p.categories as Record<string, unknown>[] | undefined) ?? []) say(s, `  ${String(c.category)}: ${String(c.effect)}`);
+    }
+    return;
+  }
+  if (w[0] === "withdraw") {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(w[1] ?? "")) return say(s, "Use /waiting withdraw <id> (the id is shown by /waiting).");
+    const r = d.hostCall(["permissions-cancel", "--id", w[1]!, ...st]);
+    if (!r.ok) return fail(r);
+    return say(s, r.line?.withdrawn === true ? "Withdrawn. It can never be used." : "Nothing was waiting under that id.");
+  }
+  const r = d.hostCall(["permissions-screen", ...st]);
+  if (!r.ok) return fail(r);
+  const wa = (r.line?.waiting_actions as Record<string, unknown>[] | undefined) ?? [];
+  say(s, wa.length ? wa.map((a) => `${String(a.id)}  ${String(a.operation)}  ${String(a.what)}`).join("\n") : "Nothing you approved is waiting to run.");
 }
 
 export function memoryCommand(s: ReplState, d: Deps, arg: string): void {
@@ -1558,6 +1600,9 @@ export async function handleLine(s: ReplState, d: Deps, raw: string): Promise<bo
     case "/conversations": case "/resume": await conversationsCommand(s, d); break;
     case "/mode": await modeCommand(s, arg); break;
     case "/rules": await rulesCommand(s, d, arg); break;
+    case "/lockdown": permissionsControlCommand(s, d, "lockdown", arg); break;
+    case "/waiting": permissionsControlCommand(s, d, "waiting", arg); break;
+    case "/profiles": permissionsControlCommand(s, d, "profiles", arg); break;
     case "/permission": await permissionCommand(s, d, arg); break;
     case "/capabilities": capabilitiesCommand(s, d, arg); break;
     case "/rollback": await rollbackCommand(s, d, arg); break;

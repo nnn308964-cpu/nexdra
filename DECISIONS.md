@@ -463,3 +463,54 @@ Lockdown is a file the person creates with a command, checked at the start of ev
 
 ## D-172 Workflow and execution handler are separate registry fields
 An operation's documentation named workflow steps (plan_create, plan_approve) and guessed tool actions as "where it runs". Each documented operation now carries `workflow` (how approval happens) and `handler` (the function that does the work, or `NOT_IMPLEMENTED`). A test checks that every named function exists in its file, that nothing marked implemented is NOT_IMPLEMENTED, and that no workflow step is named as a handler. This exposed that `workspace.delete` removes records, not stored bytes (that is `gc_blobs`, person-only), and that the registry has no executor that dispatches by operation id.
+
+## D-173 Guarded permanent delete and dispatch by operation id
+A permanent delete planned by the model removes workspace records and then only that file's own unshared blobs (`purge_asset_and_blobs`); `gc_blobs` stays person-only. The model's `plan_execute` of a purge plan is refused unless the person approved that exact plan, Emergency Lockdown is off and a prepared action is redeemed; refusals delete nothing and keep the approval. (Superseded by D-175: the prepared action now comes from the person's approval.) `Dispatcher` runs operations by id with the same checks and refuses to register the six NOT_IMPLEMENTED operations; it is not wired to any handler in the host yet. 
+
+## D-174 Approval cycle closes on the tool's end event
+Each Ui remembers which question numbers the current thread approved (`Conversational::track`) and closes them when the executor reports `tool.execution.completed` or `.failed` on that thread (`settle_thread`). Only those two events count; subscribing to the wildcard and treating everything else as failure closed approved questions as failed. Served requests use a per-request durable store so the record can be checked and survives a restart. Honest limit: "Verified" means the tool finished without error; the result is not re-checked. The approval store is still per process (no central broker yet).
+
+## D-175 One durable approval store shared by the person's process and the model's session
+The person's approval is the only way a prepared action becomes authorized. `pending::Store` re-reads its file under a lock-file on every change, so two processes never overwrite each other. For `workspace.delete` the person's `plan_approve` creates the authorized record in `<workspace>/prepared-actions.json` (bound to plan id and hash) and returns `prepared_id`; the model redeems it once. A changed plan has a different hash and no longer matches; refusals leave the record usable; a used one is closed. The model cannot create one: `plan_approve` is person-only. Limit: tested with several openers in one process, not two OS processes; other operations do not use the broker until their handlers exist.
+
+## D-176 Reuse is a decision the catalogue makes, not a side effect
+`Catalog::decide(query, now, refresh)` picks the best listed match and answers from the catalogue and the knowledge store only: reuse (already loaded, or verified, fresh and unchanged), revalidate (changed fingerprint or version, aged, never verified: only that capability), discover (no match, or an explicit refresh), needs-setup, or blocked (disabled, invalid, retired). It never loads or grants anything, so authorization stays per call (tested against the real permission engine). Limits: it re-lists the in-process sources on each call (cheap, local), there is no network discovery to avoid yet, and the fingerprint covers descriptor fields, not full input schemas.
+
+## D-177 Operations by id: one path to each change
+`prepare_action` asks the person (engine approver, same yes/no reading) and only a yes records the prepared action; `execute_action` goes through `Dispatcher::execute` (registry, lockdown, handler registered, single-use redeem). Handlers call the tool that already owns the change through the Executor as the calling principal, so no second implementation exists and the permission engine still decides. Prepared ids are bound to the principal, so a child agent cannot use its parent's. A handler succeeds only when the tool's `outcome` is a success one: the first real run showed the workspace tool answering "not_created" as an ordinary result, which would have been recorded as VERIFIED. Limits: seven operations only; the six NOT_IMPLEMENTED ones and memory/harness operations have no handler yet; a scripted model, not a real one.
+
+## D-178 Administrative operations are thin layers over what exists
+Each of the four handlers calls code that already existed (`storage::set`, `storage::prune`, the features store) and adds only what was missing for model use: a list of permitted settings, a requirement that a retention policy exists before anything counts as old, validation before install, install-disabled with enabling as its own approval, read-back, a hash-chained audit entry and an undo hint. "Tool" in `tools.enable_disable` means an installed feature; built-in tools are not switched this way, and the registry text now says so. `agents.manage` and `updates.apply` were left NOT_IMPLEMENTED: there is no control over a running agent from the host, and the updater's network path has not been run end to end from the host, so making it model-callable would be claiming more than was tested.
+
+## D-179 Permissions by chat: reuse the ACS tool, add the missing view
+Grant and revoke already existed as `request_capability` (ACS and Hybrid modes, person approves each grant with scope and duration, the model cannot approve itself). Writing a second grant path would have been a competing system, so the registry only documents it, with aliases in three registers. What was missing was a read-only answer to "what can you do right now"; `permissions.inspect` is that, computed from the live engine, never from the model's belief. Not done and stated: named profiles, the AI Permissions screen, and live grants outside the running session.
+
+## D-180 Profiles are names for existing flags
+A profile is a row of (`--mode`, `--allow`, `--ask`) and nothing else; explicit flags win, so there is no new authority path and nothing to migrate. Administration and secrets can never appear in one (tested). The screen that would show pending approvals and revoke buttons is not built.
+
+## D-181 The permissions screen shows and withdraws; it never grants
+The screen reads `permissions-screen` and can only do two things, both the person's and both confirmed: switch Emergency Lockdown and withdraw a waiting prepared action. It cannot approve anything, so no new way to give the AI authority exists. Turning Lockdown on withdraws every waiting action for good, so lifting it later does not revive an old approval. Temporary grants live only in a running chat, so the screen points there instead of faking a list.
+
+## D-182 A changed operation voids its old approvals
+Approvals already stored the operation's version but nothing compared it. `Dispatcher::execute` now cancels and refuses an approval whose stored version differs from the registry's, because the person agreed to a different definition. The registry digest is informational only; it grants nothing. Platform filtering was not added: no operation differs by platform, so there is nothing real to test it against.
+
+## D-183 The schema comes from the source's own inspect
+Rather than add a field to the 25 places that build a descriptor, the catalogue asks the source's existing `inspect` for `input_schema` when it fingerprints. No new interface; sources that show no schema keep the old fingerprint, so nothing already learned is invalidated by upgrading. MCP sources are not covered until their `inspect` shows the server's schema.
+
+## D-184 HTTP MCP lives in the existing adapter, not a second client
+The stdio adapter (`capabilities/mcp/mcp_adapter.py`) gained an HTTP client with the same interface, chosen by `--url`. The manifest, permissions model, tool discovery and approvals are unchanged: a remote server is the same kind of extension with a different way to reach it. The token is a variable NAME in the manifest; redirects are refused so it cannot be handed to another address; plain http is allowed only for loopback.
+
+## D-185 A downloaded catalogue must prove itself and stays the person's choice
+A catalogue entry is later written as a manifest that starts a program, so a catalogue is accepted only with a SHA-256 the person obtained elsewhere or an Ed25519 key (fail closed, no unchecked option). Entries are validated again with the rules for hand-written manifests, a downloaded id never replaces a bundled one, and the model-facing manager has no way to download. No catalogue address is built in: there is no official one to point at.
+
+## D-186 Refuse before asking, do not pre-approve
+The suspected double question in ask mode was a different problem: the engine refuses the workspace write outright, so the person said yes and the action then failed. A one-use pre-approval was written and removed again because it would not have helped (the refusal is an invariant, not a question). Instead `prepare_action` reads the target tool's own needs and the engine's fixed rules and declines before asking.
+
+## D-187 Server activation and tool permission are two stores, enforced in the tool itself
+The tool policy lives in its own file (`mcp-tool-policy.json`) and is checked inside `ExternalTool` (before asking, and immediately before every call), not in the model-facing layer, so every caller goes through it. An allowance only removes the per-call question: the engine, the principal's categories and Emergency Lockdown still apply first. A server-wide allow cannot be stored, a group can only be denied, and an allow carries the tool's schema hash so a changed tool asks again. Alternative rejected: reading the server's own annotations to decide; a server could lie.
+
+## D-188 Lifecycle operations reuse the MCP manager and the extension manager
+Install, configure and uninstall call `mcp_manager.py`; start and stop call `ExtensionManager`; state is re-read from them after each step. The only new files are the operations layer (`host/src/mcp_ops.rs`), the policy store and a small per-server record (mode, pending sign-in). Approval for starting a server's process is the person's chat approval of that activation (`McpGovernance::authorize_start`, valid only while the activation runs), so no second question is asked.
+
+## D-189 The 500 are targets, not servers
+`targets.json` lists what to reach, marked `unverified`, with no commands or addresses. Only an entry with a configured catalogue id is called installable. This keeps the file from claiming that servers exist.

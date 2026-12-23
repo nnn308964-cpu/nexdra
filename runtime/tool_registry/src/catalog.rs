@@ -45,6 +45,9 @@ pub enum Status {
     Available,
     Incompatible(String),
     Invalid(String),
+    /// Present and compatible, but it cannot run until the person supplies something (a key, a login, a setting).
+    /// This is an answer, not a reason to search again: see `Catalog::decide`.
+    NeedsSetup(String),
 }
 
 /// Compact metadata returned by search. Full definitions are only produced by `inspect`/`load`.
@@ -63,6 +66,13 @@ pub struct Descriptor {
     /// dependency makes the capability `invalid` with the reason, and it is refused at load. Listing a dependency
     /// never loads it and grants nothing.
     pub requires: Vec<String>,
+}
+
+impl Descriptor {
+    /// A stable id that stays the same across runs and cannot collide between sources: `source:kind:id`.
+    pub fn qualified_id(&self) -> String {
+        format!("{}:{}:{}", self.source, self.kind, self.id)
+    }
 }
 
 /// What loading a capability yields: text to show the model and, for tools, the tool ids that become callable.
@@ -195,6 +205,7 @@ impl CapabilitySource for ToolSource {
             .with("id", Value::str(&spec.id))
             .with("version", Value::str(&spec.version))
             .with("description", Value::str(&spec.description))
+            .with("input_schema", spec.input_schema.clone())
             .with("permissions", Value::Arr(spec.permissions.iter().map(|c| Value::str(&format!("{:?}", c))).collect()))
             .with("effect", Value::str(&format!("{:?}", spec.classification.effect)))
             .with("timeout_s", Value::Num(spec.timeout.as_secs() as f64))
@@ -210,7 +221,7 @@ impl CapabilitySource for ToolSource {
         let tool = tool.ok_or_else(|| format!("unknown tool '{}'", id))?;
         match status {
             Status::Available => {}
-            Status::Incompatible(w) | Status::Invalid(w) => return Err(format!("tool '{}' was not loaded: {}", id, w)),
+            Status::Incompatible(w) | Status::Invalid(w) | Status::NeedsSetup(w) => return Err(format!("tool '{}' was not loaded: {}", id, w)),
         }
         let spec = tool.spec();
         let skill = tool.skill().ok_or("no skill")?;
@@ -337,11 +348,39 @@ pub(crate) fn score(d: &Descriptor, query: &str) -> usize {
     sc
 }
 
+/// The answer of `Catalog::decide`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decision {
+    Reuse { id: String, why: String },
+    Revalidate { id: String, why: String },
+    Discover(String),
+    NeedsSetup { id: String, what: String },
+    Blocked { id: String, why: String },
+}
+
+impl Decision {
+    pub fn to_value(&self) -> Value {
+        let (kind, id, why) = match self {
+            Decision::Reuse { id, why } => ("reuse", Some(id), why),
+            Decision::Revalidate { id, why } => ("revalidate", Some(id), why),
+            Decision::Discover(why) => ("discover", None, why),
+            Decision::NeedsSetup { id, what } => ("needs_setup", Some(id), what),
+            Decision::Blocked { id, why } => ("blocked", Some(id), why),
+        };
+        let v = Value::obj().with("decision", Value::str(kind)).with("reason", Value::str(why)).with("note", Value::str("a decision, not permission: each call is still authorized when it is made"));
+        match id {
+            Some(i) => v.with("id", Value::str(i)),
+            None => v,
+        }
+    }
+}
+
 pub fn status_text(s: &Status) -> String {
     match s {
         Status::Available => "available".into(),
         Status::Incompatible(w) => format!("incompatible: {}", w),
         Status::Invalid(w) => format!("invalid: {}", w),
+        Status::NeedsSetup(w) => format!("needs setup: {}", w),
     }
 }
 
@@ -352,6 +391,9 @@ pub struct Catalog {
     loaded: Mutex<BTreeSet<String>>,
     ranker: Mutex<Option<Ranker>>,
     knowledge: Mutex<Option<Arc<crate::knowledge::Knowledge>>>,
+    /// Every source name `learn` has seen list something in this process, so a source that later lists nothing at all
+    /// (disabled, revoked, removed) still has its capabilities retired.
+    learned_sources: Mutex<BTreeSet<String>>,
 }
 
 /// Optional model-assisted ordering of search hits: gets the query and the candidate ids (already filtered and
@@ -409,26 +451,99 @@ impl Catalog {
     }
 
     fn knowledge_key(d: &Descriptor) -> String {
-        format!("{}:{}:{}", d.source, d.kind, d.id)
+        d.qualified_id()
+    }
+
+    /// Finds a capability by its stable namespaced id (`source:kind:id`, see `Descriptor::qualified_id`). The id may itself
+    /// contain colons; the source and kind are matched as prefixes, so `mcp:github:mcp:create_issue` resolves unambiguously.
+    pub fn resolve(&self, qualified: &str) -> Option<Descriptor> {
+        self.all().into_iter().find(|d| d.qualified_id() == qualified)
+    }
+
+    /// What the fingerprint covers: the descriptor fields a source exposes without running anything, plus the capability's
+    /// input schema when its source's `inspect` shows one (a changed argument list must stop reuse even when the version
+    /// and summary were not touched). A source that shows no input schema is fingerprinted by the descriptor alone.
+    fn knowledge_schema(&self, d: &Descriptor) -> Value {
+        let mut v = Value::obj()
+            .with("version", Value::str(&d.version))
+            .with("summary", Value::str(&d.summary))
+            .with("tags", Value::Arr(d.tags.iter().map(|t| Value::str(t)).collect()))
+            .with("requires", Value::Arr(d.requires.iter().map(|t| Value::str(t)).collect()));
+        let srcs: Vec<_> = lock(&self.sources).iter().filter(|s| s.kind() == d.kind).cloned().collect();
+        let own = srcs.iter().filter(|s| s.source_id() == d.source || d.source.ends_with(s.source_id()));
+        for s in own.chain(srcs.iter()) {
+            if let Some(schema) = s.inspect(&d.id).ok().and_then(|i| i.get("input_schema").cloned()) {
+                v = v.with("input_schema", schema);
+                break;
+            }
+        }
+        v
+    }
+
+    /// The first question for any need: is something already known that fits? Reads the catalogue and the knowledge store only;
+    /// it searches no network, loads nothing and grants nothing (every call is still authorized when it is made).
+    ///   - `refresh` (the person or caller asked for it) always means a fresh discovery;
+    ///   - nothing matches: discover (a real gap);
+    ///   - the best match is disabled, invalid or retired: blocked, with the reason (not reused, not rediscovered);
+    ///   - it needs a key or setting: needs-setup (an answer, so no endless search loop);
+    ///   - already loaded, or verified earlier, fresh and with an unchanged fingerprint: reuse;
+    ///   - known but changed, stale or never verified: revalidate just that capability, the rest of the knowledge stays valid.
+    pub fn decide(&self, query: &str, now: u64, refresh: bool) -> Decision {
+        if refresh {
+            return Decision::Discover("a fresh discovery was asked for".into());
+        }
+        let hits = self.search(query, None, &[], None, 1, 5);
+        let all = self.all();
+        let best = hits.get("results").and_then(|r| r.as_array()).and_then(|rows| {
+            rows.iter().find_map(|r| {
+                let (k, i) = (r.get("kind")?.as_str()?, r.get("id")?.as_str()?);
+                all.iter().find(|d| d.kind == k && d.id == i).cloned()
+            })
+        });
+        let Some(d) = best else { return Decision::Discover("nothing already known matches".into()) };
+        let q = d.qualified_id();
+        match &d.status {
+            Status::Available => {}
+            Status::NeedsSetup(w) => return Decision::NeedsSetup { id: q, what: w.clone() },
+            Status::Incompatible(w) | Status::Invalid(w) => return Decision::Blocked { id: q, why: w.clone() },
+        }
+        let knowledge = lock(&self.knowledge).clone();
+        if let Some(k) = &knowledge {
+            if let Some(r) = k.get(&Self::knowledge_key(&d)) {
+                if r.life == crate::knowledge::Life::Retired {
+                    return Decision::Blocked { id: q, why: "its source no longer lists it".into() };
+                }
+            }
+        }
+        if d.kind == "tool" && self.is_loaded(&d.id) {
+            return Decision::Reuse { id: q, why: "it is already loaded in this session".into() };
+        }
+        match knowledge {
+            None => Decision::Reuse { id: q, why: "listed by a source that is available now".into() },
+            Some(k) => match k.can_reuse(&Self::knowledge_key(&d), &self.knowledge_schema(&d), now) {
+                crate::knowledge::Reuse::Yes => Decision::Reuse { id: q, why: "verified by an earlier successful use, recent, and unchanged".into() },
+                crate::knowledge::Reuse::No(why) => Decision::Revalidate { id: q, why },
+            },
+        }
     }
 
     /// Records the current listing in the knowledge store. The fingerprint covers the descriptor (version, summary, tags,
-    /// dependencies), which is what the sources expose without running anything.
+    /// dependencies) and the input schema when the source shows one.
     pub fn learn(&self, now: u64) -> Option<usize> {
         let k = lock(&self.knowledge).clone()?;
         let all = self.all();
         let mut changed = 0;
         let mut sources: BTreeSet<String> = BTreeSet::new();
         for d in &all {
-            let schema = Value::obj()
-                .with("version", Value::str(&d.version))
-                .with("summary", Value::str(&d.summary))
-                .with("tags", Value::Arr(d.tags.iter().map(|t| Value::str(t)).collect()))
-                .with("requires", Value::Arr(d.requires.iter().map(|t| Value::str(t)).collect()));
-            if k.observe(&Self::knowledge_key(d), &schema, now) == crate::knowledge::Seen::SchemaChanged {
+            if k.observe(&Self::knowledge_key(d), &self.knowledge_schema(d), now) == crate::knowledge::Seen::SchemaChanged {
                 changed += 1;
             }
             sources.insert(format!("{}:", d.source));
+        }
+        {
+            let mut seen = lock(&self.learned_sources);
+            sources.extend(seen.iter().cloned());
+            seen.extend(sources.iter().cloned());
         }
         let listed: Vec<String> = all.iter().map(Self::knowledge_key).collect();
         for s in sources {
@@ -469,7 +584,7 @@ impl Catalog {
         lock(&self.loaded).retain(|id| live.contains(id));
     }
 
-    fn all(&self) -> Vec<Descriptor> {
+    pub fn all(&self) -> Vec<Descriptor> {
         let srcs: Vec<_> = lock(&self.sources).clone();
         let mut out: Vec<Descriptor> = srcs.iter().flat_map(|s| s.list()).collect();
         // Duplicate (kind, id): the first one wins and the later copy is reported invalid, never silently merged.
@@ -588,7 +703,7 @@ impl Catalog {
         if let Some(d) = self.all().into_iter().find(|d| d.kind == kind && d.id == id) {
             match &d.status {
                 Status::Available => {}
-                Status::Incompatible(w) | Status::Invalid(w) => return Err(format!("{} '{}' was not loaded: {}", kind, id, w)),
+                Status::Incompatible(w) | Status::Invalid(w) | Status::NeedsSetup(w) => return Err(format!("{} '{}' was not loaded: {}", kind, id, w)),
             }
         }
         if kind == "tool" && self.is_loaded(id) {
@@ -654,12 +769,13 @@ impl DiscoverTool {
             .with(
                 "properties",
                 Value::obj()
-                    .with("action", Value::obj().with("type", Value::str("string")).with("enum", Value::Arr(["search", "inspect", "load", "unload"].iter().map(|s| Value::str(s)).collect())))
+                    .with("action", Value::obj().with("type", Value::str("string")).with("enum", Value::Arr(["search", "decide", "inspect", "load", "unload"].iter().map(|s| Value::str(s)).collect())))
                     .with("query", Value::obj().with("type", Value::str("string")).with("description", Value::str("words describing what you need")))
                     .with("kind", Value::obj().with("type", Value::str("string")).with("description", Value::str("tool, skill, agent, mcp, hook, workflow, feature ...")))
                     .with("tags", Value::obj().with("type", Value::str("array")).with("items", Value::obj().with("type", Value::str("string"))))
                     .with("status", Value::obj().with("type", Value::str("string")).with("enum", Value::Arr(["available", "unavailable"].iter().map(|s| Value::str(s)).collect())))
                     .with("id", Value::obj().with("type", Value::str("string")))
+                    .with("refresh", Value::obj().with("type", Value::str("boolean")).with("description", Value::str("with action=decide: force a fresh discovery")))
                     .with("page", Value::obj().with("type", Value::str("integer")))
                     .with("limit", Value::obj().with("type", Value::str("integer"))),
             )
@@ -716,6 +832,7 @@ impl DiscoverView<'_> {
         let tags: Vec<String> = input.get("tags").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
         match s("action").as_deref() {
             Some("search") => Ok(self.catalog.search(&s("query").unwrap_or_default(), s("kind").as_deref(), &tags, s("status").as_deref(), n("page", 1).max(1), n("limit", DEFAULT_PAGE as i64))),
+            Some("decide") => Ok(self.catalog.decide(&s("query").unwrap_or_default(), nexdra_kernel::capability::now(), input.get("refresh").and_then(|v| v.as_bool()).unwrap_or(false)).to_value()),
             Some("inspect") | Some("load") => {
                 let id = s("id").ok_or_else(|| ToolError::Failed("id is required".into()))?;
                 // The kind defaults to "tool"; search results name the kind of anything else.
@@ -730,7 +847,7 @@ impl DiscoverView<'_> {
                 let id = s("id").ok_or_else(|| ToolError::Failed("id is required".into()))?;
                 Ok(Value::obj().with("id", Value::str(&id)).with("unloaded", Value::Bool(self.catalog.unload(&id))))
             }
-            _ => Err(ToolError::Failed("action must be search, inspect, load or unload".into())),
+            _ => Err(ToolError::Failed("action must be search, decide, inspect, load or unload".into())),
         }
     }
 }

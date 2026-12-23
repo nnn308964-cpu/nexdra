@@ -23,7 +23,7 @@ import { Terminal } from "./tui.ts";
 import { pendingNotice, runUpdateCli, startupNotice, updateModeNotice } from "./updater.ts";
 
 const USAGE = `usage:
-  nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME] [--mode dynamic|ask|read] [--allow READ,WRITE,...] [--workspace DIR] [--state DIR] [--session ID]
+  nexdra run <prompt> [--permission-mode acs|traditional|hybrid] [--agent NAME] [--mode dynamic|ask|read] [--profile read-only|assistant|developer|autonomous] [--allow READ,WRITE,...] [--workspace DIR] [--state DIR] [--session ID]
                       [--max-steps N] [--deadline SECONDS] [--extensions DIR] [--skills DIR] [--agents DIR]
                       [--resume SESSION] [--providers FILE] [--register provider/model] [--config DIR] [--no-stream] [--no-plan] [--all-tools] [--yes] [--json] [--developer]
                       (--all-tools offers every tool up front instead of discovery; the agent must submit a plan before it may change anything; --no-plan removes that rule: use it only for a model you trust to act without one)
@@ -133,7 +133,7 @@ function readVersion(): string {
 async function run(o: Opts): Promise<number> {
   const prompt = o.positional.join(" ").trim();
   if (!prompt) throw new Error("run needs a prompt");
-  const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "max-tokens", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
+  const hostArgs = [...(o.flags.has("no-plan") ? ["--no-plan"] : []), ...(o.flags.has("all-tools") ? ["--all-tools"] : []), "--prompt", prompt, ...passthrough(o, ["allow", "ask", "mode", "profile", "permission-mode", "agent", "context-tokens", "resume", "workspace", "state", "session", "max-steps", "max-tokens", "deadline", "extensions", "skills", "agents", "providers", "register", "config"])];
   if (o.flags.has("allow-test-providers")) hostArgs.push("--allow-test-providers");
   // Only the person can authorize changes to Nexdra's own system files; the model and the tools cannot pass this.
   if (o.flags.has("allow-system-edit")) hostArgs.push("--allow-system-edit");
