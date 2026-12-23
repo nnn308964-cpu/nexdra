@@ -7,7 +7,7 @@
 //!
 //! Blob writes are staged in `tmp/`, hashed while streaming, fsynced and renamed into place, so a crash leaves either no blob or a whole one.
 
-use crate::{invalid, now, rid, Actor, Done, Label, NewObject, Object, Scope, WsError, Workspace, SRC};
+use crate::{invalid, now, rid, Actor, Done, Label, NewObject, Object, Scope, Workspace, WsError, SRC};
 use nexdra_kernel::checksum::Sha256;
 use nexdra_kernel::json::Value;
 use nexdra_memory::engine::NewRecord;
@@ -305,7 +305,20 @@ impl Workspace {
     }
 
     fn rev_record(&self, asset: &str, n: u64, sha: &str, size: u64, actor: &Actor) -> NewRecord {
-        NewRecord::new(NS_REV, "rev", SRC, Value::obj().with("asset", Value::str(asset)).with("n", Value::Num(n as f64)).with("sha256", Value::str(sha)).with("size", Value::Num(size as f64)).with("at", Value::Num(now() as f64)).with("by", Value::str(&actor.id))).id(&self.rev_id(asset, n)).expect(0)
+        NewRecord::new(
+            NS_REV,
+            "rev",
+            SRC,
+            Value::obj()
+                .with("asset", Value::str(asset))
+                .with("n", Value::Num(n as f64))
+                .with("sha256", Value::str(sha))
+                .with("size", Value::Num(size as f64))
+                .with("at", Value::Num(now() as f64))
+                .with("by", Value::str(&actor.id)),
+        )
+        .id(&self.rev_id(asset, n))
+        .expect(0)
     }
 
     fn check_folder(&self, project: &str, folder: Option<&str>) -> Result<(), WsError> {
@@ -318,20 +331,41 @@ impl Workspace {
         Ok(())
     }
 
-    fn new_asset(&self, actor: &Actor, project: &str, folder: Option<&str>, name: &str, storage: &str, sha: &str, size: u64, path: Option<(&Path, &str)>, op: &str, op_key: Option<&str>, source: &str) -> Result<Done, WsError> {
+    fn new_asset(
+        &self,
+        actor: &Actor,
+        project: &str,
+        folder: Option<&str>,
+        name: &str,
+        storage: &str,
+        sha: &str,
+        size: u64,
+        path: Option<(&Path, &str)>,
+        op: &str,
+        op_key: Option<&str>,
+        source: &str,
+    ) -> Result<Done, WsError> {
         if let Some(d) = self.replay(op_key)? {
             return Ok(d);
         }
         let name = clean_name(name)?;
         self.check_folder(project, folder)?;
-        let mut fields = Value::obj().with("name", Value::str(&name)).with("storage", Value::str(storage)).with("size", Value::Num(size as f64)).with("sha256", Value::str(sha)).with("mime", Value::str(mime_of(&name))).with("state", Value::str("active")).with("rev", Value::Num(1.0));
+        let mut fields = Value::obj()
+            .with("name", Value::str(&name))
+            .with("storage", Value::str(storage))
+            .with("size", Value::Num(size as f64))
+            .with("sha256", Value::str(sha))
+            .with("mime", Value::str(mime_of(&name)))
+            .with("state", Value::str("active"))
+            .with("rev", Value::Num(1.0));
         if let Some(f) = folder {
             fields = fields.with("folder", Value::str(f));
         }
         if let Some((p, g)) = path {
             fields = fields.with("path", Value::str(&p.to_string_lossy())).with("grant", Value::str(g));
         }
-        let n = NewObject { actor, ty: "file_asset", project_id: Some(project), fields, tags: vec![], label: if actor.kind == "user" { Label::UserConfirmed } else { Label::Observed }, source, op_key };
+        let n =
+            NewObject { actor, ty: "file_asset", project_id: Some(project), fields, tags: vec![], label: if actor.kind == "user" { Label::UserConfirmed } else { Label::Observed }, source, op_key };
         self.validate_new(&n)?;
         let id = rid("fil");
         let rec = self.object_record(&id, "file_asset", Some(project), &n.fields, &[], n.label, source, actor, None).expect(0);
@@ -414,7 +448,9 @@ impl Workspace {
         let fields = Value::Obj(fields);
         self.schema("file_asset")?.validate(&fields, &|rid, t| self.exists_of(rid, t)).map_err(WsError::Invalid)?;
         let label = if actor.kind == "user" { Label::UserConfirmed } else { Label::Inferred };
-        let rec = self.object_record(&cur.id, "file_asset", cur.project_id.as_deref(), &fields, &cur.tags, label, &actor.id, actor, Some((cur.created_at, cur.created_by.clone()))).expect(expect_ver.unwrap_or(cur.ver));
+        let rec = self
+            .object_record(&cur.id, "file_asset", cur.project_id.as_deref(), &fields, &cur.tags, label, &actor.id, actor, Some((cur.created_at, cur.created_by.clone())))
+            .expect(expect_ver.unwrap_or(cur.ver));
         let ev = self.event(actor, op, &[&cur.id], "committed", detail);
         let mut batch = vec![rec, ev];
         batch.extend(extra);
@@ -438,7 +474,15 @@ impl Workspace {
         let (sha, size) = blob_put(&self.dir, &mut &bytes[..])?;
         let n = a.fields.get("rev").and_then(|x| x.as_i64()).unwrap_or(1) as u64 + 1;
         let patch = vec![("sha256", Value::str(&sha)), ("size", Value::Num(size as f64)), ("rev", Value::Num(n as f64))];
-        self.mutate_asset(actor, &a, patch, "replace_content", vec![self.rev_record(id, n, &sha, size, actor)], Value::obj().with("revision", Value::Num(n as f64)).with("sha256", Value::str(&sha)), expect_ver)
+        self.mutate_asset(
+            actor,
+            &a,
+            patch,
+            "replace_content",
+            vec![self.rev_record(id, n, &sha, size, actor)],
+            Value::obj().with("revision", Value::Num(n as f64)).with("sha256", Value::str(&sha)),
+            expect_ver,
+        )
     }
 
     pub fn revisions(&self, id: &str, scope: &Scope) -> Result<Vec<Revision>, WsError> {
@@ -452,7 +496,14 @@ impl Workspace {
                 if r.deleted || r.body.get("asset").and_then(|x| x.as_str()) != Some(id) {
                     continue;
                 }
-                out.push(Revision { rid: r.id.clone(), n: r.body.get("n").and_then(|x| x.as_i64()).unwrap_or(0) as u64, sha256: r.body.get("sha256").and_then(|x| x.as_str()).unwrap_or("").into(), size: r.body.get("size").and_then(|x| x.as_i64()).unwrap_or(0) as u64, at: r.body.get("at").and_then(|x| x.as_i64()).unwrap_or(0) as u64, by: r.body.get("by").and_then(|x| x.as_str()).unwrap_or("").into() });
+                out.push(Revision {
+                    rid: r.id.clone(),
+                    n: r.body.get("n").and_then(|x| x.as_i64()).unwrap_or(0) as u64,
+                    sha256: r.body.get("sha256").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    size: r.body.get("size").and_then(|x| x.as_i64()).unwrap_or(0) as u64,
+                    at: r.body.get("at").and_then(|x| x.as_i64()).unwrap_or(0) as u64,
+                    by: r.body.get("by").and_then(|x| x.as_str()).unwrap_or("").into(),
+                });
             }
             match page.last() {
                 Some(l) if n >= 500 => after = Some(l.id.clone()),
@@ -476,7 +527,15 @@ impl Workspace {
         }
         let next = revs.iter().map(|r| r.n).max().unwrap_or(0) + 1;
         let patch = vec![("sha256", Value::str(&r.sha256)), ("size", Value::Num(r.size as f64)), ("rev", Value::Num(next as f64))];
-        self.mutate_asset(actor, &a, patch, "restore_revision", vec![self.rev_record(id, next, &r.sha256, r.size, actor)], Value::obj().with("restored", Value::Num(n as f64)).with("new_revision", Value::Num(next as f64)), None)
+        self.mutate_asset(
+            actor,
+            &a,
+            patch,
+            "restore_revision",
+            vec![self.rev_record(id, next, &r.sha256, r.size, actor)],
+            Value::obj().with("restored", Value::Num(n as f64)).with("new_revision", Value::Num(next as f64)),
+            None,
+        )
     }
 
     /// Content of a managed file (hash-checked) or of a referenced one that is still available and unchanged. Capped at `MAX_READ_BYTES`.
@@ -513,14 +572,30 @@ impl Workspace {
     pub fn rename_asset(&self, actor: &Actor, id: &str, new_name: &str, scope: &Scope) -> Result<Done, WsError> {
         let a = self.asset(id, scope)?;
         let name = clean_name(new_name)?;
-        self.mutate_asset(actor, &a, vec![("name", Value::str(&name)), ("mime", Value::str(mime_of(&name)))], "rename_file", vec![], Value::obj().with("from", Value::str(a.text("name"))).with("to", Value::str(&name)), None)
+        self.mutate_asset(
+            actor,
+            &a,
+            vec![("name", Value::str(&name)), ("mime", Value::str(mime_of(&name)))],
+            "rename_file",
+            vec![],
+            Value::obj().with("from", Value::str(a.text("name"))).with("to", Value::str(&name)),
+            None,
+        )
     }
 
     /// Moves a file to another folder of the same project (or to the project root). Referenced files are not moved on disk.
     pub fn move_asset(&self, actor: &Actor, id: &str, folder: Option<&str>, scope: &Scope) -> Result<Done, WsError> {
         let a = self.asset(id, scope)?;
         self.check_folder(a.project_id.as_deref().unwrap_or(""), folder)?;
-        self.mutate_asset(actor, &a, vec![("folder", folder.map(Value::str).unwrap_or(Value::Null))], "move_file", vec![], Value::obj().with("from", Value::str(a.text("folder"))).with("to", Value::str(folder.unwrap_or(""))), None)
+        self.mutate_asset(
+            actor,
+            &a,
+            vec![("folder", folder.map(Value::str).unwrap_or(Value::Null))],
+            "move_file",
+            vec![],
+            Value::obj().with("from", Value::str(a.text("folder"))).with("to", Value::str(folder.unwrap_or(""))),
+            None,
+        )
     }
 
     /// A second file object with the same content. For managed files the blob is shared, so a copy costs no space.
@@ -598,7 +673,13 @@ impl Workspace {
             return Err(WsError::Refused("only a file in the trash can be deleted permanently".into()));
         }
         let revs = self.revisions(id, scope)?;
-        let ev = self.event(actor, "purge_file", &[id], "committed", Value::obj().with("name", Value::str(a.text("name"))).with("sha256", Value::str(a.text("sha256"))).with("revisions", Value::Num(revs.len() as f64)));
+        let ev = self.event(
+            actor,
+            "purge_file",
+            &[id],
+            "committed",
+            Value::obj().with("name", Value::str(a.text("name"))).with("sha256", Value::str(a.text("sha256"))).with("revisions", Value::Num(revs.len() as f64)),
+        );
         let mut batch: Vec<NewRecord> = revs.iter().map(|r| NewRecord::tombstone(&r.rid)).collect();
         batch.push(NewRecord::tombstone(id));
         batch.push(ev);
@@ -830,4 +911,3 @@ impl Workspace {
         Ok(self.assets(None, &Scope::Workspace)?.into_iter().filter(|a| a.text("state") == "trashed" && (a.fields.get("trashed_at").and_then(|x| x.as_i64()).unwrap_or(0) as u64) <= cutoff).collect())
     }
 }
-

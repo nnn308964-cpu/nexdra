@@ -12,7 +12,36 @@ pub const MODES: [&str; 3] = ["suggest", "ask", "auto_safe"];
 
 /// What the model may still do in `suggest` mode.
 pub const SUGGEST_ALLOWED: [&str; 30] = [
-    "status", "types", "focus", "resolve", "check_design", "get", "list", "relations", "dependents", "events", "grants", "providers", "revisions", "check_file", "duplicates", "gc_blobs", "plan_create", "plan_get", "simulate", "search", "collection_members", "inbox_list", "inbox_suggest", "health", "portfolio", "attention", "context", "resume", "handover", "mode_get",
+    "status",
+    "types",
+    "focus",
+    "resolve",
+    "check_design",
+    "get",
+    "list",
+    "relations",
+    "dependents",
+    "events",
+    "grants",
+    "providers",
+    "revisions",
+    "check_file",
+    "duplicates",
+    "gc_blobs",
+    "plan_create",
+    "plan_get",
+    "simulate",
+    "search",
+    "collection_members",
+    "inbox_list",
+    "inbox_suggest",
+    "health",
+    "portfolio",
+    "attention",
+    "context",
+    "resume",
+    "handover",
+    "mode_get",
 ];
 pub fn allowed_in_suggest(action: &str) -> bool {
     SUGGEST_ALLOWED.contains(&action) || action == "sync_status" || action == "read_content"

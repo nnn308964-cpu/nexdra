@@ -18,12 +18,27 @@ pub struct Profile {
 pub const PROFILES: [Profile; 4] = [
     Profile { name: "read-only", summary: "The AI can look but not change anything, and cannot ask to.", mode: "read", allow: "READ", ask: "none" },
     Profile { name: "assistant", summary: "The AI can read; each change or command is a question to you.", mode: "ask", allow: "READ", ask: "WRITE,EXECUTE" },
-    Profile { name: "developer", summary: "The AI can read, edit files and run commands in the workspace; deleting, installing, network use and outside side effects ask you each time.", mode: "dynamic", allow: "READ,WRITE,EXECUTE", ask: "DELETE,INSTALL,NETWORK,EXTERNAL_SIDE_EFFECT" },
-    Profile { name: "autonomous", summary: "The AI works on its own inside the workspace (audited grants); the risky categories still ask you.", mode: "dynamic", allow: "READ", ask: "WRITE,EXECUTE,DELETE,INSTALL,NETWORK,EXTERNAL_SIDE_EFFECT" },
+    Profile {
+        name: "developer",
+        summary: "The AI can read, edit files and run commands in the workspace; deleting, installing, network use and outside side effects ask you each time.",
+        mode: "dynamic",
+        allow: "READ,WRITE,EXECUTE",
+        ask: "DELETE,INSTALL,NETWORK,EXTERNAL_SIDE_EFFECT",
+    },
+    Profile {
+        name: "autonomous",
+        summary: "The AI works on its own inside the workspace (audited grants); the risky categories still ask you.",
+        mode: "dynamic",
+        allow: "READ",
+        ask: "WRITE,EXECUTE,DELETE,INSTALL,NETWORK,EXTERNAL_SIDE_EFFECT",
+    },
 ];
 
 pub fn find(name: &str) -> Result<&'static Profile, String> {
-    PROFILES.iter().find(|p| p.name == name.to_ascii_lowercase()).ok_or_else(|| format!("unknown profile '{}': use {} (or none, for your own --allow/--ask/--mode)", name, PROFILES.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")))
+    PROFILES
+        .iter()
+        .find(|p| p.name == name.to_ascii_lowercase())
+        .ok_or_else(|| format!("unknown profile '{}': use {} (or none, for your own --allow/--ask/--mode)", name, PROFILES.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")))
 }
 
 fn cats(list: &str) -> Vec<Category> {
@@ -45,7 +60,12 @@ pub fn preview(p: &Profile) -> Value {
         };
         Value::obj().with("category", Value::str(c.name())).with("effect", Value::str(e)).with("meaning", Value::str(why))
     });
-    Value::obj().with("profile", Value::str(p.name)).with("summary", Value::str(p.summary)).with("mode", Value::str(p.mode)).with("flags", Value::str(&format!("--mode {} --allow {} --ask {}", p.mode, p.allow, p.ask))).with("categories", Value::Arr(rows.collect()))
+    Value::obj()
+        .with("profile", Value::str(p.name))
+        .with("summary", Value::str(p.summary))
+        .with("mode", Value::str(p.mode))
+        .with("flags", Value::str(&format!("--mode {} --allow {} --ask {}", p.mode, p.allow, p.ask)))
+        .with("categories", Value::Arr(rows.collect()))
 }
 
 pub fn list() -> Value {
@@ -57,7 +77,15 @@ mod tests {
     use super::*;
 
     fn effect(v: &Value, cat: &str) -> String {
-        v.get("categories").unwrap().as_array().unwrap().iter().find(|r| r.get("category").and_then(|c| c.as_str()) == Some(cat)).and_then(|r| r.get("effect").and_then(|e| e.as_str())).unwrap().to_string()
+        v.get("categories")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r.get("category").and_then(|c| c.as_str()) == Some(cat))
+            .and_then(|r| r.get("effect").and_then(|e| e.as_str()))
+            .unwrap()
+            .to_string()
     }
 
     #[test]

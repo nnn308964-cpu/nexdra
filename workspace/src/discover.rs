@@ -3,7 +3,7 @@
 //! why it matched. Nothing here moves or deletes an original: a collection is a set of `member_of` relations; an Inbox item is only
 //! filed when a person (or an enabled rule the person wrote) says so, and is never discarded.
 
-use crate::{invalid, Actor, Filter, Label, NewObject, Object, Scope, WsError, Workspace, MAX_SCAN};
+use crate::{invalid, Actor, Filter, Label, NewObject, Object, Scope, Workspace, WsError, MAX_SCAN};
 use nexdra_kernel::json::{self, Value};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -80,7 +80,11 @@ pub struct SearchPage {
 
 fn status_of(o: &Object) -> String {
     let s = o.text("status");
-    if s.is_empty() { o.text("state").to_string() } else { s.to_string() }
+    if s.is_empty() {
+        o.text("state").to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 fn text_mime(o: &Object) -> bool {
@@ -252,7 +256,11 @@ impl Workspace {
         for o in out {
             let warn = if o.ty == "file_asset" {
                 let c = self.check_asset(&o.id, &Scope::Workspace)?;
-                if c.ok { None } else { Some(format!("{}: {}", c.state, c.detail)) }
+                if c.ok {
+                    None
+                } else {
+                    Some(format!("{}: {}", c.state, c.detail))
+                }
             } else {
                 None
             };
@@ -327,7 +335,16 @@ impl Workspace {
         let title: String = content.lines().next().unwrap_or("").chars().take(80).collect();
         let key = format!("triage:{}", id);
         let label = if actor.kind == "user" && !source.starts_with("rule:") { Label::UserConfirmed } else { Label::Inferred };
-        let new = self.create_object(NewObject { actor, ty, project_id: Some(project), fields: Value::obj().with("title", Value::str(&title)).with("content", Value::str(content)), tags: vec![], label, source, op_key: Some(&key) })?;
+        let new = self.create_object(NewObject {
+            actor,
+            ty,
+            project_id: Some(project),
+            fields: Value::obj().with("title", Value::str(&title)).with("content", Value::str(content)),
+            tags: vec![],
+            label,
+            source,
+            op_key: Some(&key),
+        })?;
         self.link(actor, &new.id, "derived_from", id, &Scope::Workspace)?;
         self.update_object(actor, id, &Value::obj().with("state", Value::str("triaged")).with("filed_as", Value::str(&new.id)), None, None, &Scope::Workspace)?;
         Ok(new.id)
@@ -367,7 +384,12 @@ impl Workspace {
         }
         let enabled = actor.kind == "user";
         let label = if enabled { Label::UserConfirmed } else { Label::Proposed };
-        let f = Value::obj().with("name", Value::str(name)).with("when_contains", Value::str(when_contains)).with("then_project", Value::str(project)).with("then_type", Value::str(ty)).with("enabled", Value::Bool(enabled));
+        let f = Value::obj()
+            .with("name", Value::str(name))
+            .with("when_contains", Value::str(when_contains))
+            .with("then_project", Value::str(project))
+            .with("then_type", Value::str(ty))
+            .with("enabled", Value::Bool(enabled));
         Ok(self.create_object(NewObject { actor, ty: "rule", project_id: None, fields: f, tags: vec![], label, source: "rules", op_key: None })?.id)
     }
 
@@ -380,7 +402,11 @@ impl Workspace {
 
     /// Applies enabled rules to new Inbox items. Returns (item, new object, rule) for each filing. First matching rule (by id) wins.
     pub fn inbox_apply_rules(&self, actor: &Actor) -> Result<Vec<(String, String, String)>, WsError> {
-        let rules: Vec<Object> = self.list(&Filter { ty: Some("rule".into()), ..Default::default() }, &Scope::Workspace, None, 200)?.into_iter().filter(|r| r.fields.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false)).collect();
+        let rules: Vec<Object> = self
+            .list(&Filter { ty: Some("rule".into()), ..Default::default() }, &Scope::Workspace, None, 200)?
+            .into_iter()
+            .filter(|r| r.fields.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false))
+            .collect();
         let mut done = vec![];
         for item in self.inbox_list(true, None, 500)? {
             let t = item.text("content").to_lowercase();

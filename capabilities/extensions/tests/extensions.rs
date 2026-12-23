@@ -682,7 +682,10 @@ fn an_mcp_server_reached_over_http_lists_and_runs_its_tools_with_the_declared_pe
     let calls: Vec<&str> = seen.iter().filter_map(|r| r.get("what").and_then(|w| w.as_str())).collect();
     assert!(calls.starts_with(&["initialize", "notifications/initialized", "tools/list"]), "{:?}", calls);
     assert!(seen.iter().all(|r| r.get("auth").and_then(|a| a.as_bool()) == Some(true)), "every request carried the token");
-    assert!(seen.iter().filter(|r| r.get("what").and_then(|w| w.as_str()) != Some("initialize")).all(|r| r.get("session").and_then(|a| a.as_bool()) == Some(true)), "the session id was kept after initialize");
+    assert!(
+        seen.iter().filter(|r| r.get("what").and_then(|w| w.as_str()) != Some("initialize")).all(|r| r.get("session").and_then(|a| a.as_bool()) == Some(true)),
+        "the session id was kept after initialize"
+    );
     assert!(calls.contains(&"delete"), "closing the extension ends the server session: {:?}", calls);
 }
 
@@ -721,7 +724,16 @@ fn an_mcp_address_must_be_https_or_this_machine_with_no_password_in_it() {
     assert!(m(r#"{"url":"http://localhost:3000/mcp","permissions":[]}"#).is_ok());
     assert!(m(r#"{"url":"http://127.0.0.1:8080/mcp","permissions":[]}"#).is_ok());
     assert!(m(r#"{"url":"http://[::1]:8080/mcp","permissions":[]}"#).is_ok());
-    for bad in ["http://example.com/mcp", "http://localhost.evil.com/mcp", "http://127.0.0.1.evil.com/mcp", "https://user:pw@example.com/mcp", "ftp://example.com", "example.com/mcp", "https://", "https://exa mple.com"] {
+    for bad in [
+        "http://example.com/mcp",
+        "http://localhost.evil.com/mcp",
+        "http://127.0.0.1.evil.com/mcp",
+        "https://user:pw@example.com/mcp",
+        "ftp://example.com",
+        "example.com/mcp",
+        "https://",
+        "https://exa mple.com",
+    ] {
         assert!(m(&format!(r#"{{"url":"{}","permissions":[]}}"#, bad)).is_err(), "{} must be refused", bad);
     }
     assert!(m(r#"{"url":"https://example.com/mcp","command":"x","permissions":[]}"#).unwrap_err().contains("not both"));
@@ -949,7 +961,13 @@ fn a_refresh_reports_added_removed_and_changed_tools_and_a_changed_schema_stops_
     use nexdra_extensions::mcp_policy::{Inventory, ToolRecord};
     let e = env("inv-refresh");
     let g = govern(&e);
-    let v = |schema: &str| json::parse(&format!(r#"{{"complete":true,"pages":1,"tools":[{{"name":"a","description":"d","input_schema":{}}},{{"name":"b","description":"d","input_schema":{{"type":"object"}}}}]}}"#, schema)).unwrap();
+    let v = |schema: &str| {
+        json::parse(&format!(
+            r#"{{"complete":true,"pages":1,"tools":[{{"name":"a","description":"d","input_schema":{}}},{{"name":"b","description":"d","input_schema":{{"type":"object"}}}}]}}"#,
+            schema
+        ))
+        .unwrap()
+    };
     let first = Inventory::from_listing("srv", &v(r#"{"type":"object"}"#), "1", "stdio", 10);
     g.inventory.save(&first).unwrap();
     let hash_a = first.tools[0].schema_hash.clone();
@@ -1030,7 +1048,10 @@ fn scope_lifetime_and_argument_limits_are_enforced_at_the_call_and_a_one_use_all
     g.policy.add(mk(Scope::Project("/work/project-b".into()), Lifetime::Persistent, Constraints::default())).unwrap();
     assert!(matches!(e.call("lim.read_file", args("/x")), Err(ExecError::Denied(_))));
     // Resource limit: only paths under /docs/ are allowed; another path is refused even though the tool is allowed.
-    let limited = g.policy.add(mk(Scope::Project("/work/project-a".into()), Lifetime::Persistent, Constraints { resources: vec![("path".into(), vec!["/docs/*".into()])], forbid_args: vec!["force".into()] })).unwrap();
+    let limited = g
+        .policy
+        .add(mk(Scope::Project("/work/project-a".into()), Lifetime::Persistent, Constraints { resources: vec![("path".into(), vec!["/docs/*".into()])], forbid_args: vec!["force".into()] }))
+        .unwrap();
     assert!(e.call("lim.read_file", args("/docs/a.txt")).is_ok());
     let r = e.call("lim.read_file", args("/etc/passwd"));
     assert!(matches!(&r, Err(ExecError::Failed(m)) if m.contains("outside what was allowed")), "{:?}", r.err());

@@ -44,7 +44,18 @@ pub struct Operation {
     pub note: &'static str,
 }
 
-const fn op(id: &'static str, manager: &'static str, title: &'static str, capability: &'static str, risk: &'static str, auth: AuthMode, reversible: bool, verification: &'static str, implemented: bool, note: &'static str) -> Operation {
+const fn op(
+    id: &'static str,
+    manager: &'static str,
+    title: &'static str,
+    capability: &'static str,
+    risk: &'static str,
+    auth: AuthMode,
+    reversible: bool,
+    verification: &'static str,
+    implemented: bool,
+    note: &'static str,
+) -> Operation {
     Operation { id, version: 1, manager, title, capability, risk, auth, reversible, verification, implemented, note }
 }
 
@@ -147,7 +158,10 @@ pub struct ActionDoc {
 pub enum Handler {
     /// `file` is relative to the repository root; `func` is the function name, optionally followed by a space and a note
     /// (for example `execute (arm "clear_scope")`). A test checks that the file really contains `fn <name>`.
-    Real { file: &'static str, func: &'static str },
+    Real {
+        file: &'static str,
+        func: &'static str,
+    },
     NotImplemented,
 }
 
@@ -225,12 +239,17 @@ pub fn discover(query: &str, limit: usize) -> Vec<&'static Operation> {
         .filter_map(|o| {
             let mut sc = 0;
             let title = o.title.to_lowercase();
-            if title.contains(&q) { sc += 6; }
+            if title.contains(&q) {
+                sc += 6;
+            }
             if let Some(d) = DOCS.iter().find(|d| d.id == o.id) {
                 for a in d.aliases {
                     let a = a.to_lowercase();
-                    if q.contains(&a) || a.contains(&q) { sc += 10; }
-                    else { sc += words.iter().filter(|w| a.contains(*w)).count() * 2; }
+                    if q.contains(&a) || a.contains(&q) {
+                        sc += 10;
+                    } else {
+                        sc += words.iter().filter(|w| a.contains(*w)).count() * 2;
+                    }
                 }
             }
             sc += words.iter().filter(|w| title.contains(*w)).count();
@@ -280,7 +299,9 @@ pub fn validate() -> Vec<String> {
                 Option::None => bad.push(format!("'{}' has no doc (aliases, examples, inputs, handler)", o.id)),
                 Some(d) if o.implemented && d.handler == Handler::NotImplemented => bad.push(format!("'{}' is marked implemented but has no execution handler (NotImplemented)", o.id)),
                 Some(d) if d.workflow.is_empty() => bad.push(format!("'{}' does not say how it is authorized", o.id)),
-                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => bad.push(format!("'{}' names a workflow step as its handler", o.id)),
+                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => {
+                    bad.push(format!("'{}' names a workflow step as its handler", o.id))
+                }
                 _ => {}
             }
         }
@@ -323,7 +344,9 @@ mod tests {
         assert_eq!(v, registry_version(), "the same build always gives the same version");
         // Redefining one operation must change it: hash the same text with one version bumped.
         let mut text = String::new();
-        for o in REGISTRY { text.push_str(&format!("{}|{}|{}|{}|{}|{};", o.id, if o.id == "harness.compression" { o.version + 1 } else { o.version }, o.risk, o.auth.name(), o.capability, o.implemented)); }
+        for o in REGISTRY {
+            text.push_str(&format!("{}|{}|{}|{}|{}|{};", o.id, if o.id == "harness.compression" { o.version + 1 } else { o.version }, o.risk, o.auth.name(), o.capability, o.implemented));
+        }
         assert_ne!(crate::checksum::sha256_hex(text.as_bytes())[..16].to_string(), v);
     }
     #[test]
