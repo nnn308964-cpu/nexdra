@@ -2,7 +2,7 @@
 //! portfolio. Everything is computed from stored objects by fixed rules, so every signal can say exactly why it fired. Time is a parameter
 //! (`now_ms`) so the rules are testable. There is no background process: `watch_tick` runs when a session, a command or a person asks.
 
-use crate::{Actor, Filter, Object, Scope, WsError, Workspace, MAX_SCAN};
+use crate::{Actor, Filter, Object, Scope, Workspace, WsError, MAX_SCAN};
 use nexdra_kernel::json::Value;
 use std::collections::BTreeMap;
 
@@ -20,7 +20,11 @@ pub struct Signal {
 }
 impl Signal {
     pub fn to_value(&self) -> Value {
-        Value::obj().with("code", Value::str(self.code)).with("severity", Value::str(self.severity)).with("message", Value::str(&self.message)).with("evidence", Value::Arr(self.evidence.iter().map(|e| Value::str(e)).collect()))
+        Value::obj()
+            .with("code", Value::str(self.code))
+            .with("severity", Value::str(self.severity))
+            .with("message", Value::str(&self.message))
+            .with("evidence", Value::Arr(self.evidence.iter().map(|e| Value::str(e)).collect()))
     }
 }
 fn rank(s: &str) -> u8 {
@@ -61,7 +65,11 @@ fn parse_date_ms(d: &str) -> Option<u64> {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + dd - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    if days < 0 { None } else { Some(days as u64 * DAY) }
+    if days < 0 {
+        None
+    } else {
+        Some(days as u64 * DAY)
+    }
 }
 
 impl Workspace {
@@ -83,7 +91,12 @@ impl Workspace {
     }
 
     fn open_conflicts(&self, project: Option<&str>) -> Result<Vec<Object>, WsError> {
-        Ok(self.list(&Filter { ty: Some("sync_conflict".into()), ..Default::default() }, &Scope::Workspace, None, 500).unwrap_or_default().into_iter().filter(|c| c.text("state") == "open" && project.map(|p| c.text("project") == p).unwrap_or(true)).collect())
+        Ok(self
+            .list(&Filter { ty: Some("sync_conflict".into()), ..Default::default() }, &Scope::Workspace, None, 500)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| c.text("state") == "open" && project.map(|p| c.text("project") == p).unwrap_or(true))
+            .collect())
     }
 
     /// Deterministic health for one project. A project that is on hold, completed or archived is not nagged about inactivity.
@@ -98,22 +111,45 @@ impl Workspace {
         let mut s: Vec<Signal> = vec![];
         let interval = p.fields.get("review_interval_days").and_then(|x| x.as_i64()).filter(|d| *d > 0).map(|d| d as u64).unwrap_or(DEFAULT_REVIEW_DAYS);
         if status == "active" && now_ms.saturating_sub(last) > interval * DAY {
-            s.push(Signal { code: "stale", severity: "attention", message: format!("no change for {} days; this project's review interval is {} days", now_ms.saturating_sub(last) / DAY, interval), evidence: vec![project.into()] });
+            s.push(Signal {
+                code: "stale",
+                severity: "attention",
+                message: format!("no change for {} days; this project's review interval is {} days", now_ms.saturating_sub(last) / DAY, interval),
+                evidence: vec![project.into()],
+            });
         }
         if matches!(status.as_str(), "active" | "planned") {
             if let Some(t) = p.fields.get("target_date").and_then(|x| x.as_str()).and_then(parse_date_ms) {
                 if now_ms > t + DAY {
-                    s.push(Signal { code: "past_target_date", severity: "risk", message: format!("the target date {} has passed and the project is still {}", p.text("target_date"), status), evidence: vec![project.into()] });
+                    s.push(Signal {
+                        code: "past_target_date",
+                        severity: "risk",
+                        message: format!("the target date {} has passed and the project is still {}", p.text("target_date"), status),
+                        evidence: vec![project.into()],
+                    });
                 }
             }
         }
-        let overdue: Vec<&Object> = objs.iter().filter(|o| o.ty == "milestone" && o.text("status") == "open" && o.fields.get("due").and_then(|x| x.as_str()).and_then(parse_date_ms).map(|t| now_ms > t + DAY).unwrap_or(false)).collect();
+        let overdue: Vec<&Object> = objs
+            .iter()
+            .filter(|o| o.ty == "milestone" && o.text("status") == "open" && o.fields.get("due").and_then(|x| x.as_str()).and_then(parse_date_ms).map(|t| now_ms > t + DAY).unwrap_or(false))
+            .collect();
         if !overdue.is_empty() {
-            s.push(Signal { code: "overdue_milestones", severity: "risk", message: format!("{} milestone(s) past their due date: {}", overdue.len(), overdue.iter().map(|o| o.name().to_string()).collect::<Vec<_>>().join(", ")), evidence: overdue.iter().map(|o| o.id.clone()).collect() });
+            s.push(Signal {
+                code: "overdue_milestones",
+                severity: "risk",
+                message: format!("{} milestone(s) past their due date: {}", overdue.len(), overdue.iter().map(|o| o.name().to_string()).collect::<Vec<_>>().join(", ")),
+                evidence: overdue.iter().map(|o| o.id.clone()).collect(),
+            });
         }
         let old_props: Vec<&Object> = objs.iter().filter(|o| o.ty == "decision" && o.text("status") == "proposed" && now_ms.saturating_sub(o.created_at) > 14 * DAY).collect();
         if !old_props.is_empty() {
-            s.push(Signal { code: "unresolved_decisions", severity: "attention", message: format!("{} decision(s) proposed more than 14 days ago and still open", old_props.len()), evidence: old_props.iter().map(|o| o.id.clone()).collect() });
+            s.push(Signal {
+                code: "unresolved_decisions",
+                severity: "attention",
+                message: format!("{} decision(s) proposed more than 14 days ago and still open", old_props.len()),
+                evidence: old_props.iter().map(|o| o.id.clone()).collect(),
+            });
         }
         // blocked: depends on something that is not finished yet
         let mut blocked = vec![];
@@ -135,13 +171,22 @@ impl Workspace {
         if !blocked.is_empty() {
             s.push(Signal { code: "blocked_items", severity: "attention", message: format!("{} item(s) wait on something unfinished", blocked.len()), evidence: blocked });
         }
-        let bad_files: Vec<String> = objs.iter().filter(|o| o.ty == "file_asset" && o.text("state") == "active").filter_map(|o| self.check_asset(&o.id, &Scope::Workspace).ok().filter(|c| !c.ok).map(|_| o.id.clone())).collect();
+        let bad_files: Vec<String> = objs
+            .iter()
+            .filter(|o| o.ty == "file_asset" && o.text("state") == "active")
+            .filter_map(|o| self.check_asset(&o.id, &Scope::Workspace).ok().filter(|c| !c.ok).map(|_| o.id.clone()))
+            .collect();
         if !bad_files.is_empty() {
             s.push(Signal { code: "files_unavailable", severity: "attention", message: format!("{} file(s) are unavailable, changed or damaged", bad_files.len()), evidence: bad_files });
         }
         let conflicts = self.open_conflicts(Some(project))?;
         if !conflicts.is_empty() {
-            s.push(Signal { code: "sync_conflicts", severity: "attention", message: format!("{} unresolved sync conflict(s)", conflicts.len()), evidence: conflicts.iter().map(|c| c.id.clone()).collect() });
+            s.push(Signal {
+                code: "sync_conflicts",
+                severity: "attention",
+                message: format!("{} unresolved sync conflict(s)", conflicts.len()),
+                evidence: conflicts.iter().map(|c| c.id.clone()).collect(),
+            });
         }
         s.sort_by(|a, b| rank(b.severity).cmp(&rank(a.severity)).then(a.code.cmp(b.code)));
         let level = match s.iter().map(|x| rank(x.severity)).max() {
@@ -154,7 +199,11 @@ impl Workspace {
 
     pub fn health_value(&self, project: &str, now_ms: u64) -> Result<Value, WsError> {
         let h = self.health(project, now_ms)?;
-        Ok(Value::obj().with("project_id", Value::str(&h.project_id)).with("level", Value::str(h.level)).with("last_activity", Value::Num(h.last_activity as f64)).with("signals", Value::Arr(h.signals.iter().map(|x| x.to_value()).collect())))
+        Ok(Value::obj()
+            .with("project_id", Value::str(&h.project_id))
+            .with("level", Value::str(h.level))
+            .with("last_activity", Value::Num(h.last_activity as f64))
+            .with("signals", Value::Arr(h.signals.iter().map(|x| x.to_value()).collect())))
     }
 
     fn projects(&self, include_archived: bool) -> Result<Vec<Object>, WsError> {
@@ -183,7 +232,17 @@ impl Workspace {
             for o in self.project_objects(&p.id)? {
                 *counts.entry(o.ty).or_default() += 1;
             }
-            rows.push(Value::obj().with("id", Value::str(&p.id)).with("name", Value::str(p.name())).with("status", Value::str(p.text("status"))).with("priority", Value::str(p.text("priority"))).with("health", Value::str(h.level)).with("signals", Value::Num(h.signals.len() as f64)).with("last_activity", Value::Num(h.last_activity as f64)).with("objects", Value::Obj(counts.into_iter().map(|(k, v)| (k, Value::Num(v as f64))).collect())));
+            rows.push(
+                Value::obj()
+                    .with("id", Value::str(&p.id))
+                    .with("name", Value::str(p.name()))
+                    .with("status", Value::str(p.text("status")))
+                    .with("priority", Value::str(p.text("priority")))
+                    .with("health", Value::str(h.level))
+                    .with("signals", Value::Num(h.signals.len() as f64))
+                    .with("last_activity", Value::Num(h.last_activity as f64))
+                    .with("objects", Value::Obj(counts.into_iter().map(|(k, v)| (k, Value::Num(v as f64))).collect())),
+            );
         }
         Ok(rows)
     }
@@ -198,7 +257,14 @@ impl Workspace {
         }
         let new = self.inbox_list(true, None, 1000)?;
         if !new.is_empty() {
-            items.push((1, Value::obj().with("code", Value::str("inbox")).with("severity", Value::str("attention")).with("message", Value::str(&format!("{} Inbox item(s) wait to be sorted", new.len()))).with("evidence", Value::Arr(new.iter().take(20).map(|o| Value::str(&o.id)).collect()))));
+            items.push((
+                1,
+                Value::obj()
+                    .with("code", Value::str("inbox"))
+                    .with("severity", Value::str("attention"))
+                    .with("message", Value::str(&format!("{} Inbox item(s) wait to be sorted", new.len())))
+                    .with("evidence", Value::Arr(new.iter().take(20).map(|o| Value::str(&o.id)).collect())),
+            ));
         }
         items.sort_by(|a, b| b.0.cmp(&a.0));
         Ok(items.into_iter().map(|x| x.1).take(limit).collect())
@@ -211,7 +277,12 @@ impl Workspace {
         let objs = self.project_objects(project)?;
         let interval = p.fields.get("review_interval_days").and_then(|x| x.as_i64()).filter(|d| *d > 0).map(|d| d as u64).unwrap_or(DEFAULT_REVIEW_DAYS);
         let entry = |o: &Object| {
-            let mut v = Value::obj().with("source", Value::str(&o.id)).with("type", Value::str(&o.ty)).with("title", Value::str(o.name())).with("updated_at", Value::Num(o.updated_at as f64)).with("provenance", Value::str(&o.label));
+            let mut v = Value::obj()
+                .with("source", Value::str(&o.id))
+                .with("type", Value::str(&o.ty))
+                .with("title", Value::str(o.name()))
+                .with("updated_at", Value::Num(o.updated_at as f64))
+                .with("provenance", Value::str(&o.label));
             if matches!(o.label.as_str(), "proposed" | "inferred") {
                 v = v.with("unconfirmed", Value::Bool(true));
             }
@@ -260,16 +331,60 @@ impl Workspace {
         let h = self.health(project, now_ms)?;
         let mut objs = self.project_objects(project)?;
         objs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id)));
-        let steps: Vec<Value> = h.signals.iter().map(|s| Value::obj().with("next", Value::str(match s.code { "overdue_milestones" => "review the overdue milestones: finish, move the date, or mark missed", "unresolved_decisions" => "decide, or reject, the open proposals", "blocked_items" => "look at what the blocked items wait on", "files_unavailable" => "check the unavailable files (grant, restore or remove them)", "sync_conflicts" => "resolve the sync conflicts", "stale" => "review the project: is it still active?", _ => "check the target date" })).with("because", Value::str(&s.message))).collect();
-        Ok(Value::obj().with("project_id", Value::str(project)).with("last_activity", Value::Num(h.last_activity as f64)).with("last_changed", Value::Arr(objs.iter().filter(|o| o.ty != "folder").take(5).map(|o| Value::obj().with("id", Value::str(&o.id)).with("title", Value::str(o.name())).with("type", Value::str(&o.ty)).with("updated_at", Value::Num(o.updated_at as f64))).collect())).with("next_steps", Value::Arr(steps)))
+        let steps: Vec<Value> = h
+            .signals
+            .iter()
+            .map(|s| {
+                Value::obj()
+                    .with(
+                        "next",
+                        Value::str(match s.code {
+                            "overdue_milestones" => "review the overdue milestones: finish, move the date, or mark missed",
+                            "unresolved_decisions" => "decide, or reject, the open proposals",
+                            "blocked_items" => "look at what the blocked items wait on",
+                            "files_unavailable" => "check the unavailable files (grant, restore or remove them)",
+                            "sync_conflicts" => "resolve the sync conflicts",
+                            "stale" => "review the project: is it still active?",
+                            _ => "check the target date",
+                        }),
+                    )
+                    .with("because", Value::str(&s.message))
+            })
+            .collect();
+        Ok(Value::obj()
+            .with("project_id", Value::str(project))
+            .with("last_activity", Value::Num(h.last_activity as f64))
+            .with(
+                "last_changed",
+                Value::Arr(
+                    objs.iter()
+                        .filter(|o| o.ty != "folder")
+                        .take(5)
+                        .map(|o| Value::obj().with("id", Value::str(&o.id)).with("title", Value::str(o.name())).with("type", Value::str(&o.ty)).with("updated_at", Value::Num(o.updated_at as f64)))
+                        .collect(),
+                ),
+            )
+            .with("next_steps", Value::Arr(steps)))
     }
 
     /// A handover: the context package plus a readable summary a new owner (or agent) can start from.
     pub fn handover(&self, project: &str, now_ms: u64) -> Result<(Value, String), WsError> {
         let pkg = self.context_package(project, now_ms)?;
         let p = pkg.get("project").cloned().unwrap_or(Value::Null);
-        let mut t = format!("# Handover: {}\n\nPurpose: {}\nStatus: {}\nHealth: {}\n\n", p.get("name").and_then(|x| x.as_str()).unwrap_or(""), p.get("purpose").and_then(|x| x.as_str()).unwrap_or(""), p.get("status").and_then(|x| x.as_str()).unwrap_or(""), pkg.get("health").and_then(|x| x.as_str()).unwrap_or(""));
-        for (k, title) in [("signals", "Needs attention"), ("accepted_decisions", "Accepted decisions"), ("open_decisions", "Open decisions"), ("open_milestones", "Open milestones"), ("recently_changed", "Recently changed")] {
+        let mut t = format!(
+            "# Handover: {}\n\nPurpose: {}\nStatus: {}\nHealth: {}\n\n",
+            p.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+            p.get("purpose").and_then(|x| x.as_str()).unwrap_or(""),
+            p.get("status").and_then(|x| x.as_str()).unwrap_or(""),
+            pkg.get("health").and_then(|x| x.as_str()).unwrap_or("")
+        );
+        for (k, title) in [
+            ("signals", "Needs attention"),
+            ("accepted_decisions", "Accepted decisions"),
+            ("open_decisions", "Open decisions"),
+            ("open_milestones", "Open milestones"),
+            ("recently_changed", "Recently changed"),
+        ] {
             let items = pkg.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
             if items.is_empty() {
                 continue;
@@ -293,6 +408,10 @@ impl Workspace {
         let att = self.attention(now_ms, 100)?;
         let ev = self.event(actor, "watch_tick", &[], "committed", Value::obj().with("attention_items", Value::Num(att.len() as f64)).with("inbox_filed_by_rules", Value::Num(filed as f64)));
         self.commit(vec![ev])?;
-        Ok(Value::obj().with("ran_at", Value::Num(now_ms as f64)).with("attention_items", Value::Num(att.len() as f64)).with("inbox_filed_by_rules", Value::Num(filed as f64)).with("runs", Value::str("only when asked (session start, command or person); there is no background process")))
+        Ok(Value::obj()
+            .with("ran_at", Value::Num(now_ms as f64))
+            .with("attention_items", Value::Num(att.len() as f64))
+            .with("inbox_filed_by_rules", Value::Num(filed as f64))
+            .with("runs", Value::str("only when asked (session start, command or person); there is no background process")))
     }
 }

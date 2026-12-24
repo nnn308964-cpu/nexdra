@@ -15,7 +15,19 @@ fn base(tag: &str) -> std::path::PathBuf {
 fn filled(b: &std::path::Path) -> (Workspace, String, String, String) {
     let w = Workspace::create(&b.join("ws"), "Main", "laptop", "linux").unwrap();
     let p = w.create_project(NewProject { actor: &user(), name: "Alpha", purpose: "p", design: None, label: Label::UserConfirmed, op_key: None, allow_same_name: false }).unwrap().id;
-    let n = w.create_object(NewObject { actor: &user(), ty: "note", project_id: Some(&p), fields: Value::obj().with("title", Value::str("kept")), tags: vec!["t".into()], label: Label::UserConfirmed, source: "t", op_key: None }).unwrap().id;
+    let n = w
+        .create_object(NewObject {
+            actor: &user(),
+            ty: "note",
+            project_id: Some(&p),
+            fields: Value::obj().with("title", Value::str("kept")),
+            tags: vec!["t".into()],
+            label: Label::UserConfirmed,
+            source: "t",
+            op_key: None,
+        })
+        .unwrap()
+        .id;
     let f = w.create_content(&user(), &p, None, "a.txt", b"v1", None).unwrap().id;
     w.replace_content(&user(), &f, b"v2", None, &WS).unwrap();
     w.link(&user(), &n, "references", &f, &WS).unwrap();

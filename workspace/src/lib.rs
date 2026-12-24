@@ -5,16 +5,16 @@
 //! step fails nothing is claimed and nothing is half-written. The AI proposes; this layer validates and commits.
 //! Not in this crate yet (see docs/WORKSPACE_OS_AUDIT.md): storage providers, search wiring, context packages, watcher, sync, backup, UI.
 
-pub mod resolver;
-pub mod schema;
 pub mod backup;
 pub mod discover;
 pub mod insight;
 pub mod mode;
+pub mod net;
 pub mod plan;
+pub mod resolver;
+pub mod schema;
 pub mod storage;
 pub mod sync;
-pub mod net;
 pub mod tool;
 mod tool_ext;
 
@@ -371,7 +371,11 @@ impl Workspace {
         std::fs::create_dir_all(dir).map_err(|e| WsError::Storage(e.to_string()))?;
         let engine = Engine::open_shared(&dir.join("engine"), EngineConfig::default())?;
         let id = existing.map(String::from).unwrap_or_else(|| rid("ws"));
-        engine.put(NewRecord::new(NS_META, "wsmeta", SRC, Value::obj().with("workspace_id", Value::str(&id)).with("name", Value::str(name)).with("created_at", Value::Num(now() as f64))).id("workspace").expect(0))?;
+        engine.put(
+            NewRecord::new(NS_META, "wsmeta", SRC, Value::obj().with("workspace_id", Value::str(&id)).with("name", Value::str(name)).with("created_at", Value::Num(now() as f64)))
+                .id("workspace")
+                .expect(0),
+        )?;
         let w = Workspace { engine, dir: dir.to_path_buf(), id, name: name.into(), device_id: String::new(), seq: Mutex::new(0) };
         let device_id = w.register_device(device_label, platform)?;
         Ok(Workspace { device_id, ..w })
@@ -397,7 +401,15 @@ impl Workspace {
 
     fn register_device(&self, label: &str, platform: &str) -> Result<String, WsError> {
         let id = rid("dev");
-        self.engine.put(NewRecord::new(NS_META, "device", SRC, Value::obj().with("device_id", Value::str(&id)).with("label", Value::str(label)).with("platform", Value::str(platform)).with("registered_at", Value::Num(now() as f64))).id(&id))?;
+        self.engine.put(
+            NewRecord::new(
+                NS_META,
+                "device",
+                SRC,
+                Value::obj().with("device_id", Value::str(&id)).with("label", Value::str(label)).with("platform", Value::str(platform)).with("registered_at", Value::Num(now() as f64)),
+            )
+            .id(&id),
+        )?;
         std::fs::write(self.dir.join("device.id"), format!("{}\n", id)).map_err(|e| WsError::Storage(e.to_string()))?;
         Ok(id)
     }
@@ -433,7 +445,22 @@ impl Workspace {
                 }
             }
             let (ns, k) = if r.delete { ("-".to_string(), kind.clone()) } else { (r.ns.clone(), kind.clone()) };
-            extra.push(NewRecord::new(&format!("{}:{}", NS_CHG, self.device_id), "chg", SRC, Value::obj().with("device", Value::str(&self.device_id)).with("seq", Value::Num(n as f64)).with("rid", Value::str(&id)).with("ns", Value::str(&ns)).with("kind", Value::str(&k)).with("tomb", Value::Bool(r.delete)).with("at", Value::Num(now() as f64))).id(&chg_id(&self.device_id, n)));
+            extra.push(
+                NewRecord::new(
+                    &format!("{}:{}", NS_CHG, self.device_id),
+                    "chg",
+                    SRC,
+                    Value::obj()
+                        .with("device", Value::str(&self.device_id))
+                        .with("seq", Value::Num(n as f64))
+                        .with("rid", Value::str(&id))
+                        .with("ns", Value::str(&ns))
+                        .with("kind", Value::str(&k))
+                        .with("tomb", Value::Bool(r.delete))
+                        .with("at", Value::Num(now() as f64)),
+                )
+                .id(&chg_id(&self.device_id, n)),
+            );
         }
         if n != *seq {
             extra.push(NewRecord::new(NS_META, "seq", SRC, Value::obj().with("seq", Value::Num(n as f64))).id(&format!("seq:{}", self.device_id)));
@@ -534,7 +561,13 @@ impl Workspace {
 
     /// The audit trail, newest first. Events are append-only records; nothing here edits them.
     pub fn events(&self, object_id: Option<&str>, limit: usize) -> Result<Vec<Value>, WsError> {
-        let mut v: Vec<Value> = self.engine.in_namespace(NS_EVENT, None, MAX_SCAN)?.into_iter().map(|r| r.body.with("event_id", Value::str(&r.id))).filter(|b| object_id.map(|o| b.get("object_ids").and_then(|a| a.as_array()).map(|a| a.iter().any(|x| x.as_str() == Some(o))).unwrap_or(false)).unwrap_or(true)).collect();
+        let mut v: Vec<Value> = self
+            .engine
+            .in_namespace(NS_EVENT, None, MAX_SCAN)?
+            .into_iter()
+            .map(|r| r.body.with("event_id", Value::str(&r.id)))
+            .filter(|b| object_id.map(|o| b.get("object_ids").and_then(|a| a.as_array()).map(|a| a.iter().any(|x| x.as_str() == Some(o))).unwrap_or(false)).unwrap_or(true))
+            .collect();
         v.sort_by_key(|b| std::cmp::Reverse(b.get("at").and_then(|x| x.as_i64()).unwrap_or(0)));
         v.truncate(limit);
         Ok(v)
@@ -545,10 +578,18 @@ impl Workspace {
     }
     fn replay(&self, key: Option<&str>) -> Result<Option<Done>, WsError> {
         let Some(k) = key else { return Ok(None) };
-        Ok(self.engine.get(&Self::op_record_id(k))?.map(|r| Done { id: r.body.get("result_id").and_then(|x| x.as_str()).unwrap_or("").to_string(), ver: r.body.get("ver").and_then(|x| x.as_i64()).unwrap_or(0) as u64, replayed: true }))
+        Ok(self.engine.get(&Self::op_record_id(k))?.map(|r| Done {
+            id: r.body.get("result_id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            ver: r.body.get("ver").and_then(|x| x.as_i64()).unwrap_or(0) as u64,
+            replayed: true,
+        }))
     }
     fn op_record(&self, key: Option<&str>, id: &str, ver: u64) -> Option<NewRecord> {
-        key.map(|k| NewRecord::new(NS_OP, "op", SRC, Value::obj().with("result_id", Value::str(id)).with("ver", Value::Num(ver as f64)).with("at", Value::Num(now() as f64))).id(&Self::op_record_id(k)).expect(0))
+        key.map(|k| {
+            NewRecord::new(NS_OP, "op", SRC, Value::obj().with("result_id", Value::str(id)).with("ver", Value::Num(ver as f64)).with("at", Value::Num(now() as f64)))
+                .id(&Self::op_record_id(k))
+                .expect(0)
+        })
     }
 
     // ---- objects -------------------------------------------------------------------------------------------------------------------
@@ -781,7 +822,8 @@ impl Workspace {
         }
         let id = graph::rel_id(from, rel, to);
         let ev = self.event(actor, "link", &[from, to], "committed", Value::obj().with("relation", Value::str(rel)));
-        let rec = NewRecord::new(NS_REL, "rel", &actor.id, Value::obj().with("from", Value::str(from)).with("to", Value::str(to)).with("type", Value::str(rel)).with("confidence", Value::Num(1.0))).id(&id);
+        let rec =
+            NewRecord::new(NS_REL, "rel", &actor.id, Value::obj().with("from", Value::str(from)).with("to", Value::str(to)).with("type", Value::str(rel)).with("confidence", Value::Num(1.0))).id(&id);
         self.commit(vec![rec, ev])?;
         let seen = graph::neighbors(&self.engine.catalog(), from, Dir::Out, &[rel.to_string()], 0.0, 1000).map_err(WsError::Storage)?;
         if !seen.iter().any(|e| e.to == to) {
@@ -930,7 +972,8 @@ impl Workspace {
             let mut folder_ids: Vec<(String, String)> = vec![];
             for f in &d.folders {
                 let fid = rid("fld");
-                batch.push(self.object_record(&fid, "folder", Some(&pid), &Value::obj().with("name", Value::str(&f.name)), &[], Label::Proposed.max_for(p.actor), &p.actor.id, p.actor, None).expect(0));
+                batch
+                    .push(self.object_record(&fid, "folder", Some(&pid), &Value::obj().with("name", Value::str(&f.name)), &[], Label::Proposed.max_for(p.actor), &p.actor.id, p.actor, None).expect(0));
                 folder_ids.push((f.name.clone(), fid.clone()));
                 ids.push(fid);
             }
@@ -940,11 +983,32 @@ impl Workspace {
                     Some(pn) => folder_ids.iter().find(|(n, _)| n == pn).unwrap().1.clone(),
                     None => pid.clone(),
                 };
-                batch.push(NewRecord::new(NS_REL, "rel", &p.actor.id, Value::obj().with("from", Value::str(&parent)).with("to", Value::str(fid)).with("type", Value::str("contains")).with("confidence", Value::Num(1.0))).id(&graph::rel_id(&parent, "contains", fid)));
+                batch.push(
+                    NewRecord::new(
+                        NS_REL,
+                        "rel",
+                        &p.actor.id,
+                        Value::obj().with("from", Value::str(&parent)).with("to", Value::str(fid)).with("type", Value::str("contains")).with("confidence", Value::Num(1.0)),
+                    )
+                    .id(&graph::rel_id(&parent, "contains", fid)),
+                );
             }
             for (title, content) in &d.notes {
                 let nid = rid("note");
-                batch.push(self.object_record(&nid, "note", Some(&pid), &Value::obj().with("title", Value::str(title)).with("content", Value::str(content)), &[], Label::Proposed.max_for(p.actor), &p.actor.id, p.actor, None).expect(0));
+                batch.push(
+                    self.object_record(
+                        &nid,
+                        "note",
+                        Some(&pid),
+                        &Value::obj().with("title", Value::str(title)).with("content", Value::str(content)),
+                        &[],
+                        Label::Proposed.max_for(p.actor),
+                        &p.actor.id,
+                        p.actor,
+                        None,
+                    )
+                    .expect(0),
+                );
                 ids.push(nid);
             }
             created += d.folders.len() + d.notes.len();
@@ -952,7 +1016,10 @@ impl Workspace {
                 .with("project_id", Value::str(&pid))
                 .with("complexity", Value::str(d.complexity.name()))
                 .with("rationale", Value::str(&d.rationale))
-                .with("folders", Value::Arr(d.folders.iter().map(|f| Value::obj().with("name", Value::str(&f.name)).with("parent", f.parent.as_ref().map(|x| Value::str(x)).unwrap_or(Value::Null))).collect()))
+                .with(
+                    "folders",
+                    Value::Arr(d.folders.iter().map(|f| Value::obj().with("name", Value::str(&f.name)).with("parent", f.parent.as_ref().map(|x| Value::str(x)).unwrap_or(Value::Null))).collect()),
+                )
                 .with("types_used", Value::Arr(d.types_used.iter().map(|t| Value::str(t)).collect()))
                 .with("version", Value::Num(1.0))
                 .with("provenance", Value::obj().with("label", Value::str(p.label.name())).with("author", Value::str(&p.actor.id)));
