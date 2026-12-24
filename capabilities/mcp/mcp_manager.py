@@ -230,6 +230,35 @@ def suggest(task, limit=5):
     return out
 
 
+REGISTRY_URL = os.environ.get("NEXDRA_MCP_REGISTRY_URL", "https://registry.modelcontextprotocol.io")
+
+
+def registry_lookup(query, limit=5):
+    """Asks the official MCP Registry which published servers match a name. Only the search word is sent. What comes back is a CANDIDATE list for the
+    person to review (publisher, repository, how it is reached): nothing is installed or trusted from it, and no command is built from it here.
+    Returns {"reachable": bool, ...}; when the registry cannot be reached nothing is said about whether a server exists."""
+    import urllib.parse
+    check_url(REGISTRY_URL)
+    url = "%s/v0/servers?%s" % (REGISTRY_URL.rstrip("/"), urllib.parse.urlencode({"search": query, "limit": int(limit)}))
+    try:
+        import mcp_adapter  # same directory: its redirect refusal
+        opener = urllib.request.build_opener(mcp_adapter._NoRedirect)
+        with opener.open(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=20) as r:
+            data = json.loads(r.read(2_000_000))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return {"reachable": False, "why": str(getattr(e, "reason", e))[:200]}
+    out = []
+    for item in data.get("servers", []):
+        s = item.get("server", item)
+        out.append({"name": s.get("name"), "description": (s.get("description") or "")[:200], "version": s.get("version"),
+                    "repository": (s.get("repository") or {}).get("url"),
+                    "remotes": [{"type": r.get("type"), "url": r.get("url")} for r in s.get("remotes", [])],
+                    "packages": [{"registry": p.get("registryType") or p.get("registry_type"), "identifier": p.get("identifier"), "version": p.get("version")} for p in s.get("packages", [])]})
+    return {"reachable": True, "source": REGISTRY_URL, "candidates": out,
+            "status": "candidate (listed in the official registry, not reviewed by Nexdra or the person)" if out else "adapter-required (the registry lists nothing under this name)",
+            "note": "Review the publisher and repository before installing. Only the person decides to install; for a remote candidate use add-url."}
+
+
 TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "targets.json")
 
 
@@ -260,9 +289,10 @@ def targets(query="", category=None, first_wave=False, limit=10):
     out = []
     for _, _, _, t in rows[:limit]:
         cid = t.get("catalog_id") if t.get("catalog_id") in have else None
-        out.append({"name": t["name"], "category": t["category"], "status": t.get("status", "unverified"), "first_wave_rank": t.get("first_wave_rank"),
+        ver = data.get("verifications", {}).get(t["slug"])
+        out.append({"name": t["name"], "category": t["category"], "status": ver["status"] if ver else t.get("status", "unverified"), "verification": ver, "first_wave_rank": t.get("first_wave_rank"),
                     "installable": bool(cid), "catalog_id": cid,
-                    "next_step": "install it from the catalogue (id %s)" % cid if cid else "no configured server yet: find an implementation in the official MCP Registry or a reviewed catalogue and check it before use; if none exists it needs an adapter"})
+                    "next_step": ("install it from the catalogue (id %s)" % cid + ("" if ver else "; it has not been tested against the real server yet")) if cid else "no configured server yet: find an implementation in the official MCP Registry or a reviewed catalogue and check it before use; if none exists it needs an adapter"})
     return {"total_targets": len(data["targets"]), "matches": len(rows), "shown": len(out), "results": out, "note": data["note"]}
 
 
@@ -395,7 +425,7 @@ def check_url(url):
         raise ManagerError("plain http to another machine would send the token unprotected; use https")
 
 
-def add_url(server_id, url, bearer_env=None, perms=None, cfg=None):
+def add_url(server_id, url, bearer_env=None, perms=None, cfg=None, oauth=False):
     """Configures an MCP server reached over HTTP. Nothing is contacted: the first run asks to authorise starting it.
     The token itself is never written anywhere: only the NAME of the environment variable that holds it."""
     if not ID_RE.match(server_id or ""):
@@ -407,16 +437,20 @@ def add_url(server_id, url, bearer_env=None, perms=None, cfg=None):
         raise ManagerError("unknown permission categories: " + ", ".join(unknown))
     if bearer_env is not None and not ENV_RE.match(bearer_env):
         raise ManagerError("environment variable names must look like MY_TOKEN: " + bearer_env)
+    if oauth and bearer_env:
+        raise ManagerError("a server signs in either with OAuth or with a token variable, not both")
     if server_id in installed_ids(cfg):
         raise ManagerError("'%s' is already installed (remove it first to change it)" % server_id)
     mcp = {"url": url, "permissions": perms}
     if bearer_env:
         mcp["bearer_env"] = bearer_env
+    if oauth:
+        mcp["oauth"] = True
     manifest = {"module_id": server_id, "name": server_id, "description": "MCP server at " + url, "version": "1.0.0", "type": "mcp", "runtime": "python",
                 "contract_version": "1", "entrypoint": "unused.py", "permissions": perms, "mcp": mcp}
     d = os.path.join(ext_dir(cfg), server_id)
     _write_json(os.path.join(d, "extension.json"), manifest)
-    return {"installed": server_id, "dir": d, "url": url, "permissions": perms, "bearer_env": bearer_env,
+    return {"installed": server_id, "dir": d, "url": url, "permissions": perms, "bearer_env": bearer_env, "oauth": bool(oauth),
             "missing_env": [bearer_env] if bearer_env and not os.environ.get(bearer_env) else [],
             "caution": "Every tool of this server is treated as needing: " + ", ".join(perms) + ". The server's own claims about its tools are not trusted."}
 
@@ -442,6 +476,12 @@ def remove(ext_id, cfg=None):
     if not ID_RE.match(ext_id) or os.path.dirname(target) != root or not os.path.isdir(target):
         raise ManagerError("no installed extension '%s'" % ext_id)
     shutil.rmtree(target)
+    # a removed server leaves no sign-in behind
+    for kind in ("token", "pending"):
+        try:
+            os.remove(os.path.join(os.path.dirname(root), "oauth", "%s.%s.json" % (ext_id, kind)))
+        except OSError:
+            pass
     return {"removed": ext_id}
 
 
@@ -665,6 +705,9 @@ def main(argv):
                 if rest[i] in ("--category", "--limit") and i + 1 < len(rest):
                     opts[rest[i][2:]] = rest[i + 1]
                     i += 2
+                elif rest[i] == "--registry":
+                    opts["registry"] = True
+                    i += 1
                 elif rest[i] == "--first-wave":
                     opts["first"] = True
                     i += 1
@@ -672,6 +715,10 @@ def main(argv):
                     words.append(rest[i])
                     i += 1
             res = targets(" ".join(words), opts.get("category"), bool(opts.get("first")), opts.get("limit", 10))
+            if opts.get("registry"):
+                # the best match's name goes to the official registry: what exists is asked, not assumed
+                top = res["results"][0]["name"] if res["results"] else " ".join(words)
+                res["registry"] = dict(registry_lookup(top), asked_about=top)
         elif cmd == "add":
             params, ids, i = {}, [], 0
             while i < len(rest):
@@ -686,9 +733,11 @@ def main(argv):
                 raise ManagerError("usage: add <id> [--param k=v]")
             res = add(ids[0], params)
         elif cmd == "add-url":
-            pos, bearer, perms, i = [], None, [], 0
+            pos, bearer, perms, i, oauth = [], None, [], 0, False
             while i < len(rest):
-                if rest[i] == "--bearer-env" and i + 1 < len(rest):
+                if rest[i] == "--oauth":
+                    oauth, i = True, i + 1
+                elif rest[i] == "--bearer-env" and i + 1 < len(rest):
                     bearer, i = rest[i + 1], i + 2
                 elif rest[i] == "--perm" and i + 1 < len(rest):
                     perms.append(rest[i + 1])
@@ -697,8 +746,8 @@ def main(argv):
                     pos.append(rest[i])
                     i += 1
             if len(pos) != 2:
-                raise ManagerError("usage: add-url <id> <https://...> [--bearer-env NAME] [--perm CATEGORY ...]")
-            res = add_url(pos[0], pos[1], bearer, perms or None)
+                raise ManagerError("usage: add-url <id> <https://...> [--bearer-env NAME | --oauth] [--perm CATEGORY ...]")
+            res = add_url(pos[0], pos[1], bearer, perms or None, oauth=oauth)
         elif cmd == "fetch-catalog":
             opts = {}
             pos = []

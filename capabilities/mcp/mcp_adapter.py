@@ -131,13 +131,23 @@ class HttpMcpClient:
                                  "clientInfo": {"name": "nexdra", "version": "0.1"}})
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, want=None)
 
+    def _token(self):
+        """The bearer token for this request. A callable (OAuth sign-in) is asked every time, so a renewed token is picked up."""
+        if callable(self.bearer):
+            try:
+                return self.bearer()
+            except Exception as e:
+                raise McpError("the sign-in cannot be used: %s" % e)
+        return self.bearer
+
     def _post(self, msg, want):
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if self.session:
             headers["Mcp-Session-Id"] = self.session
             headers["MCP-Protocol-Version"] = PROTOCOL
-        if self.bearer:
-            headers["Authorization"] = "Bearer " + self.bearer
+        tok = self._token()
+        if tok:
+            headers["Authorization"] = "Bearer " + tok
         req = urllib.request.Request(self.url, data=json.dumps(msg, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST")
         try:
             resp = self.opener.open(req, timeout=TIMEOUT)
@@ -203,7 +213,7 @@ class HttpMcpClient:
         if not self.session:
             return
         try:
-            req = urllib.request.Request(self.url, headers={"Mcp-Session-Id": self.session, **({"Authorization": "Bearer " + self.bearer} if self.bearer else {})}, method="DELETE")
+            req = urllib.request.Request(self.url, headers={"Mcp-Session-Id": self.session, **({"Authorization": "Bearer " + self._token()} if self.bearer else {})}, method="DELETE")
             self.opener.open(req, timeout=3).close()
         except Exception:
             pass
@@ -212,13 +222,19 @@ class HttpMcpClient:
 def main():
     args = sys.argv[1:]
     if "--id" not in args or ("--" not in args and "--url" not in args):
-        sys.stderr.write("usage: mcp_adapter.py --id <id> -- <command> [args]   or   --id <id> --url <https://...> [--bearer-env NAME]\n")
+        sys.stderr.write("usage: mcp_adapter.py --id <id> -- <command> [args]   or   --id <id> --url <https://...> [--bearer-env NAME | --oauth-dir DIR --oauth-id ID]\n")
         return 2
     mid = args[args.index("--id") + 1]
     url = args[args.index("--url") + 1] if "--url" in args else None
     argv = args[args.index("--") + 1:] if "--" in args else []
     bearer_name = args[args.index("--bearer-env") + 1] if "--bearer-env" in args else None
     bearer = os.environ.get(bearer_name) if bearer_name else None
+    if "--oauth-dir" in args and "--oauth-id" in args:
+        # OAuth sign-in: the token comes from the 0600 file the sign-in wrote (renewed when it is about to expire); never from an argument or the environment
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import mcp_oauth
+        o_dir, o_id = args[args.index("--oauth-dir") + 1], args[args.index("--oauth-id") + 1]
+        bearer = lambda: mcp_oauth.token(o_dir, o_id)
     if bearer_name and not bearer:
         sys.stderr.write("the environment variable %s (the server's bearer token) is not set\n" % bearer_name)
         return 2

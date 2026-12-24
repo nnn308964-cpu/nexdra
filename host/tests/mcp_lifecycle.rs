@@ -32,6 +32,21 @@ impl Mock {
         Mock { child, port: line.trim().parse().unwrap() }
     }
 }
+impl Mock {
+    fn start_oauth(dir: &std::path::Path, expires_in: u32) -> Mock {
+        use std::io::BufRead;
+        let mut child = std::process::Command::new(nexdra_kernel::pyfind::find_python(None))
+            .arg(repo().join("capabilities/extensions/tests/fixtures/mockoauth/server.py"))
+            .arg(dir.join("oauth.log"))
+            .arg(expires_in.to_string())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+        Mock { child, port: line.trim().parse().unwrap() }
+    }
+}
 impl Drop for Mock {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -65,6 +80,10 @@ struct Rig {
 }
 
 fn rig(tag: &str, token_env: &str) -> Rig {
+    rig_with(tag, token_env, None)
+}
+
+fn rig_with(tag: &str, token_env: &str, oauth_expires: Option<u32>) -> Rig {
     let base = std::env::temp_dir().join(format!("nexdra-mcplc-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (cfg, state, work) = (base.join("config"), base.join("state"), base.join("work"));
@@ -72,7 +91,10 @@ fn rig(tag: &str, token_env: &str) -> Rig {
         std::fs::create_dir_all(d).unwrap();
     }
     let work = std::fs::canonicalize(&work).unwrap();
-    let mock = Mock::start(&base, "paged");
+    let mock = match oauth_expires {
+        Some(e) => Mock::start_oauth(&base, e),
+        None => Mock::start(&base, "paged"),
+    };
     std::env::set_var(token_env, "secret-token");
     let gov = Arc::new(McpGovernance::new(&state, &work.display().to_string(), "sess-1"));
     let bus = Arc::new(EventBus::new());
@@ -307,4 +329,159 @@ fn the_500_targets_are_searchable_and_only_configured_ones_are_called_installabl
     assert!(ts.iter().all(|t| t.get("command").is_none() && t.get("url").is_none() && t.get("status").and_then(|s| s.as_str()) == Some("unverified")));
     let cats: std::collections::BTreeSet<&str> = ts.iter().filter_map(|t| t.get("category").and_then(|c| c.as_str())).collect();
     assert_eq!(cats.len(), 20);
+}
+
+#[test]
+fn emergency_lockdown_revokes_every_allowance_for_good_and_a_denial_can_be_lifted_in_chat_with_the_result_reread() {
+    let r = rig("lockdown", "NEXDRA_LC_TOKEN_9");
+    r.ctl.install(&obj(&[("server", s("lc9")), ("url", s(&r.url)), ("bearer_env", s("NEXDRA_LC_TOKEN_9"))])).unwrap();
+    r.ctl.activate(&obj(&[("servers", names(&["lc9"]))])).unwrap();
+    r.ctl.tool_allow(&r.agent, &obj(&[("server", s("lc9")), ("tools", names(&["read_file", "list_dir"])), ("scope", s("global"))])).unwrap();
+    let call = |t: &str| r.exec.execute(&r.agent, &format!("lc9.{}", t), &Value::obj(), None);
+    assert!(call("read_file").is_ok());
+    // The person turns Emergency Lockdown on (the marker file, as the lockdown command does from another process).
+    let marker = r.gov.audit_dir.join(nexdra_kernel::permissions::LOCKDOWN_FILE);
+    std::fs::write(&marker, "on").unwrap();
+    let during = call("read_file");
+    assert!(during.is_err(), "no MCP tool runs during the lockdown");
+    assert!(r.gov.policy.rules().iter().filter(|x| x.decision == nexdra_extensions::mcp_policy::Decision::Allow).all(|x| x.revoked_at.is_some()), "every standing allowance is revoked, not merely paused");
+    // Lifting the lockdown does not bring the allowances back: the person is asked again.
+    std::fs::remove_file(&marker).unwrap();
+    assert!(matches!(call("read_file"), Err(ExecError::Denied(_))));
+    assert!(matches!(call("list_dir"), Err(ExecError::Denied(_))));
+    // A denial, then a change of mind spoken in chat.
+    r.ctl.tool_restrict(&r.agent, &obj(&[("server", s("lc9")), ("decision", s("deny")), ("tools", names(&["list_dir"]))])).unwrap();
+    let un = r.ctl.tool_unrestrict(&r.agent, &obj(&[("server", s("lc9")), ("tool", s("list_dir"))])).unwrap();
+    let now = &un.get("tools_now").unwrap().as_array().unwrap()[0];
+    assert!(now.get("now").and_then(|n| n.as_str()).unwrap().starts_with("ask"), "lifted, but not allowed: {:?}", now);
+    assert!(matches!(call("list_dir"), Err(ExecError::Denied(_))), "still needs the person's permission");
+    r.ctl.tool_allow(&r.agent, &obj(&[("server", s("lc9")), ("tools", names(&["list_dir"])), ("scope", s("global"))])).unwrap();
+    assert!(call("list_dir").is_ok());
+    // A second denial covering the same tool is reported as still in force.
+    r.ctl.tool_restrict(&r.agent, &obj(&[("server", s("lc9")), ("decision", s("deny")), ("all_tools", Value::Bool(true))])).unwrap();
+    r.ctl.tool_restrict(&r.agent, &obj(&[("server", s("lc9")), ("decision", s("deny")), ("tools", names(&["list_dir"]))])).unwrap();
+    let un = r.ctl.tool_unrestrict(&r.agent, &obj(&[("server", s("lc9")), ("tool", s("list_dir"))])).unwrap();
+    assert!(un.get("tools_now").unwrap().as_array().unwrap()[0].get("now").and_then(|n| n.as_str()).unwrap().contains("still denied"));
+    r.mgr.unload_all();
+}
+
+/// A minimal HTTP GET that does not follow redirects: returns (status, Location header, body). Stands in for the person's browser.
+fn browser_get(url: &str) -> (u16, String, String) {
+    use std::io::{Read, Write};
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{}", p))).unwrap();
+    let mut s = std::net::TcpStream::connect(host).unwrap();
+    s.write_all(format!("GET {} HTTP/1.0\r\nHost: {}\r\n\r\n", path, host).as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status: u16 = out.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let loc = out.lines().find_map(|l| l.strip_prefix("Location: ").or_else(|| l.strip_prefix("location: "))).unwrap_or("").to_string();
+    (status, loc, out.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+}
+
+fn oauth_log(r: &Rig) -> Vec<Value> {
+    let t = std::fs::read_to_string(r.cfg.parent().unwrap().join("oauth.log")).unwrap_or_default();
+    t.lines().filter_map(|l| nexdra_kernel::json::parse(l).ok()).collect()
+}
+fn events(r: &Rig, ev: &str) -> usize {
+    oauth_log(r).iter().filter(|e| e.get("ev").and_then(|x| x.as_str()) == Some(ev)).count()
+}
+
+#[test]
+fn oauth_sign_in_uses_pkce_in_the_browser_stores_the_token_privately_renews_it_and_signs_out() {
+    // The provider is a local MOCK that follows the standard (metadata, registration, PKCE S256, refresh, revocation).
+    // Tokens that expire in 30 s are always inside the 60 s renewal margin, so every request must renew first.
+    let r = rig_with("oauth", "NEXDRA_LC_TOKEN_10", Some(30));
+    r.ctl.install(&obj(&[("server", s("oa")), ("url", s(&r.url)), ("oauth", Value::Bool(true))])).unwrap();
+    let st = state(&r, "oa");
+    assert_eq!(st.get("authentication").and_then(|a| a.as_str()), Some("oauth_not_signed_in"));
+    assert!(r.ctl.activate(&obj(&[("servers", names(&["oa"]))])).unwrap_err().contains("sign in first"));
+    // Begin: the person gets an address, no token, no secret.
+    let b = r.ctl.sign_in(&obj(&[("server", s("oa")), ("step", s("begin")), ("then_activate", Value::Bool(true))])).unwrap();
+    let url = b.get("authorize_url").and_then(|u| u.as_str()).unwrap().to_string();
+    assert!(url.contains("code_challenge_method=S256") && url.contains("state=") && !url.contains("code_verifier"));
+    assert_eq!(state(&r, "oa").get("authentication").and_then(|a| a.as_str()), Some("oauth_waiting_for_the_browser"));
+    // Checking before the person has approved verifies nothing and activates nothing.
+    let early = r.ctl.sign_in(&obj(&[("server", s("oa")), ("step", s("check"))])).unwrap();
+    assert_eq!(early.get("authentication").and_then(|a| a.as_str()), Some("not_verified"));
+    assert!(r.mgr.loaded_ids().is_empty());
+    // The browser: the provider's page redirects to the listener on this computer.
+    let (code, loc, _) = browser_get(&url);
+    assert_eq!(code, 302, "the provider accepted the PKCE request");
+    // A redirect with the wrong state is refused and leaves the sign-in waiting.
+    let bad = loc.split("&state=").next().unwrap().to_string() + "&state=forged";
+    assert_eq!(browser_get(&bad).0, 400);
+    assert_eq!(state(&r, "oa").get("authentication").and_then(|a| a.as_str()), Some("oauth_waiting_for_the_browser"));
+    let (done, _, page) = browser_get(&loc);
+    assert_eq!(done, 200, "{}", page);
+    // The token is stored privately, and only there.
+    let tok = r.cfg.join("oauth/oa.token.json");
+    assert!(tok.exists());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&tok).unwrap().permissions().mode() & 0o777, 0o600);
+    let secret = nexdra_kernel::json::parse(&std::fs::read_to_string(&tok).unwrap()).unwrap().get("access_token").and_then(|t| t.as_str()).unwrap().to_string();
+    for f in ["extensions/oa/extension.json", "mcp-servers.json"] {
+        let t = std::fs::read_to_string(r.cfg.join(f)).unwrap_or_default();
+        assert!(!t.contains(&secret), "{} holds the token", f);
+    }
+    // Check: the server is really started with the token; the continuation ("then activate") runs now.
+    let c = r.ctl.sign_in(&obj(&[("server", s("oa")), ("step", s("check"))])).unwrap();
+    assert_eq!(c.get("authentication").and_then(|a| a.as_str()), Some("verified"), "{}", nexdra_kernel::json::to_string(&c));
+    assert_eq!(flag(&c, "activated"), Some(true));
+    assert!(r.mgr.loaded_ids().contains(&"oa".to_string()));
+    // A call renews the token first (it expires inside the margin) and the server accepts the new one.
+    r.ctl.tool_allow(&r.agent, &obj(&[("server", s("oa")), ("tools", names(&["whoami"])), ("scope", s("global"))])).unwrap();
+    let before = events(&r, "refreshed");
+    assert!(r.exec.execute(&r.agent, "oa.whoami", &Value::obj(), None).is_ok());
+    assert!(events(&r, "refreshed") > before, "the token was renewed before the call");
+    assert_eq!(events(&r, "mcp_unauthorized"), 0, "the server never saw an old token");
+    assert_eq!(events(&r, "token_refused"), 0);
+    // Disconnect forgets the sign-in here and at the provider; the server stays installed but needs a new sign-in.
+    let d = r.ctl.disconnect(&obj(&[("server", s("oa"))])).unwrap();
+    assert_eq!(d.get("oauth").and_then(|o| o.get("revoked_at_provider")).and_then(|v| v.as_bool()), Some(true));
+    assert!(!tok.exists());
+    assert_eq!(events(&r, "revoked"), 1);
+    assert_eq!(state(&r, "oa").get("authentication").and_then(|a| a.as_str()), Some("oauth_not_signed_in"));
+    assert!(r.mgr.loaded_ids().is_empty());
+}
+
+#[test]
+fn a_provider_that_refuses_the_pkce_verifier_signs_nobody_in() {
+    let r = rig_with("oauth-bad", "NEXDRA_LC_TOKEN_11", Some(3600));
+    r.ctl.install(&obj(&[("server", s("ob")), ("url", s(&r.url)), ("oauth", Value::Bool(true))])).unwrap();
+    let b = r.ctl.sign_in(&obj(&[("server", s("ob")), ("step", s("begin"))])).unwrap();
+    let url = b.get("authorize_url").and_then(|u| u.as_str()).unwrap().to_string();
+    // The listener is given a code the provider never issued: the provider refuses it and nothing is stored.
+    let (_, loc, _) = browser_get(&url);
+    let forged = loc.replace("code=code-1", "code=code-99");
+    assert_eq!(browser_get(&forged).0, 400);
+    assert!(!r.cfg.join("oauth/ob.token.json").exists());
+    assert!(r.mgr.loaded_ids().is_empty());
+    // A server that is installed with OAuth and one with a token variable cannot be mixed.
+    assert!(r.ctl.install(&obj(&[("server", s("ob2")), ("url", s(&r.url)), ("oauth", Value::Bool(true)), ("bearer_env", s("X_TOKEN"))])).is_err());
+}
+
+#[test]
+fn a_target_can_be_checked_against_the_official_registry_and_the_answer_is_candidates_not_trust() {
+    let r = rig("registry", "NEXDRA_LC_TOKEN_12");
+    // the registry address comes from the person's own environment; here it is the local stand-in
+    std::env::set_var("NEXDRA_MCP_REGISTRY_URL", &r.url.replace("/mcp", ""));
+    let hit = r.ctl.discover(&obj(&[("query", s("github")), ("first_wave", Value::Bool(true)), ("registry", Value::Bool(true)), ("limit", Value::Num(1.0))])).unwrap();
+    let reg = hit.get("registry").unwrap();
+    assert_eq!(flag(reg, "reachable"), Some(true));
+    let cand = &reg.get("candidates").unwrap().as_array().unwrap()[0];
+    assert_eq!(cand.get("name").and_then(|n| n.as_str()), Some("io.example/github-mcp"));
+    assert!(reg.get("status").and_then(|s| s.as_str()).unwrap().starts_with("candidate"));
+    assert!(reg.get("note").and_then(|s| s.as_str()).unwrap().contains("Review the publisher"));
+    // a name the registry does not list: adapter-required, said as such
+    let none = r.ctl.discover(&obj(&[("query", s("Quantum Cooking Sous Vide")), ("registry", Value::Bool(true)), ("limit", Value::Num(1.0))])).unwrap();
+    let none_reg = none.get("registry").unwrap();
+    assert!(none_reg.get("status").and_then(|s| s.as_str()).unwrap_or("").starts_with("adapter-required") || none.get("results").unwrap().as_array().unwrap().is_empty());
+    // unreachable registry: it does not claim that nothing exists
+    std::env::set_var("NEXDRA_MCP_REGISTRY_URL", "http://127.0.0.1:1");
+    let down = r.ctl.discover(&obj(&[("query", s("github")), ("registry", Value::Bool(true)), ("limit", Value::Num(1.0))])).unwrap();
+    let dreg = down.get("registry").unwrap();
+    assert_eq!(flag(dreg, "reachable"), Some(false));
+    assert!(dreg.get("status").is_none(), "no verdict when the registry could not be asked");
+    std::env::remove_var("NEXDRA_MCP_REGISTRY_URL");
 }

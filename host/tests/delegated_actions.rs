@@ -21,17 +21,7 @@ impl ModelClient for Brain {
     }
 }
 fn reply(text: &str, calls: Vec<ToolCallRequest>) -> Result<ModelReply, ModelError> {
-    Ok(ModelReply {
-        text: text.into(),
-        finish_reason: if calls.is_empty() { "stop" } else { "tool_calls" }.into(),
-        tool_calls: calls,
-        input_tokens: Some(5),
-        output_tokens: Some(5),
-        model: "brain".into(),
-        model_changed: false,
-        cached_tokens: None,
-        reasoning_summary: None,
-    })
+    Ok(ModelReply { text: text.into(), finish_reason: if calls.is_empty() { "stop" } else { "tool_calls" }.into(), tool_calls: calls, input_tokens: Some(5), output_tokens: Some(5), model: "brain".into(), model_changed: false, cached_tokens: None, reasoning_summary: None })
 }
 fn call(id: &str, name: &str, args: Value) -> Vec<ToolCallRequest> {
     vec![ToolCallRequest { id: id.into(), name: name.into(), arguments: args, provider_meta: None }]
@@ -74,14 +64,7 @@ fn a_child_agent_cannot_use_the_parents_approval_and_its_own_request_asks_the_pe
     let e2 = engine.clone();
     let d = Arc::new(Dispatcher::new(Arc::new(Store::in_memory()), Box::new(move || e2.lockdown_on())));
     let r2 = ran.clone();
-    d.register(
-        "workspace.create_project",
-        Box::new(move |_who, _p| {
-            r2.fetch_add(1, Ordering::SeqCst);
-            Ok(Value::obj().with("outcome", s("created")))
-        }),
-    )
-    .unwrap();
+    d.register("workspace.create_project", Box::new(move |_who, _p| { r2.fetch_add(1, Ordering::SeqCst); Ok(Value::obj().with("outcome", s("created"))) })).unwrap();
     exec.register(Arc::new(PrepareActionTool::new(engine.clone(), d.clone(), &exec))).unwrap();
     exec.register(Arc::new(ExecuteActionTool::new(d.clone()))).unwrap();
     let params = obj(&[("name", s("Alpha")), ("explicit_new_project", Value::Bool(true))]);
@@ -94,7 +77,7 @@ fn a_child_agent_cannot_use_the_parents_approval_and_its_own_request_asks_the_pe
         }
         match tool_results(r).len() {
             0 => reply("", call("c1", "execute_action", obj(&[("operation", s("workspace.create_project")), ("params", par2.clone()), ("prepared_id", s(&p2.lock().unwrap()))]))),
-            1 => reply("", call("c2", "prepare_action", obj(&[("operation", s("workspace.create_project")), ("params", par2.clone()), ("reason", s("child wants it"))]))),
+            1 => reply("", call("c2", "prepare_action", obj(&[("operation", s("workspace.create_project")), ("params", par2.clone()), ("reason", s("child wants it")) ]))),
             _ => reply(r#"{"status":"done","summary":"tried","evidence":["tool output seen"]}"#, vec![]),
         }
     })));
@@ -109,14 +92,7 @@ fn a_child_agent_cannot_use_the_parents_approval_and_its_own_request_asks_the_pe
     *prepared.lock().unwrap() = out.get("prepared_id").and_then(|x| x.as_str()).unwrap().to_string();
 
     // The parent delegates; the child tries the parent's approval, then asks for its own (the person says no this time).
-    let task = obj(&[
-        ("id", s("kid")),
-        ("objective", s("create the project")),
-        ("instructions", s("do it")),
-        ("required_output", s("a report")),
-        ("tools", Value::Arr(vec![s("prepare_action"), s("execute_action")])),
-        ("require_tool_use", Value::Bool(true)),
-    ]);
+    let task = obj(&[("id", s("kid")), ("objective", s("create the project")), ("instructions", s("do it")), ("required_output", s("a report")), ("tools", Value::Arr(vec![s("prepare_action"), s("execute_action")])), ("require_tool_use", Value::Bool(true))]);
     let _ = exec.execute(&parent, "task", &obj(&[("tasks", Value::Arr(vec![task]))]), None);
     assert_eq!(ran.load(Ordering::SeqCst), 0, "the child never ran the operation with the parent's approval");
     let who = asked.lock().unwrap().clone();
@@ -125,8 +101,7 @@ fn a_child_agent_cannot_use_the_parents_approval_and_its_own_request_asks_the_pe
     assert!(who[1].starts_with("parent.") && who[1] != "parent", "the second question names the child principal: {:?}", who);
 
     // The parent's approval survived the child's attempt and works exactly once.
-    let go =
-        || exec.execute(&parent, "execute_action", &obj(&[("operation", s("workspace.create_project")), ("params", params.clone()), ("prepared_id", s(&prepared.lock().unwrap()))]), None).unwrap();
+    let go = || exec.execute(&parent, "execute_action", &obj(&[("operation", s("workspace.create_project")), ("params", params.clone()), ("prepared_id", s(&prepared.lock().unwrap()))]), None).unwrap();
     assert_eq!(go().get("status").and_then(|x| x.as_str()), Some("done"));
     assert_eq!(ran.load(Ordering::SeqCst), 1);
     assert_eq!(go().get("status").and_then(|x| x.as_str()), Some("refused"), "single use");

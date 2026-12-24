@@ -29,7 +29,7 @@ def cargo():
 
 
 def python_imports():
-    own = {"nexdra_intel", "nexdra_protocol", "audit", "release_check", "sbom", "tests", "vt", "nexdra_update", "test_update", "mcp_manager", "mcp_adapter"}
+    own = {"nexdra_intel", "nexdra_protocol", "audit", "release_check", "sbom", "tests", "vt", "nexdra_update", "test_update", "mcp_manager", "mcp_adapter", "mcp_oauth"}
     third = {}
     for path in walk(".py"):
         for line in open(path, encoding="utf-8"):

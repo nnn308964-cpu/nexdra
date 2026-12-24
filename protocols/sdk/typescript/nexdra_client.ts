@@ -103,6 +103,9 @@ export class NexdraClient {
   private open = new Map<string, { msgs: Chan<Message>; resolve: (m: Message) => void; reject: (e: Error) => void; result: Message | null }>();
   private seq = 0;
   private dead = true;
+  private stderrTail = "";
+  /** Why the host is not running (exit code, what it said last); empty while it runs or before the first start. */
+  stopReason = "";
   /** Lines that belong to no request (recovery notices, protocol errors). */
   readonly general: Message[] = [];
 
@@ -119,9 +122,16 @@ export class NexdraClient {
   async connect(): Promise<void> {
     if (!this.dead) return;
     const bin = this.o.hostPath ?? process.env.NEXDRA_HOST_BIN ?? "nexdra-host";
-    const child = spawn(bin, ["serve", "--state", this.o.stateDir, ...(this.o.hostArgs ?? [])], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, ...(this.o.env ?? {}) } });
+    const child = spawn(bin, ["serve", "--state", this.o.stateDir, ...(this.o.hostArgs ?? [])], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(this.o.env ?? {}) } });
     this.child = child;
     this.dead = false;
+    this.stopReason = "";
+    this.stderrTail = "";
+    // The host's own words are kept (the last few lines) so a stop is explained, and still passed on to this process's stderr.
+    child.stderr?.on("data", (d: Buffer) => {
+      this.stderrTail = (this.stderrTail + String(d)).slice(-2000);
+      process.stderr.write(d);
+    });
     child.stdin?.on("error", () => {});
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", () => resolve());
@@ -131,10 +141,13 @@ export class NexdraClient {
       });
     });
     createInterface({ input: child.stdout! }).on("line", (raw) => this.onLine(raw));
-    child.on("close", () => {
+    child.on("close", (code, signal) => {
       this.dead = true;
+      const said = [...this.general].reverse().find((m) => m.type === "error");
+      const tail = this.stderrTail.trim().split("\n").slice(-3).join(" | ");
+      this.stopReason = `the nexdra host stopped (${signal ? `signal ${signal}` : `exit code ${code}`})${said ? `; it reported: ${String(said.message)}` : ""}${tail ? `; it said: ${tail}` : ""}`;
       for (const r of this.open.values()) {
-        r.msgs.push({ type: "error", message: "the nexdra host stopped" });
+        r.msgs.push({ type: "error", message: this.stopReason });
         r.msgs.push(null);
         r.reject(new NexdraError("the nexdra host stopped before the request finished"));
       }

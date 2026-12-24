@@ -75,6 +75,8 @@ Bootloader problems start with `sh START-NEXDRA-UNIX.sh --diagnose`; for a run, 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `RUN-001 the runtime ended without sending a result` | The runtime process died or was killed before its last line | Run the request again; check `<state>/diagnostics.log`; `nexdra --diagnose` |
+| `the nexdra host is not running: exited (code N); it reported: ...; it said: ...` (web page or TUI) | The `nexdra-host` program stopped; the message now carries its exit code, the last error it sent and the end of its stderr | Read the reason. If it says the host is older than the CLI (`CMD-VERSION`, or "version X but this CLI is Y"), rebuild: `cargo build --release -p nexdra-host`. The web page restarts the host for you: send the message again after a moment |
+| `[CMD-VERSION] unknown command 'serve'` | The `nexdra-host` file found is an older build than the CLI (the CLI picks the newest of `target/release` and `target/debug`, or `NEXDRA_HOST_BIN`) | `cargo build --release -p nexdra-host`; check `nexdra-host version` against the `VERSION` file |
 | `RUN-002 the request finished but no answer text was returned` | The model produced no final text | Ask again, or choose another model |
 | A run ends on a limit or cancellation | Step, deadline or token limit, or Ctrl-C | The final message names the reason; raise `--max-steps`/`--deadline` or continue the conversation |
 | "state directory is in use by process N" / "could not acquire the state lock" | Another host runs on this state directory | Wait for it. A dead owner's lock is replaced on Linux automatically; elsewhere confirm no host runs and delete `<state>/LOCK` |
@@ -113,3 +115,6 @@ events remain in the log).
 - **The completed count is lower than it feels.** With parallel jobs Cargo does not say when a package finishes, so a package counts as done once Cargo has moved on; the figure is a lower bound.
 - **The board looks wrong on a terminal.** Use `NEXDRA_BUILD_UI=plain`. The full output is in the build log named at the start of the build.
 - **After Ctrl-C** the build is reported as interrupted, nothing is marked as built, and the next build continues where Cargo stopped.
+
+
+The bootloader (`boot.sh`) runs the CLI as its child and the CLI runs `nexdra-host` as its child: a chain of three processes in `ps` is the normal shape, not a loop. An empty place where `nexdra-host` should be means it exited; the messages above say why.

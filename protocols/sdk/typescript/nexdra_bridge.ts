@@ -466,7 +466,12 @@ export class Bridge {
       const bad = args.find((a) => FORBIDDEN_FLAGS.includes(a));
       if (bad) return { code: 403, error: `${bad} grants authority and is refused over the bridge (only the person at the host decides that)` };
     }
-    if (!this.o.client.connected) return { code: 503, error: "the nexdra host is not running" };
+    if (!this.o.client.connected) {
+      // Say why it stopped, and try to start it again so the next message can work; never pretend this one was accepted.
+      const why = this.o.client.stopReason;
+      void this.o.client.connect().catch(() => {});
+      return { code: 503, error: `the nexdra host is not running${why ? `: ${why}` : ""}${why ? ". Restarting it; send the message again in a moment" : ""}` };
+    }
     const run = this.o.client.request(args);
     const entry: Entry = { run, msgs: [], next: 1, done: false, listeners: new Set(), doneAt: 0 };
     this.runs.set(run.id, entry);

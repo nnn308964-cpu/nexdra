@@ -133,6 +133,7 @@ export function renderCommandError(message: string): string {
   const rules: [RegExp, string, string][] = [
     [/api[ _-]?key|unauthori[sz]ed|\b401\b|\b403\b|forbidden/i, "CMD-AUTH", "check the provider key with `nexdra provider`"],
     [/timed? ?out|timeout|connection|network|dns|unreachable|refused/i, "CMD-NETWORK", "check the connection and retry"],
+    [/unknown command '/i, "CMD-VERSION", "the nexdra-host program does not know this command: it is probably older than this CLI. Rebuild it with `cargo build --release -p nexdra-host` (or set NEXDRA_HOST_BIN to the right file)"],
     [/not found|no such|unknown/i, "CMD-NOTFOUND", "check the name or id and retry; `nexdra help` lists commands"],
   ];
   const hit = /^usage:/i.test(m) ? undefined : rules.find(([re]) => re.test(m));
@@ -160,7 +161,7 @@ export function renderHostError(message: string): string {
 }
 
 /** The runtime stopped without sending its result line (crash, kill, broken pipe): the person still gets a truthful ending. */
-export function missingResultError(exitCode: number, hostStderr = ""): string {
+export function missingResultError(exitCode: number, hostStderr = "", problem = ""): string {
   const tail = hostStderr.trim().split("\n").slice(-3).join(" | ");
   return formatError({
     what: "the runtime ended without sending a result",
@@ -169,7 +170,7 @@ export function missingResultError(exitCode: number, hostStderr = ""): string {
     why: `the runtime process exited with code ${exitCode}${tail ? ` and said: ${tail}` : ""}`,
     done: "unknown: anything the activity lines above show as finished did run; nothing was verified afterwards",
     unfinished: "the request cannot be assumed to be complete",
-    next: "run the request again; if it repeats, run `nexdra --diagnose` and check the log",
+    next: problem ? `${problem}` : "run the request again; if it repeats, run `nexdra --diagnose` and check the log",
   });
 }
 

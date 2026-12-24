@@ -1,14 +1,17 @@
 //! Small JSON-Schema subset used for tool input and output contracts.
 //!
 //! Supported keywords: type, properties, required, additionalProperties (bool), enum,
-//! minimum, maximum, minLength, maxLength, items, maxItems, description.
+//! minimum, maximum, minLength, maxLength, items, minItems, maxItems, description.
+//! Annotation-only keywords (`$schema`, `$id`, `$comment`, `title`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`) are accepted and ignored: they
+//! describe a field and never reject a value, so ignoring them promises nothing that is not done.
 //! `check_schema` rejects any other keyword, so a tool cannot rely on validation that
 //! does not happen.
 
 use nexdra_kernel::json::Value;
 
-const KEYWORDS: [&str; 12] = ["type", "properties", "required", "additionalProperties", "enum", "minimum", "maximum", "minLength", "maxLength", "items", "maxItems", "description"];
+const KEYWORDS: [&str; 13] = ["type", "properties", "required", "additionalProperties", "enum", "minimum", "maximum", "minLength", "maxLength", "items", "maxItems", "minItems", "description"];
 const TYPES: [&str; 7] = ["object", "array", "string", "integer", "number", "boolean", "null"];
+const ANNOTATIONS: [&str; 9] = ["$schema", "$id", "$comment", "title", "default", "examples", "deprecated", "readOnly", "writeOnly"];
 const MAX_DEPTH: usize = 32;
 
 /// Verifies that a schema only uses supported keywords and well-formed values.
@@ -22,6 +25,9 @@ fn check(schema: &Value, at: &str, depth: usize) -> Result<(), String> {
     }
     let obj = schema.as_object().ok_or_else(|| format!("{}: schema must be an object", at))?;
     for (k, v) in obj {
+        if ANNOTATIONS.contains(&k.as_str()) {
+            continue;
+        }
         if !KEYWORDS.contains(&k.as_str()) {
             return Err(format!("{}: unsupported schema keyword '{}'", at, k));
         }
@@ -59,7 +65,7 @@ fn check(schema: &Value, at: &str, depth: usize) -> Result<(), String> {
                     return Err(format!("{}: '{}' must be a number", at, k));
                 }
             }
-            "minLength" | "maxLength" | "maxItems" => {
+            "minLength" | "maxLength" | "maxItems" | "minItems" => {
                 if v.as_i64().is_none_or(|n| n < 0) {
                     return Err(format!("{}: '{}' must be a non-negative integer", at, k));
                 }
@@ -129,6 +135,11 @@ fn validate_at(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
         }
     }
     if let Value::Arr(items) = value {
+        if let Some(min) = obj.get("minItems").and_then(|v| v.as_i64()) {
+            if (items.len() as i64) < min {
+                return Err(format!("{}: fewer than {} items", at, min));
+            }
+        }
         if let Some(max) = obj.get("maxItems").and_then(|v| v.as_i64()) {
             if items.len() as i64 > max {
                 return Err(format!("{}: more than {} items", at, max));

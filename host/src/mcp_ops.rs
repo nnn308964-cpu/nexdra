@@ -31,10 +31,7 @@ fn strings(p: &Value, k: &str) -> Vec<String> {
     p.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default()
 }
 fn valid_id(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 40
-        && s.chars().next().map(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).unwrap_or(false)
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    !s.is_empty() && s.len() <= 40 && s.chars().next().map(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).unwrap_or(false) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 fn arr(v: Vec<Value>) -> Value {
     Value::Arr(v)
@@ -70,8 +67,7 @@ impl McpControl {
             .stdin(std::process::Stdio::null())
             .output()
             .map_err(|e| format!("cannot run the MCP manager: {}", e))?;
-        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim())
-            .map_err(|_| format!("the MCP manager gave no answer ({})", String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()))?;
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).map_err(|_| format!("the MCP manager gave no answer ({})", String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()))?;
         if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
             return Err(e.to_string());
         }
@@ -84,13 +80,7 @@ impl McpControl {
         self.cfg_dir.join("mcp-servers.json")
     }
     fn records(&self) -> std::collections::BTreeMap<String, Value> {
-        std::fs::read_to_string(self.record_path())
-            .ok()
-            .and_then(|t| json::parse(&t).ok())
-            .and_then(|v| v.get("servers").and_then(|s| s.as_object().cloned()))
-            .unwrap_or_default()
-            .into_iter()
-            .collect()
+        std::fs::read_to_string(self.record_path()).ok().and_then(|t| json::parse(&t).ok()).and_then(|v| v.get("servers").and_then(|s| s.as_object().cloned())).unwrap_or_default().into_iter().collect()
     }
     fn set_record(&self, server: &str, f: impl FnOnce(Value) -> Option<Value>) -> Result<(), String> {
         let _lock = nexdra_kernel::pending::FileLock::take(&self.record_path());
@@ -120,6 +110,25 @@ impl McpControl {
         discover(&self.ext_dir()).0.into_iter().find(|m| m.base.module_id == server && m.base.module_type == "mcp")
     }
 
+    fn oauth_py(&self) -> PathBuf {
+        self.manager_py.with_file_name("mcp_oauth.py")
+    }
+    /// Runs the OAuth helper (the one implementation) and returns its JSON answer.
+    fn oauth(&self, args: &[&str]) -> Result<Value, String> {
+        let out = std::process::Command::new(&self.python).arg(self.oauth_py()).args(args).env("NEXDRA_CONFIG_DIR", &self.cfg_dir).stdin(std::process::Stdio::null()).output().map_err(|e| format!("cannot run the OAuth helper: {}", e))?;
+        let v = json::parse(String::from_utf8_lossy(&out.stdout).trim()).map_err(|_| "the OAuth helper gave no answer".to_string())?;
+        match v.get("error").and_then(|e| e.as_str()) {
+            Some(e) => Err(e.to_string()),
+            None => Ok(v),
+        }
+    }
+    fn is_oauth(m: &nexdra_extensions::ExtensionManifest) -> bool {
+        m.mcp.as_ref().map(|d| d.oauth).unwrap_or(false)
+    }
+    fn oauth_state(&self, server: &str) -> String {
+        self.oauth(&["status", server]).ok().and_then(|v| v.get("state").and_then(|s| s.as_str()).map(|s| s.to_string())).unwrap_or_else(|| "none".into())
+    }
+
     fn credential_names(m: &nexdra_extensions::ExtensionManifest) -> Vec<String> {
         let mut v = m.mcp.as_ref().map(|d| d.env.clone()).unwrap_or_default();
         if let Some(b) = m.mcp.as_ref().and_then(|d| d.bearer_env.clone()) {
@@ -142,7 +151,16 @@ impl McpControl {
         };
         let rec = self.records().get(server).cloned();
         let pending = rec.as_ref().and_then(|r| r.get("pending_sign_in")).is_some();
-        let auth = if names.is_empty() {
+        let oauth = Self::is_oauth(&m);
+        let oauth_st = if oauth { self.oauth_state(server) } else { String::new() };
+        let auth = if oauth {
+            match (oauth_st.as_str(), active && healthy == Some(true)) {
+                ("signed_in", true) => "verified_this_session",
+                ("signed_in", false) => "signed_in_not_verified",
+                ("pending", _) => "oauth_waiting_for_the_browser",
+                _ => "oauth_not_signed_in",
+            }
+        } else if names.is_empty() {
             "not_required"
         } else if !missing.is_empty() {
             "credentials_missing"
@@ -256,6 +274,9 @@ impl McpControl {
         if !cat.is_empty() {
             a.extend(["--category".into(), cat]);
         }
+        if p.get("registry").and_then(|f| f.as_bool()) == Some(true) {
+            a.push("--registry".into());
+        }
         a.extend(["--limit".into(), limit]);
         a.extend(query.split_whitespace().map(|w| w.to_string()));
         let refs: Vec<&str> = a.iter().map(|x| x.as_str()).collect();
@@ -274,6 +295,9 @@ impl McpControl {
             let mut a = vec!["add-url", server.as_str(), url.as_str()];
             if !bearer.is_empty() {
                 a.extend(["--bearer-env", bearer.as_str()]);
+            }
+            if p.get("oauth").and_then(|o| o.as_bool()) == Some(true) {
+                a.push("--oauth");
             }
             self.manager(&a)?
         } else {
@@ -294,12 +318,7 @@ impl McpControl {
             return Err("the manager said it installed the server but it is not found on disk".into());
         }
         let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.install", &server, "installed (not started)", "dispatcher");
-        Ok(Value::obj()
-            .with("state", st)
-            .with("setup", res.get("setup").cloned().unwrap_or(Value::Null))
-            .with("caution", res.get("caution").cloned().unwrap_or(Value::Null))
-            .with("note", Value::str("installed only: not started, and none of its tools is allowed"))
-            .with("verified", Value::Bool(true)))
+        Ok(Value::obj().with("state", st).with("setup", res.get("setup").cloned().unwrap_or(Value::Null)).with("caution", res.get("caution").cloned().unwrap_or(Value::Null)).with("note", Value::str("installed only: not started, and none of its tools is allowed")).with("verified", Value::Bool(true)))
     }
 
     pub fn configure(&self, p: &Value) -> Result<Value, String> {
@@ -320,13 +339,12 @@ impl McpControl {
     fn start(&self, server: &str, keep: bool) -> Result<Value, String> {
         let (mgr, launcher) = self.mgr()?;
         let m = self.manifest(server).ok_or_else(|| format!("'{}' is not installed", server))?;
+        if Self::is_oauth(&m) && self.oauth_state(server) != "signed_in" {
+            return Err(format!("'{}' needs you to sign in first (ask me to open its sign-in)", server));
+        }
         let missing: Vec<String> = Self::credential_names(&m).into_iter().filter(|n| std::env::var(n).map(|v| v.is_empty()).unwrap_or(true)).collect();
         if !missing.is_empty() {
-            return Err(format!(
-                "'{}' needs its credentials first: these variables are not set where Nexdra runs: {}. Set them there (never in the chat), then sign in again",
-                server,
-                missing.join(", ")
-            ));
+            return Err(format!("'{}' needs its credentials first: these variables are not set where Nexdra runs: {}. Set them there (never in the chat), then sign in again", server, missing.join(", ")));
         }
         if mgr.loaded_ids().contains(&server.to_string()) {
             return if keep { Ok(Value::obj().with("already_active", Value::Bool(true))) } else { Ok(Value::obj().with("already_active", Value::Bool(true)).with("probe_only", Value::Bool(true))) };
@@ -335,11 +353,12 @@ impl McpControl {
             let _g = self.gov.authorize_start(server);
             mgr.load(&m, &launcher)?
         };
-        let mut out = Value::obj()
-            .with("tools_registered", Value::Num(report.tools.len() as f64))
-            .with("tools_skipped", arr(report.skipped.iter().map(|(n, w)| Value::obj().with("tool", Value::str(n)).with("why", Value::str(w))).collect()));
+        let mut out = Value::obj().with("tools_registered", Value::Num(report.tools.len() as f64)).with("tools_skipped", arr(report.skipped.iter().map(|(n, w)| Value::obj().with("tool", Value::str(n)).with("why", Value::str(w))).collect()));
         if let Some((complete, ch)) = &report.inventory {
             out = out.with("inventory_complete", Value::Bool(*complete)).with("inventory_changes", ch.to_json());
+        }
+        if !report.skipped.is_empty() {
+            out = out.with("warning", Value::str(&format!("{} of the server's tools cannot be used by Nexdra and were left out (see tools_skipped); they are still in its tool list", report.skipped.len())));
         }
         if !keep {
             mgr.unload(server)?;
@@ -368,12 +387,7 @@ impl McpControl {
         if ok == 0 {
             return Err(format!("nothing was activated: {}", json::to_string(&arr(results))));
         }
-        Ok(Value::obj()
-            .with("results", arr(results))
-            .with("activated", Value::Num(ok as f64))
-            .with("failed", Value::Num((servers.len() - ok) as f64))
-            .with("note", Value::str("activating a server does not allow any of its tools; each tool is still asked about unless the person allowed it"))
-            .with("verified", Value::Bool(true)))
+        Ok(Value::obj().with("results", arr(results)).with("activated", Value::Num(ok as f64)).with("failed", Value::Num((servers.len() - ok) as f64)).with("note", Value::str("activating a server does not allow any of its tools; each tool is still asked about unless the person allowed it")).with("verified", Value::Bool(true)))
     }
 
     pub fn deactivate(&self, p: &Value) -> Result<Value, String> {
@@ -384,13 +398,7 @@ impl McpControl {
             let was = mgr.loaded_ids().contains(s);
             let r = if was { mgr.unload(s) } else { Ok(()) };
             let still = mgr.loaded_ids().contains(s);
-            results.push(
-                Value::obj()
-                    .with("server", Value::str(s))
-                    .with("was_active", Value::Bool(was))
-                    .with("active_now", Value::Bool(still))
-                    .with("error", r.err().map(|e| Value::str(&e)).unwrap_or(Value::Null)),
-            );
+            results.push(Value::obj().with("server", Value::str(s)).with("was_active", Value::Bool(was)).with("active_now", Value::Bool(still)).with("error", r.err().map(|e| Value::str(&e)).unwrap_or(Value::Null)));
             if was && !still {
                 let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.deactivate", s, "stopped; still installed, permissions kept", "dispatcher");
             }
@@ -399,10 +407,7 @@ impl McpControl {
         if bad == results.len() {
             return Err(format!("none could be stopped: {}", json::to_string(&arr(results))));
         }
-        Ok(Value::obj()
-            .with("results", arr(results))
-            .with("verified", Value::Bool(true))
-            .with("note", Value::str("deactivating keeps the server installed and keeps the per-tool decisions; it only stops it")))
+        Ok(Value::obj().with("results", arr(results)).with("verified", Value::Bool(true)).with("note", Value::str("deactivating keeps the server installed and keeps the per-tool decisions; it only stops it")))
     }
 
     pub fn set_mode(&self, p: &Value) -> Result<Value, String> {
@@ -419,10 +424,7 @@ impl McpControl {
             return Err("the mode was written but reading it back did not show it".into());
         }
         let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.set_mode", &server, &mode, "dispatcher");
-        Ok(Value::obj()
-            .with("state", self.state_of(&server, ""))
-            .with("verified", Value::Bool(true))
-            .with("note", Value::str("the mode changes when the server starts, not what any tool is allowed to do")))
+        Ok(Value::obj().with("state", self.state_of(&server, "")).with("verified", Value::Bool(true)).with("note", Value::str("the mode changes when the server starts, not what any tool is allowed to do")))
     }
 
     /// Sign-in for servers whose credentials are environment-variable names. `step` = begin | check. OAuth/PKCE is not built.
@@ -430,11 +432,11 @@ impl McpControl {
         let server = text(p, "server");
         let m = self.manifest(&server).ok_or_else(|| format!("'{}' is not installed", server))?;
         let names = Self::credential_names(&m);
+        if Self::is_oauth(&m) {
+            return self.sign_in_oauth(&server, &m, p);
+        }
         if names.is_empty() {
-            return Ok(Value::obj()
-                .with("authentication", Value::str("not_required"))
-                .with("note", Value::str("this server declares no credentials. If it needs an account sign-in (OAuth), that is not supported here yet"))
-                .with("verified", Value::Bool(true)));
+            return Ok(Value::obj().with("authentication", Value::str("not_required")).with("note", Value::str("this server declares no credentials. If it needs an account sign-in (OAuth), that is not supported here yet")).with("verified", Value::Bool(true)));
         }
         match text(p, "step").as_str() {
             "begin" => {
@@ -443,13 +445,7 @@ impl McpControl {
                 let st = self.state_of(&server, "");
                 Ok(Value::obj()
                     .with("state", st)
-                    .with(
-                        "instructions",
-                        Value::str(&format!(
-                            "Put the credential in the environment variable(s) {} where Nexdra runs, then ask me to check the sign-in. Do not paste it in this chat.",
-                            names.join(", ")
-                        )),
-                    )
+                    .with("instructions", Value::str(&format!("Put the credential in the environment variable(s) {} where Nexdra runs, then ask me to check the sign-in. Do not paste it in this chat.", names.join(", "))))
                     .with("will_activate_after_check", Value::Bool(then))
                     .with("verified", Value::Bool(true)))
             }
@@ -458,12 +454,7 @@ impl McpControl {
                 let then = pending.as_ref().and_then(|p| p.get("then_activate")).and_then(|t| t.as_bool()).unwrap_or(false);
                 let probe = self.start(&server, then);
                 match probe {
-                    Err(e) => Ok(Value::obj()
-                        .with("authentication", Value::str("not_verified"))
-                        .with("reason", Value::str(&e))
-                        .with("still_pending", Value::Bool(pending.is_some()))
-                        .with("state", self.state_of(&server, ""))
-                        .with("verified", Value::Bool(true))),
+                    Err(e) => Ok(Value::obj().with("authentication", Value::str("not_verified")).with("reason", Value::str(&e)).with("still_pending", Value::Bool(pending.is_some())).with("state", self.state_of(&server, "")).with("verified", Value::Bool(true))),
                     Ok(detail) => {
                         self.set_record(&server, |r| {
                             let mut r = r;
@@ -472,19 +463,47 @@ impl McpControl {
                             }
                             Some(r)
                         })?;
-                        let _ = nexdra_kernel::acs::audit(
-                            &self.gov.audit_dir,
-                            "mcp.sign_in_verified",
-                            &server,
-                            if then { "verified; activated as asked" } else { "verified; left inactive as asked" },
-                            "dispatcher",
-                        );
-                        Ok(Value::obj()
-                            .with("authentication", Value::str("verified"))
-                            .with("activated", Value::Bool(then))
-                            .with("detail", detail)
-                            .with("state", self.state_of(&server, ""))
-                            .with("verified", Value::Bool(true)))
+                        let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.sign_in_verified", &server, if then { "verified; activated as asked" } else { "verified; left inactive as asked" }, "dispatcher");
+                        Ok(Value::obj().with("authentication", Value::str("verified")).with("activated", Value::Bool(then)).with("detail", detail).with("state", self.state_of(&server, "")).with("verified", Value::Bool(true)))
+                    }
+                }
+            }
+            _ => Err("step must be begin or check".into()),
+        }
+    }
+
+    /// OAuth: `begin` returns the address the person opens (a one-shot listener on this computer receives the redirect); `check` verifies for real.
+    fn sign_in_oauth(&self, server: &str, m: &nexdra_extensions::ExtensionManifest, p: &Value) -> Result<Value, String> {
+        let url = m.mcp.as_ref().and_then(|d| d.url.clone()).ok_or("this server has no address")?;
+        match text(p, "step").as_str() {
+            "begin" => {
+                let then = p.get("then_activate").and_then(|t| t.as_bool()).unwrap_or(false);
+                let r = self.oauth(&["begin", server, &url])?;
+                self.set_record(server, |rec| Some(rec.with("pending_sign_in", Value::obj().with("then_activate", Value::Bool(then)).with("since", Value::Num(now_secs() as f64)))))?;
+                let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.sign_in_begin", server, "OAuth sign-in started; the address was given to the person", "dispatcher");
+                Ok(Value::obj()
+                    .with("authorize_url", r.get("authorize_url").cloned().unwrap_or(Value::Null))
+                    .with("instructions", Value::str("Open this address in your browser, sign in and approve. The page that opens afterwards says when it is done; then ask me to check the sign-in. Nothing needs to be pasted here."))
+                    .with("expires_in_seconds", r.get("expires_in").cloned().unwrap_or(Value::Null))
+                    .with("will_activate_after_check", Value::Bool(then))
+                    .with("state", self.state_of(server, ""))
+                    .with("verified", Value::Bool(true)))
+            }
+            "check" => {
+                let pending = self.records().get(server).and_then(|r| r.get("pending_sign_in").cloned());
+                let then = pending.as_ref().and_then(|p| p.get("then_activate")).and_then(|t| t.as_bool()).unwrap_or(false);
+                match self.start(server, then) {
+                    Err(e) => Ok(Value::obj().with("authentication", Value::str("not_verified")).with("reason", Value::str(&e)).with("still_pending", Value::Bool(pending.is_some())).with("state", self.state_of(server, "")).with("verified", Value::Bool(true))),
+                    Ok(detail) => {
+                        self.set_record(server, |r| {
+                            let mut r = r;
+                            if let Value::Obj(o) = &mut r {
+                                o.remove("pending_sign_in");
+                            }
+                            Some(r)
+                        })?;
+                        let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.sign_in_verified", server, if then { "OAuth verified; activated as asked" } else { "OAuth verified; left inactive as asked" }, "dispatcher");
+                        Ok(Value::obj().with("authentication", Value::str("verified")).with("activated", Value::Bool(then)).with("detail", detail).with("state", self.state_of(server, "")).with("verified", Value::Bool(true)))
                     }
                 }
             }
@@ -498,6 +517,13 @@ impl McpControl {
             return Err(format!("'{}' is not installed", server));
         }
         self.deactivate(&Value::obj().with("servers", strs(&[server.clone()])))?;
+        let mut provider = Value::Null;
+        if self.manifest(&server).as_ref().map(Self::is_oauth).unwrap_or(false) {
+            provider = self.oauth(&["forget", &server])?;
+            if self.oauth_state(&server) != "none" {
+                return Err("the sign-in was forgotten but it still reads as present".into());
+            }
+        }
         self.set_record(&server, |r| {
             let mut r = r;
             if let Value::Obj(o) = &mut r {
@@ -506,10 +532,8 @@ impl McpControl {
             Some(r)
         })?;
         let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.disconnect", &server, "stopped and sign-in forgotten; still installed", "dispatcher");
-        Ok(Value::obj()
-            .with("state", self.state_of(&server, ""))
-            .with("note", Value::str("Nexdra never stored the credential, so there is nothing to delete here; to revoke it fully, remove it where you created it (and unset the variable)"))
-            .with("verified", Value::Bool(true)))
+        let note = Value::str(if matches!(provider, Value::Null) { "Nexdra never stored the credential, so there is nothing to delete here; to revoke it fully, remove it where you created it (and unset the variable)" } else { "the stored sign-in was deleted from this computer (and revoked at the provider when it offers that); the server stays installed" });
+        Ok(Value::obj().with("oauth", provider).with("state", self.state_of(&server, "")).with("note", note).with("verified", Value::Bool(true)))
     }
 
     pub fn uninstall(&self, p: &Value) -> Result<Value, String> {
@@ -558,11 +582,7 @@ impl McpControl {
     fn constraints_from(p: &Value) -> Constraints {
         let c = p.get("constraints");
         Constraints {
-            resources: c
-                .and_then(|c| c.get("resources"))
-                .and_then(|r| r.as_object())
-                .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default())).collect())
-                .unwrap_or_default(),
+            resources: c.and_then(|c| c.get("resources")).and_then(|r| r.as_object()).map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default())).collect()).unwrap_or_default(),
             forbid_args: c.map(|c| strings(c, "forbid_args")).unwrap_or_default(),
         }
     }
@@ -599,13 +619,7 @@ impl McpControl {
             return Err("the rules were written but reading them back did not show them all".into());
         }
         for m in &made {
-            let _ = nexdra_kernel::acs::audit(
-                &self.gov.audit_dir,
-                "mcp.tool_allow",
-                &format!("{}::{}", server, m.tool.clone().unwrap_or_default()),
-                &format!("rule {} scope {}", m.id, m.scope.label()),
-                "dispatcher",
-            );
+            let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.tool_allow", &format!("{}::{}", server, m.tool.clone().unwrap_or_default()), &format!("rule {} scope {}", m.id, m.scope.label()), "dispatcher");
         }
         Ok(Value::obj()
             .with("rules", arr(made.iter().map(|r| r.to_json()).collect()))
@@ -670,13 +684,7 @@ impl McpControl {
         if id.is_empty() && server.is_empty() {
             return Err("give a rule_id, or the server (and tool) whose allowances to take back".into());
         }
-        let live: Vec<Rule> = self
-            .gov
-            .policy
-            .rules()
-            .into_iter()
-            .filter(|r| r.revoked_at.is_none() && (if id.is_empty() { r.server == server && (tool.is_empty() || r.tool.as_deref() == Some(tool.as_str())) } else { r.id == id }))
-            .collect();
+        let live: Vec<Rule> = self.gov.policy.rules().into_iter().filter(|r| r.revoked_at.is_none() && (if id.is_empty() { r.server == server && (tool.is_empty() || r.tool.as_deref() == Some(tool.as_str())) } else { r.id == id })).collect();
         let (deny, rest): (Vec<Rule>, Vec<Rule>) = live.into_iter().partition(|r| r.decision == Decision::Deny);
         let mut done = vec![];
         for r in &rest {
@@ -692,11 +700,58 @@ impl McpControl {
         if done.is_empty() && deny.is_empty() {
             return Err("no active rule matches".into());
         }
-        Ok(Value::obj()
-            .with("revoked", strs(&done))
-            .with("denials_kept", strs(&deny.iter().map(|r| r.id.clone()).collect::<Vec<_>>()))
-            .with("note", Value::str("denials are not lifted from chat; the person removes a denial with their own command"))
-            .with("verified", Value::Bool(true)))
+        Ok(Value::obj().with("revoked", strs(&done)).with("denials_kept", strs(&deny.iter().map(|r| r.id.clone()).collect::<Vec<_>>())).with("note", Value::str("denials are kept here; to lift one use mcp.tool_unrestrict, which asks the person again")).with("verified", Value::Bool(true)))
+    }
+}
+
+impl McpControl {
+    /// Lifts denials (and ask rules) by rule id, or every denial of a server / tool. The tool does NOT become allowed: it goes back to being
+    /// asked about, unless another denial still covers it, which is reported. The result is re-read from the policy, not assumed.
+    pub fn tool_unrestrict(&self, principal: &Principal, p: &Value) -> Result<Value, String> {
+        let id = text(p, "rule_id");
+        let server = text(p, "server");
+        let tool = text(p, "tool");
+        if id.is_empty() && server.is_empty() {
+            return Err("give a rule_id, or the server (and tool) whose denial to lift".into());
+        }
+        let hit: Vec<Rule> = self.gov.policy.rules().into_iter().filter(|r| r.revoked_at.is_none() && r.decision != Decision::Allow && (if id.is_empty() { r.server == server && (tool.is_empty() || r.tool.as_deref() == Some(tool.as_str())) } else { r.id == id })).collect();
+        if hit.is_empty() {
+            return Err("no active denial or ask rule matches".into());
+        }
+        let mut lifted = vec![];
+        for r in &hit {
+            lifted.extend(self.gov.policy.revoke(Some(&r.id), None, None, now_secs())?);
+        }
+        let after = self.gov.policy.rules();
+        if lifted.iter().any(|l| after.iter().any(|r| &r.id == l && r.revoked_at.is_none())) {
+            return Err("a denial was lifted but reading it back shows it still active".into());
+        }
+        let mut now = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        for r in &hit {
+            let srv = r.server.clone();
+            let names: Vec<String> = match &r.tool {
+                Some(t) => vec![t.clone()],
+                None => self.gov.inventory.load(&srv).map(|i| i.tools.iter().map(|t| t.name.clone()).collect()).unwrap_or_default(),
+            };
+            for n in names {
+                if !seen.insert(format!("{}::{}", srv, n)) {
+                    continue;
+                }
+                let rec = self.gov.inventory.load(&srv).and_then(|i| i.tools.into_iter().find(|t| t.name == n));
+                let (h, e) = rec.map(|t| (t.schema_hash, t.effect_hint)).unwrap_or_default();
+                let v = self.gov.policy.evaluate_before_call(&srv, &n, &h, &e, &self.gov.context(principal.id()), now_secs());
+                let (d, why) = match v {
+                    Verdict::Deny { rule, .. } => ("still denied", rule),
+                    Verdict::Allow { rule } => ("allowed", rule),
+                    Verdict::Ask { rule } => ("ask", rule),
+                    Verdict::NoRule => ("ask (no rule: the person is asked at each call)", String::new()),
+                };
+                now.push(Value::obj().with("tool", Value::str(&format!("{}::{}", srv, n))).with("now", Value::str(d)).with("rule", Value::str(&why)));
+            }
+        }
+        let _ = nexdra_kernel::acs::audit(&self.gov.audit_dir, "mcp.tool_unrestrict", if server.is_empty() { &id } else { &server }, &format!("{} rule(s) lifted", lifted.len()), "dispatcher");
+        Ok(Value::obj().with("lifted", strs(&lifted)).with("tools_now", arr(now)).with("note", Value::str("lifting a denial does not allow the tool: it is asked about again unless you also allow it")).with("verified", Value::Bool(true)))
     }
 }
 
@@ -719,20 +774,7 @@ pub fn register(d: &Dispatcher, c: &Arc<McpControl>) -> Result<Vec<&'static str>
     reg!("mcp.uninstall", c, |_pr, v| c.uninstall(v));
     reg!("mcp.tool_allow", c, |pr, v| c.tool_allow(pr, v));
     reg!("mcp.tool_restrict", c, |pr, v| c.tool_restrict(pr, v));
+    reg!("mcp.tool_unrestrict", c, |pr, v| c.tool_unrestrict(pr, v));
     reg!("mcp.tool_revoke", c, |_pr, v| c.tool_revoke(v));
-    Ok(vec![
-        "mcp.discover",
-        "mcp.status",
-        "mcp.install",
-        "mcp.configure",
-        "mcp.sign_in",
-        "mcp.activate",
-        "mcp.deactivate",
-        "mcp.set_mode",
-        "mcp.disconnect",
-        "mcp.uninstall",
-        "mcp.tool_allow",
-        "mcp.tool_restrict",
-        "mcp.tool_revoke",
-    ])
+    Ok(vec!["mcp.discover", "mcp.status", "mcp.install", "mcp.configure", "mcp.sign_in", "mcp.activate", "mcp.deactivate", "mcp.set_mode", "mcp.disconnect", "mcp.uninstall", "mcp.tool_allow", "mcp.tool_restrict", "mcp.tool_unrestrict", "mcp.tool_revoke"])
 }

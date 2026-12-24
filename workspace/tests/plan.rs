@@ -102,19 +102,7 @@ fn project_scope_cannot_plan_on_another_projects_files_and_dependents_are_warned
     let a = file(&w, &p, "a.txt");
     let plan = w.plan_create(&user(), Some(&other), vec![Step::Trash(a.clone())]).unwrap();
     assert!(plan.problems.iter().any(|m| m.contains("not found")), "foreign files answer like missing ones");
-    let n = w
-        .create_object(NewObject {
-            actor: &user(),
-            ty: "note",
-            project_id: Some(&p),
-            fields: Value::obj().with("title", Value::str("uses a")),
-            tags: vec![],
-            label: Label::UserConfirmed,
-            source: "t",
-            op_key: None,
-        })
-        .unwrap()
-        .id;
+    let n = w.create_object(NewObject { actor: &user(), ty: "note", project_id: Some(&p), fields: Value::obj().with("title", Value::str("uses a")), tags: vec![], label: Label::UserConfirmed, source: "t", op_key: None }).unwrap().id;
     w.link(&user(), &n, "references", &a, &WS).unwrap();
     let plan = w.plan_create(&user(), Some(&p), vec![Step::Trash(a)]).unwrap();
     assert!(plan.warnings.iter().any(|m| m.contains("1 other item")), "{:?}", plan.warnings);

@@ -3,7 +3,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
-import { hostBinary } from "./host.ts";
+import { hostBinary, hostProblem } from "./host.ts";
 import { approvalLine, cancelLine, questionLine, replyLine, requestLine } from "./protocolv2.ts";
 
 /** What runSession talks to: the host's lines for one request, and the ways to answer it. */
@@ -18,6 +18,8 @@ export interface Link {
   kill(): void;
   /** Exit status once `lines` has ended: 0 unless the host itself died. */
   exitCode(): Promise<number>;
+  /** The end of what the host wrote to stderr (kept, not printed), for explaining a stop. */
+  stderrTail?(): string;
 }
 
 type Chan = { push: (s: string | null) => void; iter: AsyncIterable<string> };
@@ -43,6 +45,19 @@ function channel(): Chan {
   };
 }
 
+/** One sentence on why a host process ended: its exit code or signal, an error line it sent, and the end of its stderr. */
+export function describeStop(code: number | null, signal: string | null, stderrTail: string, general: string[] = []): string {
+  let said = "";
+  for (const raw of [...general].reverse()) {
+    try {
+      const v = JSON.parse(raw);
+      if (v && v.type === "error" && typeof v.message === "string") { said = v.message; break; }
+    } catch { /* not JSON */ }
+  }
+  const tail = stderrTail.trim().split("\n").slice(-3).join(" | ");
+  return `exited (${signal ? `signal ${signal}` : `code ${code}`})${said ? `; it reported: ${said}` : ""}${tail ? `; it said: ${tail}` : ""}`;
+}
+
 export class ServeConnection {
   private child: ChildProcess;
   private open = new Map<string, Chan>();
@@ -51,11 +66,16 @@ export class ServeConnection {
   readonly stateDir: string;
   /** Lines not tied to a request (recovery notices, protocol errors): kept for diagnostics. */
   readonly general: string[] = [];
+  private tail = "";
+  /** Why the host stopped, once it has (exit code and the last thing it said); empty while it runs. */
+  reason = "";
 
   constructor(stateDir: string, extraArgs: string[] = []) {
     this.stateDir = stateDir;
-    this.child = spawn(hostBinary(), ["serve", "--state", stateDir, ...extraArgs], { stdio: ["pipe", "pipe", "inherit"], env: process.env });
+    this.child = spawn(hostBinary(), ["serve", "--state", stateDir, ...extraArgs], { stdio: ["pipe", "pipe", "pipe"], env: process.env });
     this.child.stdin?.on("error", () => {});
+    // Not printed (the terminal belongs to the interface); kept so a stop can be explained.
+    this.child.stderr?.on("data", (d: Buffer) => (this.tail = (this.tail + String(d)).slice(-2000)));
     const rl = createInterface({ input: this.child.stdout! });
     rl.on("line", (raw) => {
       let v: Record<string, unknown>;
@@ -77,8 +97,9 @@ export class ServeConnection {
         this.open.delete(rid!);
       }
     });
-    this.child.on("close", () => {
+    this.child.on("close", (code, signal) => {
       this.dead = true;
+      this.reason = describeStop(code, signal, this.tail, this.general);
       for (const ch of this.open.values()) ch.push(null);
       this.open.clear();
     });
@@ -96,7 +117,7 @@ export class ServeConnection {
   submit(args: string[], id = this.newId()): Link {
     const ch = channel();
     if (this.dead) {
-      ch.push(JSON.stringify({ type: "error", message: "the nexdra host is not running" }));
+      ch.push(JSON.stringify({ type: "error", message: (this.reason ? `the nexdra host is not running: ${this.reason}` : "the nexdra host is not running") + (hostProblem() ? `. ${hostProblem()}` : "") }));
       ch.push(null);
     } else {
       this.open.set(id, ch);
@@ -109,6 +130,7 @@ export class ServeConnection {
       question: (n, a) => this.write(questionLine(id, n, a)),
       reply: (text, n) => this.write(replyLine(id, text, n)),
       kill: () => this.child.kill("SIGKILL"),
+      stderrTail: () => this.tail,
       exitCode: async () => (this.dead && this.open.has(id) ? 1 : this.dead && this.child.exitCode ? this.child.exitCode : 0),
     };
   }
@@ -129,8 +151,10 @@ export class ServeConnection {
 
 /** The one-shot `run` child, presented as a Link. */
 export function runLink(args: string[]): Link {
-  const child = spawn(hostBinary(), ["run", ...args], { stdio: ["pipe", "pipe", "inherit"], env: process.env });
+  const child = spawn(hostBinary(), ["run", ...args], { stdio: ["pipe", "pipe", "pipe"], env: process.env });
   child.stdin.on("error", () => {});
+  let tail = "";
+  child.stderr.on("data", (d: Buffer) => (tail = (tail + String(d)).slice(-2000)));
   const w = (o: unknown) => child.stdin.write(JSON.stringify(o) + "\n");
   return {
     lines: createInterface({ input: child.stdout }),
@@ -140,5 +164,6 @@ export function runLink(args: string[]): Link {
     reply: (text, id) => w({ type: "approval_reply", text, ...(id === undefined ? {} : { id }) }),
     kill: () => child.kill("SIGKILL"),
     exitCode: () => new Promise((res) => (child.exitCode !== null ? res(child.exitCode) : child.on("close", (c) => res(c ?? 1)))),
+    stderrTail: () => tail,
   };
 }

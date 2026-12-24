@@ -5,8 +5,8 @@
 
 use crate::hooks::{ExternalHook, HookEvent, HookRegistry};
 use crate::host::{ExtensionHost, ExternalTool, ToolGovernance};
-use crate::manifest::{ExtensionManifest, ToolDecl};
 use crate::mcp_policy::{now_secs, Changes, Inventory, McpGovernance, ToolRecord};
+use crate::manifest::{ExtensionManifest, ToolDecl};
 use nexdra_kernel::acs::CapabilityKind;
 use nexdra_kernel::event::Event;
 use nexdra_kernel::event_bus::EventBus;
@@ -109,6 +109,11 @@ impl ExtensionManager {
                 args.extend(["--url".into(), url.clone()]);
                 if let Some(b) = &d.bearer_env {
                     args.extend(["--bearer-env".into(), b.clone()]); // the NAME only; the adapter reads the value from its environment
+                }
+                if d.oauth {
+                    // the sign-in's token file is <config>/oauth/<id>.token.json; the extension folder is <config>/extensions/<id>
+                    let cfg = m.dir.parent().and_then(|p| p.parent()).ok_or("cannot find the config folder for the OAuth sign-in")?;
+                    args.extend(["--oauth-dir".into(), cfg.to_string_lossy().to_string(), "--oauth-id".into(), m.base.module_id.clone()]);
                 }
             } else {
                 args.extend(["--".into(), d.command.clone()]);

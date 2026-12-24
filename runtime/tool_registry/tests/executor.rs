@@ -232,3 +232,14 @@ fn events_never_contain_tool_input() {
     let all: String = env.bus.history().iter().map(|e| json::to_string(&e.to_json())).collect();
     assert!(!all.contains("TOPSECRET-VALUE-9917"));
 }
+
+#[test]
+fn schema_annotation_keywords_are_accepted_and_ignored_and_min_items_is_enforced() {
+    use nexdra_tool_runtime::schema::{check_schema, validate};
+    let s = nexdra_kernel::json::parse(r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"t","type":"object","properties":{"paths":{"type":"array","minItems":1,"items":{"type":"string"},"title":"p","default":[]}},"required":["paths"]}"#).unwrap();
+    assert!(check_schema(&s).is_ok(), "annotations promise nothing, so they are fine");
+    assert!(validate(&s, &nexdra_kernel::json::parse(r#"{"paths":["a"]}"#).unwrap()).is_ok());
+    assert!(validate(&s, &nexdra_kernel::json::parse(r#"{"paths":[]}"#).unwrap()).is_err(), "minItems is enforced, not ignored");
+    // a keyword that asserts something the validator does not check is still refused
+    assert!(check_schema(&nexdra_kernel::json::parse(r#"{"type":"string","pattern":"^a"}"#).unwrap()).is_err());
+}

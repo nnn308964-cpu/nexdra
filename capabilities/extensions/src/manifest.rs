@@ -62,6 +62,9 @@ pub struct McpDecl {
     pub url: Option<String>,
     /// Name of the environment variable that holds a bearer token for `url`. Only the NAME is in the manifest.
     pub bearer_env: Option<String>,
+    /// The server signs the person in with OAuth (authorization code + PKCE; see capabilities/mcp/mcp_oauth.py). The tokens live in a private file
+    /// next to the config folder, never in the manifest. Exclusive with `bearer_env`.
+    pub oauth: bool,
     /// Names of environment variables the server needs (tokens, keys). Only the NAMES are in the manifest; the values
     /// are read from the host's own environment when the server starts and are never stored or logged.
     pub env: Vec<String>,
@@ -214,6 +217,10 @@ impl ExtensionManifest {
                     }
                     check_env_name(b, "mcp.bearer_env")?;
                 }
+                let oauth = m.get("oauth").and_then(|c| c.as_bool()).unwrap_or(false);
+                if oauth && (url.is_none() || bearer_env.is_some()) {
+                    return Err("mcp.oauth needs an mcp.url server and cannot be combined with mcp.bearer_env".into());
+                }
                 let mut skills = Vec::new();
                 if let Some(obj) = m.get("skills").and_then(|x| x.as_object()) {
                     for (tool, rel) in obj {
@@ -234,7 +241,7 @@ impl ExtensionManifest {
                         env.push(b.clone());
                     }
                 }
-                Some(McpDecl { permissions: perms, command, args: strs(m, "args")?, url, bearer_env, env, skills })
+                Some(McpDecl { permissions: perms, command, args: strs(m, "args")?, url, bearer_env, oauth, env, skills })
             }
         };
         match base.module_type.as_str() {

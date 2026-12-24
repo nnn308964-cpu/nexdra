@@ -514,3 +514,12 @@ Install, configure and uninstall call `mcp_manager.py`; start and stop call `Ext
 
 ## D-189 The 500 are targets, not servers
 `targets.json` lists what to reach, marked `unverified`, with no commands or addresses. Only an entry with a configured catalogue id is called installable. This keeps the file from claiming that servers exist.
+
+## D-190 OAuth is a separate helper whose only output is a private token file
+`mcp_oauth.py` does the standard flow; the adapter asks it for the token on every request (so renewal is picked up) and nothing else holds the token: not the manifest, not an argument, not the environment, not the audit log. Sign-in is started by an operation, but the person's browser does the approving. Rejected: pasting a code into the chat (a one-time secret) and driving a browser for the person.
+
+## D-191 Emergency Lockdown reaches the MCP policy through the policy's own read path
+Lockdown is a marker file written by another process, so the policy store checks for it on every evaluation and revokes the standing allowances then. Allowances are never restored by lifting the lockdown.
+
+## D-192 A stopped host explains itself
+The web bridge, the CLI and the SDK keep the host's exit code, the last error line it sent and the end of its stderr, and say them. A version check (`nexdra-host version` against `VERSION`) names an older or wrong program as the likely cause. `unknown command` from the host is a version problem, not "not found".

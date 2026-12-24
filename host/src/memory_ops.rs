@@ -39,10 +39,7 @@ pub fn memory_export(state: &Path) -> Result<Value, String> {
         return Err(format!("the export holds {} facts but the memory has {}; it was not trusted", n, mem.all().len()));
     }
     audit(state, "memory.export", &file.to_string_lossy(), &format!("{} memories exported to a file", n));
-    Ok(Value::obj()
-        .with("file", Value::str(&file.to_string_lossy()))
-        .with("count", Value::Num(n as f64))
-        .with("note", Value::str("The memories were written to that file on this device and are not shown here.")))
+    Ok(Value::obj().with("file", Value::str(&file.to_string_lossy())).with("count", Value::Num(n as f64)).with("note", Value::str("The memories were written to that file on this device and are not shown here.")))
 }
 
 /// Turns memory saving and retrieval on or off and reads the setting back. Stored facts are not touched.

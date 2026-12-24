@@ -125,28 +125,10 @@ impl Tool for HarnessTool {
                         let doc = nexdra_kernel::operations::DOCS.iter().find(|d| d.id == o.id);
                         let ex = doc.map(|d| d.example_en).unwrap_or("");
                         let inputs = Value::Arr(doc.map(|d| d.inputs.iter().map(|i| Value::str(i)).collect()).unwrap_or_default());
-                        Value::obj()
-                            .with("id", Value::str(o.id))
-                            .with("title", Value::str(o.title))
-                            .with("risk", Value::str(o.risk))
-                            .with("authorization", Value::str(o.auth.name()))
-                            .with("available_now", Value::Bool(o.implemented))
-                            .with("example", Value::str(ex))
-                            .with("inputs", inputs)
-                            .with("workflow", Value::str(doc.map(|d| d.workflow).unwrap_or("")))
-                            .with(
-                                "handler",
-                                match doc.map(|d| d.handler) {
-                                    Some(nexdra_kernel::operations::Handler::Real { file, func }) => Value::str(&format!("{} :: {}", file, func)),
-                                    _ => Value::str("NOT_IMPLEMENTED"),
-                                },
-                            )
+                        Value::obj().with("id", Value::str(o.id)).with("title", Value::str(o.title)).with("risk", Value::str(o.risk)).with("authorization", Value::str(o.auth.name())).with("available_now", Value::Bool(o.implemented)).with("example", Value::str(ex)).with("inputs", inputs).with("workflow", Value::str(doc.map(|d| d.workflow).unwrap_or(""))).with("handler", match doc.map(|d| d.handler) { Some(nexdra_kernel::operations::Handler::Real { file, func }) => Value::str(&format!("{} :: {}", file, func)), _ => Value::str("NOT_IMPLEMENTED") })
                     })
                     .collect();
-                Ok(Value::obj()
-                    .with("status", Value::str("ok"))
-                    .with("actions", Value::Arr(rows))
-                    .with("note", Value::str("Discovery only. Asking for one of these still goes through the person's permission.")))
+                Ok(Value::obj().with("status", Value::str("ok")).with("actions", Value::Arr(rows)).with("note", Value::str("Discovery only. Asking for one of these still goes through the person's permission.")))
             }
             "diagnose" => {
                 let checks = doctor::run(&self.state, self.config_dir.as_deref(), std::time::SystemTime::now());

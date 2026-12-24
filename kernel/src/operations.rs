@@ -44,18 +44,7 @@ pub struct Operation {
     pub note: &'static str,
 }
 
-const fn op(
-    id: &'static str,
-    manager: &'static str,
-    title: &'static str,
-    capability: &'static str,
-    risk: &'static str,
-    auth: AuthMode,
-    reversible: bool,
-    verification: &'static str,
-    implemented: bool,
-    note: &'static str,
-) -> Operation {
+const fn op(id: &'static str, manager: &'static str, title: &'static str, capability: &'static str, risk: &'static str, auth: AuthMode, reversible: bool, verification: &'static str, implemented: bool, note: &'static str) -> Operation {
     Operation { id, version: 1, manager, title, capability, risk, auth, reversible, verification, implemented, note }
 }
 
@@ -82,7 +71,7 @@ pub const REGISTRY: &[Operation] = &[
     op("updates.apply", "updates", "Apply an update", "updates.apply", "RED", FreshEachTime, false, "the version is read back", false, "NOT_IMPLEMENTED here: the updater (update/nexdra_update.py, with rollback) exists as a command, but its network path has not been run end to end from the host, so it is not model-callable"),
     op("logs.clear", "logs", "Clear old logs and session data", "logs.delete", "RED", FreshEachTime, false, "the old items are re-listed", true, "only what the person's retention policy marks old; audit logs can never be cleared from chat"),
     // MCP servers: lifecycle and per-tool permissions (handlers in host/src/mcp_ops.rs). Starting a server never allows its tools.
-    op("mcp.discover", "mcp", "Search the 500 MCP integration targets", "mcp.read", "GREEN", None, true, "results come from the catalogue files; each says whether it can be installed now", true, "read-only; a target is not proof a server exists, and no install command is invented"),
+    op("mcp.discover", "mcp", "Search the 500 MCP integration targets", "mcp.read", "GREEN", None, true, "results come from the catalogue files; each says whether it can be installed now", true, "read-only; a target is not proof a server exists, and no install command is invented; with registry: true the best match's name is looked up in the official MCP Registry and the answer is a list of candidates to review"),
     op("mcp.status", "mcp", "Show MCP servers, their state and their tools", "mcp.read", "GREEN", None, true, "every field is read from the live state", true, "read-only; tool descriptions are shown as the server's own untrusted text"),
     op("mcp.install", "mcp", "Install an MCP server (not started)", "mcp.manage", "YELLOW", Conversational, true, "the server is found on disk afterwards", true, "from the catalogue or an address the person gave; nothing is started and no tool is allowed"),
     op("mcp.configure", "mcp", "Set which variable holds an MCP server's token", "mcp.manage", "YELLOW", Conversational, true, "the manifest is read back", true, "only the NAME of the variable; a token is never accepted"),
@@ -94,6 +83,7 @@ pub const REGISTRY: &[Operation] = &[
     op("mcp.uninstall", "mcp", "Uninstall an MCP server", "mcp.uninstall", "RED", FreshEachTime, false, "the server is gone and its tool list and decisions are removed", true, "stops it, removes it, deletes its stored tool list and revokes every decision about its tools"),
     op("mcp.tool_allow", "mcp", "Allow named MCP tools without asking each time", "mcp.policy", "RED", FreshEachTime, true, "each rule is read back", true, "exact tool names only, with scope, time limit and argument limits; a changed tool description or schema stops the allowance"),
     op("mcp.tool_restrict", "mcp", "Deny or always ask about MCP tools", "mcp.policy", "YELLOW", Conversational, true, "each rule is read back", true, "a denial always wins over an allowance"),
+    op("mcp.tool_unrestrict", "mcp", "Lift a denial or an always-ask rule on MCP tools", "mcp.policy", "RED", FreshEachTime, true, "the rule is no longer active and the tool's decision is re-read", true, "widens what may happen, so it asks again each time; the tool becomes asked-about, not allowed"),
     op("mcp.tool_revoke", "mcp", "Take back allowances for MCP tools", "mcp.policy", "GREEN", None, true, "the rules are no longer active", true, "reduces authority; denials are not lifted from chat"),
     op("permissions.inspect", "permissions", "Show what the AI can do right now", "permissions.read", "GREEN", None, true, "the view comes from the live permission engine", true, "read-only; in every permission mode"),
     op("permissions.grant", "permissions", "Give the AI a bounded permission", "permissions.grant", "RED", FreshEachTime, true, "the grant is listed with its scope and expiry", true, "ACS and Hybrid modes only (request_capability); the person approves each one"),
@@ -158,10 +148,7 @@ pub struct ActionDoc {
 pub enum Handler {
     /// `file` is relative to the repository root; `func` is the function name, optionally followed by a space and a note
     /// (for example `execute (arm "clear_scope")`). A test checks that the file really contains `fn <name>`.
-    Real {
-        file: &'static str,
-        func: &'static str,
-    },
+    Real { file: &'static str, func: &'static str },
     NotImplemented,
 }
 
@@ -185,7 +172,7 @@ pub const DOCS: &[ActionDoc] = &[
     ActionDoc { id: "memory.erase", aliases: &["erase a memory completely", "wipe a memory from everywhere", "امسح ذكرى نهائيا"], example_en: "Erase that memory from every file.", example_ar: "امسح الذكرى دي من كل الملفات.", inputs: &["id:string"], workflow: "asks again each time; irreversible", handler: Handler::Real { file: "memory/src/engine.rs", func: "Engine::purge" } },
     ActionDoc { id: "memory.export", aliases: &["export memories", "download my memories", "صدر الذكريات"], example_en: "Export my memories.", example_ar: "صدر ذكرياتي.", inputs: &[], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/memory_ops.rs", func: "memory_export" } },
     ActionDoc { id: "memory.capture_toggle", aliases: &["stop remembering", "turn memory on", "turn memory off", "وقف الذاكرة"], example_en: "Stop saving memories.", example_ar: "وقف حفظ الذكريات.", inputs: &["enabled:boolean"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/memory_ops.rs", func: "memory_capture_toggle" } },
-    ActionDoc { id: "mcp.discover", aliases: &["find an mcp server for", "search for an mcp server", "is there an mcp for", "which mcp servers exist for", "دور على سيرفر mcp"], example_en: "Is there an MCP server for Postgres?", example_ar: "في سيرفر mcp لـ Postgres؟", inputs: &["query?:string", "category?:string", "first_wave?:boolean", "limit?:number"], workflow: "none: read-only", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::discover" } },
+    ActionDoc { id: "mcp.discover", aliases: &["find an mcp server for", "search for an mcp server", "is there an mcp for", "which mcp servers exist for", "دور على سيرفر mcp"], example_en: "Is there an MCP server for Postgres?", example_ar: "في سيرفر mcp لـ Postgres؟", inputs: &["query?:string", "category?:string", "first_wave?:boolean", "registry?:boolean", "limit?:number"], workflow: "none: read-only", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::discover" } },
     ActionDoc { id: "mcp.status", aliases: &["show mcp servers", "which mcp servers are running", "list mcp tools", "what tools does the server have", "اعرض سيرفرات mcp"], example_en: "Which MCP servers are running, and what tools does GitHub have?", example_ar: "ايه سيرفرات mcp الشغالة؟", inputs: &["server?:string", "tools?:boolean"], workflow: "none: read-only", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::status" } },
     ActionDoc { id: "mcp.install", aliases: &["install an mcp server", "add an mcp server", "prepare the github server", "ثبت سيرفر mcp"], example_en: "Install the GitHub MCP server.", example_ar: "ثبت سيرفر mcp بتاع جيت هاب.", inputs: &["server:string", "url?:string", "bearer_env?:string", "params?:object"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::install" } },
     ActionDoc { id: "mcp.configure", aliases: &["set the token variable", "configure the mcp token name", "حدد اسم متغير التوكن"], example_en: "GitHub's token is in MY_GITHUB_TOKEN.", example_ar: "التوكن في المتغير MY_GITHUB_TOKEN.", inputs: &["server:string", "bearer_env:string"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::configure" } },
@@ -197,6 +184,7 @@ pub const DOCS: &[ActionDoc] = &[
     ActionDoc { id: "mcp.uninstall", aliases: &["uninstall the mcp server", "remove the mcp server", "احذف سيرفر mcp"], example_en: "Uninstall the Notion server completely.", example_ar: "احذف سيرفر نوشن خالص.", inputs: &["server:string"], workflow: "prepare_action (asks again each time), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::uninstall" } },
     ActionDoc { id: "mcp.tool_allow", aliases: &["allow the tool without asking", "always allow this mcp tool", "let the server read files", "اسمح بالأداة من غير ما تسأل"], example_en: "Allow GitHub's read_file in this project for one hour.", example_ar: "اسمح بأداة read_file في المشروع ده لمدة ساعة.", inputs: &["server:string", "tools:string[]", "scope?:string", "duration_seconds?:number", "once?:boolean", "constraints?:object", "instruction?:string"], workflow: "prepare_action (asks again each time), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::tool_allow" } },
     ActionDoc { id: "mcp.tool_restrict", aliases: &["never use this mcp tool", "deny the tool", "always ask before this tool", "امنع الأداة دي"], example_en: "Never let the server delete anything.", example_ar: "ممنوع السيرفر يمسح أي حاجة.", inputs: &["server:string", "decision:string", "tools?:string[]", "effect_group?:string", "all_tools?:boolean", "scope?:string", "duration_seconds?:number", "instruction?:string"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::tool_restrict" } },
+    ActionDoc { id: "mcp.tool_unrestrict", aliases: &["lift the denial", "unblock the mcp tool", "i changed my mind about the tool", "let the tool be used again", "ارفع المنع عن الأداة"], example_en: "I changed my mind: lift the block on delete_file.", example_ar: "غيرت رأيي: ارفع المنع عن delete_file.", inputs: &["rule_id?:string", "server?:string", "tool?:string"], workflow: "prepare_action (asks again each time), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::tool_unrestrict" } },
     ActionDoc { id: "mcp.tool_revoke", aliases: &["take back the tool permission", "stop allowing the mcp tool", "ارجع الصلاحية بتاعة الأداة"], example_en: "Stop allowing read_file on GitHub.", example_ar: "وقف السماح بـ read_file على جيت هاب.", inputs: &["rule_id?:string", "server?:string", "tool?:string"], workflow: "none: reducing authority needs no approval", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::tool_revoke" } },
     ActionDoc { id: "permissions.inspect", aliases: &["what can you do", "show permissions", "what are you allowed to do", "ايه صلاحياتك", "اعرض الصلاحيات", "انت مسموحلك بإيه"], example_en: "What are you allowed to do right now?", example_ar: "انت مسموحلك تعمل إيه دلوقتي؟", inputs: &[], workflow: "none: read-only", handler: Handler::Real { file: "host/src/permissions_view.rs", func: "view" } },
     ActionDoc { id: "permissions.grant", aliases: &["give permission", "allow you to", "let you write", "اديك صلاحية", "اسمحلك", "سيبك تكتب"], example_en: "Let the assistant write in the docs folder for one hour.", example_ar: "اسمح للمساعد يكتب في فولدر الدوكس لمدة ساعة.", inputs: &["capability:string", "scope?:path|pattern|workspace", "duration_seconds?:number", "reason:string"], workflow: "request_capability: the person is asked, with scope and duration shown, each time", handler: Handler::Real { file: "capabilities/builtin_tools/src/acs.rs", func: "execute" } },
@@ -239,17 +227,12 @@ pub fn discover(query: &str, limit: usize) -> Vec<&'static Operation> {
         .filter_map(|o| {
             let mut sc = 0;
             let title = o.title.to_lowercase();
-            if title.contains(&q) {
-                sc += 6;
-            }
+            if title.contains(&q) { sc += 6; }
             if let Some(d) = DOCS.iter().find(|d| d.id == o.id) {
                 for a in d.aliases {
                     let a = a.to_lowercase();
-                    if q.contains(&a) || a.contains(&q) {
-                        sc += 10;
-                    } else {
-                        sc += words.iter().filter(|w| a.contains(*w)).count() * 2;
-                    }
+                    if q.contains(&a) || a.contains(&q) { sc += 10; }
+                    else { sc += words.iter().filter(|w| a.contains(*w)).count() * 2; }
                 }
             }
             sc += words.iter().filter(|w| title.contains(*w)).count();
@@ -299,9 +282,7 @@ pub fn validate() -> Vec<String> {
                 Option::None => bad.push(format!("'{}' has no doc (aliases, examples, inputs, handler)", o.id)),
                 Some(d) if o.implemented && d.handler == Handler::NotImplemented => bad.push(format!("'{}' is marked implemented but has no execution handler (NotImplemented)", o.id)),
                 Some(d) if d.workflow.is_empty() => bad.push(format!("'{}' does not say how it is authorized", o.id)),
-                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => {
-                    bad.push(format!("'{}' names a workflow step as its handler", o.id))
-                }
+                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => bad.push(format!("'{}' names a workflow step as its handler", o.id)),
                 _ => {}
             }
         }
@@ -344,9 +325,7 @@ mod tests {
         assert_eq!(v, registry_version(), "the same build always gives the same version");
         // Redefining one operation must change it: hash the same text with one version bumped.
         let mut text = String::new();
-        for o in REGISTRY {
-            text.push_str(&format!("{}|{}|{}|{}|{}|{};", o.id, if o.id == "harness.compression" { o.version + 1 } else { o.version }, o.risk, o.auth.name(), o.capability, o.implemented));
-        }
+        for o in REGISTRY { text.push_str(&format!("{}|{}|{}|{}|{}|{};", o.id, if o.id == "harness.compression" { o.version + 1 } else { o.version }, o.risk, o.auth.name(), o.capability, o.implemented)); }
         assert_ne!(crate::checksum::sha256_hex(text.as_bytes())[..16].to_string(), v);
     }
     #[test]

@@ -1,6 +1,7 @@
 // Running one agent session through nexdra-host and presenting it. Used by `nexdra run` and by the REPL.
 
 import { createInterface } from "node:readline";
+import { hostProblem } from "./host.ts";
 import { runLink, type Link, type ServeConnection } from "./serveclient.ts";
 import type { ActivityMonitor } from "./activity.ts";
 import { ActivityMonitor as AM } from "./activity.ts";
@@ -259,7 +260,7 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
   const code: number = await link.exitCode();
   // Completion guard (delivery side): a request never ends silently. No result line and no error line = the runtime died.
   if (!result && !errored && !cancelled) {
-    const msg = missingResultError(code);
+    const msg = missingResultError(code, link.stderrTail?.() ?? "", hostProblem());
     if (!p.json) {
       if (!atLineStart) p.stdout.write("\n");
       p.stderr.write(msg + "\n");

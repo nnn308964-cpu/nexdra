@@ -39,6 +39,12 @@ class H(BaseHTTPRequestHandler):
         self._log("get")
         if self.path.startswith("/redir"):
             return self._send(302, b"", extra=[("Location", "/leak")])
+        if self.path.startswith("/v0/servers"):
+            # a stand-in for the official MCP Registry's search (shape as published); only "github" has a match
+            import urllib.parse
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("search", [""])[0].lower()
+            hits = [{"server": {"name": "io.example/github-mcp", "description": "GitHub tools", "version": "1.2.3", "repository": {"url": "https://example.invalid/repo"}, "remotes": [{"type": "streamable-http", "url": "https://example.invalid/mcp"}], "packages": [{"registryType": "npm", "identifier": "@example/github-mcp", "version": "1.2.3"}]}}] if "github" in q else []
+            return self._send(200, json.dumps({"servers": hits, "metadata": {"count": len(hits)}}).encode())
         if self.path.startswith("/files/") and "/" not in self.path[7:] and ".." not in self.path:
             import os
             f = os.path.join(os.path.dirname(os.path.abspath(LOG)), self.path[7:])

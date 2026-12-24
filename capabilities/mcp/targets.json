@@ -4219,5 +4219,15 @@
    "status": "unverified",
    "catalog_id": null
   }
- ]
+ ],
+ "verifications": {
+  "filesystem": {
+   "status": "verified",
+   "scope": "connect, full tool list, call, kill and restore, stop; no sign-in involved (this server has none)",
+   "source": "npm package @modelcontextprotocol/server-filesystem (reference server)",
+   "method": "stdio via npx, from the catalogue entry 'filesystem'",
+   "checked": "2026-12-23",
+   "test": "host/tests/mcp_real.rs (ignored by default: needs npx and the npm registry)"
+  }
+ }
 }

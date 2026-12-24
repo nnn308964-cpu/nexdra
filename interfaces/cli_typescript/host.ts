@@ -1,7 +1,7 @@
 // Locating and calling the nexdra-host binary. Management commands print one JSON line; sessions stream lines.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseLine, type HostLine } from "./render.ts";
@@ -20,6 +20,27 @@ export function hostBinary(): string {
   found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   if (found.length > 0) return found[0];
   throw new Error("nexdra-host not found: build it (cargo build --release -p nexdra-host) or set NEXDRA_HOST_BIN");
+}
+
+let problemCache: string | undefined;
+/** A mismatch between this CLI and the nexdra-host program it would run (older build, wrong file), or "" when they agree. Checked once per process
+ * by asking the program itself (`nexdra-host version`) and comparing with the VERSION file next to this CLI. */
+export function hostProblem(): string {
+  if (problemCache !== undefined) return problemCache;
+  let bin = "";
+  try {
+    bin = hostBinary();
+    const r = spawnSync(bin, ["version"], { encoding: "utf8", timeout: 15_000, env: process.env });
+    if (r.error) return (problemCache = `the host program ${bin} cannot be started: ${r.error.message} (wrong architecture, or not executable)`);
+    const line = r.stdout.split("\n").map(parseLine).find((l): l is HostLine => l !== null);
+    if (!line || line.type !== "version") return (problemCache = `the host program ${bin} did not answer \`version\` (it is probably an older build than this CLI): rebuild it with \`cargo build --release -p nexdra-host\``);
+    let want = "";
+    try { want = readFileSync(join(repoRoot, "VERSION"), "utf8").trim(); } catch { /* no VERSION file: nothing to compare */ }
+    if (want && String(line.version) !== want) return (problemCache = `the host program ${bin} is version ${String(line.version)} but this CLI is ${want}: rebuild it with \`cargo build --release -p nexdra-host\``);
+    return (problemCache = "");
+  } catch (e) {
+    return (problemCache = (e as Error).message);
+  }
 }
 
 export type HostReply = { ok: boolean; line: HostLine | null; error: string };
