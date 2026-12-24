@@ -126,9 +126,15 @@ export function formatError(e: { what: string; affected?: string; why?: string; 
   return out.join("\n");
 }
 
+/** A message that is already in the one error layout (it came from this CLI, not from the host) is shown as it is: formatting it again doubled "error:" and added a wrong code. */
+export function alreadyFormatted(m: string): boolean {
+  return /^error: .*\[[A-Z]+-[A-Z0-9]+\]/.test(m.split("\n")[0] ?? "");
+}
+
 /** An error from a command (not a model request) in the one error layout. No "completed" line: a command either did its one job or it did not. */
 export function renderCommandError(message: string): string {
   const m = message.trim() || "unknown error";
+  if (alreadyFormatted(m)) return m;
   const [first, ...rest] = m.split("\n");
   const rules: [RegExp, string, string][] = [
     [/api[ _-]?key|unauthori[sz]ed|\b401\b|\b403\b|forbidden/i, "CMD-AUTH", "check the provider key with `nexdra provider`"],
@@ -143,6 +149,7 @@ export function renderCommandError(message: string): string {
 /** An error line the host sent during a request, in the one error layout. Hints come only from what the message itself says. */
 export function renderHostError(message: string): string {
   const m = message.trim() || "unknown error";
+  if (alreadyFormatted(m)) return m;
   const [first, ...rest] = m.split("\n");
   const rules: [RegExp, string, string][] = [
     [/api[ _-]?key|unauthori[sz]ed|\b401\b|\b403\b|forbidden/i, "ERR-AUTH", "check the provider key with /provider, then retry"],

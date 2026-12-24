@@ -7,6 +7,7 @@ development and are kept as history; statements in them describe the state at th
 
 ## Unreleased
 
+- `mcp.refresh` (re-read a running MCP server's tools and report what changed); `nexdra-host lockdown on` revokes standing MCP allowances immediately.
 - OAuth sign-in for MCP servers reached by address (`mcp.install` with `oauth: true`, then `mcp.sign_in`): authorization code with PKCE, a one-shot listener on this computer, the token in a private file, renewal before it expires, revocation on disconnect. Tested only against a local mock provider.
 - `mcp.discover` with `registry: true` checks a target against the official MCP Registry and answers with candidates to review; `filesystem` is marked verified (run as a real server).
 - When `nexdra-host` stops or is the wrong build, the web page, the TUI and the SDK now say why (exit code, the error it sent, the end of its stderr) instead of "the nexdra host is not running". The web bridge restarts the host and says to send the message again. `nexdra-host version` is compared with `VERSION`; an older or wrong host program is named as the likely cause with the rebuild command, and `unknown command` from the host is `CMD-VERSION`, not "not found". Not reproduced on Termux armv8l 32-bit (no such device here): the cause there is still unknown until the new message is read on the device.

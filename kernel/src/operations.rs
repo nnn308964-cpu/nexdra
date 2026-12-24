@@ -44,18 +44,7 @@ pub struct Operation {
     pub note: &'static str,
 }
 
-const fn op(
-    id: &'static str,
-    manager: &'static str,
-    title: &'static str,
-    capability: &'static str,
-    risk: &'static str,
-    auth: AuthMode,
-    reversible: bool,
-    verification: &'static str,
-    implemented: bool,
-    note: &'static str,
-) -> Operation {
+const fn op(id: &'static str, manager: &'static str, title: &'static str, capability: &'static str, risk: &'static str, auth: AuthMode, reversible: bool, verification: &'static str, implemented: bool, note: &'static str) -> Operation {
     Operation { id, version: 1, manager, title, capability, risk, auth, reversible, verification, implemented, note }
 }
 
@@ -88,6 +77,7 @@ pub const REGISTRY: &[Operation] = &[
     op("mcp.configure", "mcp", "Set which variable holds an MCP server's token", "mcp.manage", "YELLOW", Conversational, true, "the manifest is read back", true, "only the NAME of the variable; a token is never accepted"),
     op("mcp.sign_in", "mcp", "Begin or check an MCP server's sign-in", "mcp.manage", "YELLOW", Conversational, true, "the check really starts the server and lists its tools", true, "credentials are variable names set outside the chat; OAuth sign-in is not built; signing in does not activate unless then_activate was asked for"),
     op("mcp.activate", "mcp", "Start installed MCP servers", "mcp.manage", "YELLOW", Conversational, true, "the server is loaded and healthy afterwards", true, "may name several servers; activating allows none of their tools"),
+    op("mcp.refresh", "mcp", "Re-read a running MCP server's tool list", "mcp.manage", "YELLOW", Conversational, true, "the stored list is read back and compared with the old one", true, "restarts the connection; reports added, removed and changed tools and the allowances that stop applying"),
     op("mcp.deactivate", "mcp", "Stop MCP servers", "mcp.read", "GREEN", None, true, "the server is no longer loaded", true, "reduces what is running; the server stays installed and its tool decisions are kept; may name all except some"),
     op("mcp.set_mode", "mcp", "Set an MCP server to persistent or on demand", "mcp.manage", "YELLOW", Conversational, true, "the mode is read back", true, "changes only when it starts, not what any tool may do"),
     op("mcp.disconnect", "mcp", "Disconnect an MCP server (stop it and forget the sign-in)", "mcp.manage", "YELLOW", Conversational, true, "the server is stopped and no sign-in is pending", true, "stays installed; the credential itself lives outside Nexdra"),
@@ -159,10 +149,7 @@ pub struct ActionDoc {
 pub enum Handler {
     /// `file` is relative to the repository root; `func` is the function name, optionally followed by a space and a note
     /// (for example `execute (arm "clear_scope")`). A test checks that the file really contains `fn <name>`.
-    Real {
-        file: &'static str,
-        func: &'static str,
-    },
+    Real { file: &'static str, func: &'static str },
     NotImplemented,
 }
 
@@ -192,6 +179,7 @@ pub const DOCS: &[ActionDoc] = &[
     ActionDoc { id: "mcp.configure", aliases: &["set the token variable", "configure the mcp token name", "حدد اسم متغير التوكن"], example_en: "GitHub's token is in MY_GITHUB_TOKEN.", example_ar: "التوكن في المتغير MY_GITHUB_TOKEN.", inputs: &["server:string", "bearer_env:string"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::configure" } },
     ActionDoc { id: "mcp.sign_in", aliases: &["open github so i can sign in", "sign in to the mcp server", "check the mcp sign in", "سجل دخول سيرفر mcp"], example_en: "Let me sign in to GitHub, then activate it.", example_ar: "خليني أسجل دخول جيت هاب وبعدين شغله.", inputs: &["server:string", "step:string", "then_activate?:boolean"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::sign_in" } },
     ActionDoc { id: "mcp.activate", aliases: &["activate the mcp server", "turn on the server", "start the mcp server", "شغل سيرفر mcp"], example_en: "Activate GitHub and Notion.", example_ar: "شغل جيت هاب ونوشن.", inputs: &["servers?:string[]", "all?:boolean", "except?:string[]"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::activate" } },
+    ActionDoc { id: "mcp.refresh", aliases: &["refresh the mcp tools", "re-read the server tools", "did the server change its tools", "حدّث أدوات السيرفر"], example_en: "Check whether GitHub changed its tools.", example_ar: "شوف لو جيت هاب غيّر أدواته.", inputs: &["server:string"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::refresh" } },
     ActionDoc { id: "mcp.deactivate", aliases: &["deactivate the mcp server", "turn off the server", "disable all mcp servers except", "وقف سيرفر mcp"], example_en: "Turn off every MCP server except GitHub.", example_ar: "وقف كل سيرفرات mcp ما عدا جيت هاب.", inputs: &["servers?:string[]", "all?:boolean", "except?:string[]"], workflow: "none: reducing what runs needs no approval", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::deactivate" } },
     ActionDoc { id: "mcp.set_mode", aliases: &["keep the server always on", "start the server only when needed", "make the server on demand", "خلي السيرفر عند الطلب"], example_en: "Make Notion start only when needed.", example_ar: "خلي نوشن يشتغل عند الطلب بس.", inputs: &["server:string", "mode:string"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::set_mode" } },
     ActionDoc { id: "mcp.disconnect", aliases: &["disconnect the mcp server", "sign out of the server", "سجل خروج من سيرفر mcp"], example_en: "Disconnect GitHub but keep it installed.", example_ar: "افصل جيت هاب بس سيبه متثبت.", inputs: &["server:string"], workflow: "prepare_action (the person says yes in chat), then execute_action", handler: Handler::Real { file: "host/src/mcp_ops.rs", func: "McpControl::disconnect" } },
@@ -241,17 +229,12 @@ pub fn discover(query: &str, limit: usize) -> Vec<&'static Operation> {
         .filter_map(|o| {
             let mut sc = 0;
             let title = o.title.to_lowercase();
-            if title.contains(&q) {
-                sc += 6;
-            }
+            if title.contains(&q) { sc += 6; }
             if let Some(d) = DOCS.iter().find(|d| d.id == o.id) {
                 for a in d.aliases {
                     let a = a.to_lowercase();
-                    if q.contains(&a) || a.contains(&q) {
-                        sc += 10;
-                    } else {
-                        sc += words.iter().filter(|w| a.contains(*w)).count() * 2;
-                    }
+                    if q.contains(&a) || a.contains(&q) { sc += 10; }
+                    else { sc += words.iter().filter(|w| a.contains(*w)).count() * 2; }
                 }
             }
             sc += words.iter().filter(|w| title.contains(*w)).count();
@@ -301,9 +284,7 @@ pub fn validate() -> Vec<String> {
                 Option::None => bad.push(format!("'{}' has no doc (aliases, examples, inputs, handler)", o.id)),
                 Some(d) if o.implemented && d.handler == Handler::NotImplemented => bad.push(format!("'{}' is marked implemented but has no execution handler (NotImplemented)", o.id)),
                 Some(d) if d.workflow.is_empty() => bad.push(format!("'{}' does not say how it is authorized", o.id)),
-                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => {
-                    bad.push(format!("'{}' names a workflow step as its handler", o.id))
-                }
+                Some(d) if d.workflow.contains("plan_create") && matches!(d.handler, Handler::Real { func, .. } if func.starts_with("plan_")) => bad.push(format!("'{}' names a workflow step as its handler", o.id)),
                 _ => {}
             }
         }
@@ -346,9 +327,7 @@ mod tests {
         assert_eq!(v, registry_version(), "the same build always gives the same version");
         // Redefining one operation must change it: hash the same text with one version bumped.
         let mut text = String::new();
-        for o in REGISTRY {
-            text.push_str(&format!("{}|{}|{}|{}|{}|{};", o.id, if o.id == "harness.compression" { o.version + 1 } else { o.version }, o.risk, o.auth.name(), o.capability, o.implemented));
-        }
+        for o in REGISTRY { text.push_str(&format!("{}|{}|{}|{}|{}|{};", o.id, if o.id == "harness.compression" { o.version + 1 } else { o.version }, o.risk, o.auth.name(), o.capability, o.implemented)); }
         assert_ne!(crate::checksum::sha256_hex(text.as_bytes())[..16].to_string(), v);
     }
     #[test]

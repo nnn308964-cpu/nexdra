@@ -69,3 +69,11 @@ test("the SDK client keeps the reason a host stopped (for the web page's 503) an
   c2.close();
   await new Promise((r) => setTimeout(r, 300));
 });
+
+test("an error already in the one layout is not formatted a second time (no doubled 'error:', no wrong CMD-NOTFOUND code)", async () => {
+  const { missingResultError, renderCommandError, renderHostError } = await import("../render.ts");
+  const m = missingResultError(1, "", "");
+  assert.equal(renderCommandError(m), m);
+  assert.equal(renderHostError(m), m);
+  assert.ok(!/CMD-NOTFOUND/.test(renderCommandError(m)));
+});

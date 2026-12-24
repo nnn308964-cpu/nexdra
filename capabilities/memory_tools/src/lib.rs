@@ -369,11 +369,7 @@ impl Tool for MemoryTool {
                 }
                 let items = self.life.list(&scope, &allowed, if s(input, "after").is_empty() { None } else { Some(s(input, "after")) }, limit).map_err(err)?;
                 let next = if items.len() >= limit { items.last().map(|v| Value::str(&v.id)).unwrap_or(Value::Null) } else { Value::Null };
-                Ok(Value::obj()
-                    .with("scope", Value::str(&scope))
-                    .with("count", Value::Num(items.len() as f64))
-                    .with("memories", Value::Arr(items.iter().map(|v| self.view(v)).collect()))
-                    .with("next_after", next))
+                Ok(Value::obj().with("scope", Value::str(&scope)).with("count", Value::Num(items.len() as f64)).with("memories", Value::Arr(items.iter().map(|v| self.view(v)).collect())).with("next_after", next))
             }
             "delete_selected" => {
                 if !grants.iter().any(|g| g.category() == Category::Delete) {
@@ -407,11 +403,7 @@ impl Tool for MemoryTool {
                 if !still.is_empty() || !failed.is_empty() {
                     return bad(format!("not every memory was deleted: still readable: {:?}; failed: {:?}", still, failed));
                 }
-                Ok(Value::obj()
-                    .with("outcome", Value::str("deleted"))
-                    .with("deleted", Value::Arr(deleted.iter().map(|x| Value::str(x)).collect()))
-                    .with("verified", Value::Bool(true))
-                    .with("note", Value::str("logical deletion: older versions remain in the journal for audit")))
+                Ok(Value::obj().with("outcome", Value::str("deleted")).with("deleted", Value::Arr(deleted.iter().map(|x| Value::str(x)).collect())).with("verified", Value::Bool(true)).with("note", Value::str("logical deletion: older versions remain in the journal for audit")))
             }
             "clear_scope" => {
                 if !grants.iter().any(|g| g.category() == Category::Delete) {
@@ -442,9 +434,7 @@ impl Tool for MemoryTool {
                     body.push_str(&json::to_string(&self.view(v)));
                     body.push('\n');
                 }
-                std::fs::create_dir_all(&export_dir)
-                    .and_then(|_| std::fs::write(&export_path, &body))
-                    .map_err(|e| ToolError::Failed(format!("the export could not be written, so nothing was deleted: {}", e)))?;
+                std::fs::create_dir_all(&export_dir).and_then(|_| std::fs::write(&export_path, &body)).map_err(|e| ToolError::Failed(format!("the export could not be written, so nothing was deleted: {}", e)))?;
                 let mut failed = vec![];
                 for v in &all {
                     if let Err(e) = self.life.forget(&v.id, &allowed, true) {

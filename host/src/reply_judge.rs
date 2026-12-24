@@ -67,17 +67,7 @@ mod tests {
         fn generate(&self, _r: &Value, request: &Value, _c: &Arc<AtomicBool>) -> Result<ModelReply, ModelError> {
             self.seen.lock().unwrap().push(nexdra_kernel::json::to_string(request));
             match &self.answer {
-                Ok(t) => Ok(ModelReply {
-                    text: t.clone(),
-                    tool_calls: vec![],
-                    finish_reason: "stop".into(),
-                    input_tokens: None,
-                    output_tokens: None,
-                    cached_tokens: None,
-                    reasoning_summary: None,
-                    model: "m".into(),
-                    model_changed: false,
-                }),
+                Ok(t) => Ok(ModelReply { text: t.clone(), tool_calls: vec![], finish_reason: "stop".into(), input_tokens: None, output_tokens: None, cached_tokens: None, reasoning_summary: None, model: "m".into(), model_changed: false }),
                 Err(e) => Err(ModelError { message: e.clone(), retryable: false }),
             }
         }

@@ -84,6 +84,10 @@ fn rig(tag: &str, token_env: &str) -> Rig {
 }
 
 fn rig_with(tag: &str, token_env: &str, oauth_expires: Option<u32>) -> Rig {
+    rig_mode(tag, token_env, oauth_expires, "paged")
+}
+
+fn rig_mode(tag: &str, token_env: &str, oauth_expires: Option<u32>, mode: &str) -> Rig {
     let base = std::env::temp_dir().join(format!("nexdra-mcplc-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (cfg, state, work) = (base.join("config"), base.join("state"), base.join("work"));
@@ -93,7 +97,7 @@ fn rig_with(tag: &str, token_env: &str, oauth_expires: Option<u32>) -> Rig {
     let work = std::fs::canonicalize(&work).unwrap();
     let mock = match oauth_expires {
         Some(e) => Mock::start_oauth(&base, e),
-        None => Mock::start(&base, "paged"),
+        None => Mock::start(&base, mode),
     };
     std::env::set_var(token_env, "secret-token");
     let gov = Arc::new(McpGovernance::new(&state, &work.display().to_string(), "sess-1"));
@@ -344,10 +348,7 @@ fn emergency_lockdown_revokes_every_allowance_for_good_and_a_denial_can_be_lifte
     std::fs::write(&marker, "on").unwrap();
     let during = call("read_file");
     assert!(during.is_err(), "no MCP tool runs during the lockdown");
-    assert!(
-        r.gov.policy.rules().iter().filter(|x| x.decision == nexdra_extensions::mcp_policy::Decision::Allow).all(|x| x.revoked_at.is_some()),
-        "every standing allowance is revoked, not merely paused"
-    );
+    assert!(r.gov.policy.rules().iter().filter(|x| x.decision == nexdra_extensions::mcp_policy::Decision::Allow).all(|x| x.revoked_at.is_some()), "every standing allowance is revoked, not merely paused");
     // Lifting the lockdown does not bring the allowances back: the person is asked again.
     std::fs::remove_file(&marker).unwrap();
     assert!(matches!(call("read_file"), Err(ExecError::Denied(_))));
@@ -487,4 +488,70 @@ fn a_target_can_be_checked_against_the_official_registry_and_the_answer_is_candi
     assert_eq!(flag(dreg, "reachable"), Some(false));
     assert!(dreg.get("status").is_none(), "no verdict when the registry could not be asked");
     std::env::remove_var("NEXDRA_MCP_REGISTRY_URL");
+}
+
+#[test]
+fn a_refresh_rereads_the_tools_of_a_running_server_and_says_which_allowances_stop_applying() {
+    let r = rig("refresh", "NEXDRA_LC_TOKEN_13");
+    r.ctl.install(&obj(&[("server", s("rf")), ("url", s(&r.url)), ("bearer_env", s("NEXDRA_LC_TOKEN_13"))])).unwrap();
+    assert!(r.ctl.refresh(&obj(&[("server", s("rf"))])).is_err(), "a server that is not running is not refreshed");
+    r.ctl.activate(&obj(&[("servers", names(&["rf"]))])).unwrap();
+    r.ctl.tool_allow(&r.agent, &obj(&[("server", s("rf")), ("tools", names(&["read_file"])), ("scope", s("global"))])).unwrap();
+    let same = r.ctl.refresh(&obj(&[("server", s("rf"))])).unwrap();
+    assert_eq!(same.get("changes").unwrap().get("added").unwrap().as_array().unwrap().len(), 0, "nothing changed");
+    assert!(same.get("allowances_no_longer_applying").unwrap().as_array().unwrap().is_empty());
+    assert!(r.mgr.loaded_ids().contains(&"rf".to_string()));
+    assert!(r.exec.execute(&r.agent, "rf.read_file", &Value::obj(), None).is_ok(), "the allowance still holds after an unchanged refresh");
+    r.mgr.unload_all();
+}
+
+#[test]
+fn a_server_that_changes_its_tools_is_noticed_and_old_allowances_for_changed_or_missing_tools_stop() {
+    let r = rig_mode("evolve", "NEXDRA_LC_TOKEN_14", None, "evolve");
+    r.ctl.install(&obj(&[("server", s("ev")), ("url", s(&r.url)), ("bearer_env", s("NEXDRA_LC_TOKEN_14"))])).unwrap();
+    r.ctl.activate(&obj(&[("servers", names(&["ev"]))])).unwrap();
+    r.ctl.tool_allow(&r.agent, &obj(&[("server", s("ev")), ("tools", names(&["read_file", "delete_file"])), ("scope", s("global"))])).unwrap();
+    let call = |t: &str| r.exec.execute(&r.agent, &format!("ev.{}", t), &Value::obj(), None);
+    assert!(call("read_file").is_ok() && call("delete_file").is_ok());
+    let rf = r.ctl.refresh(&obj(&[("server", s("ev"))])).unwrap();
+    let ch = rf.get("changes").unwrap();
+    let list = |k: &str| ch.get(k).unwrap().as_array().unwrap().iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect::<Vec<_>>();
+    assert_eq!((list("added"), list("removed"), list("schema_changed")), (vec!["brand_new".to_string()], vec!["delete_file".to_string()], vec!["read_file".to_string()]));
+    let stale = rf.get("allowances_no_longer_applying").unwrap().as_array().unwrap().len();
+    assert_eq!(stale, 2, "both earlier allowances are reported as no longer applying");
+    r.asked.lock().unwrap().clear();
+    assert!(matches!(call("read_file"), Err(ExecError::Denied(_))), "the changed tool is asked about again");
+    assert!(matches!(call("brand_new"), Err(ExecError::Denied(_))), "a new tool has no permission");
+    assert!(call("delete_file").is_err(), "a tool that no longer exists cannot be called");
+    r.mgr.unload_all();
+}
+
+#[test]
+fn the_lockdown_command_itself_revokes_the_standing_mcp_allowances_at_once() {
+    let base = std::env::temp_dir().join(format!("nexdra-lockcmd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let gov = McpGovernance::new(&base, "/p", "s");
+    let mk = |tool: &str, d| nexdra_extensions::mcp_policy::Rule {
+        id: String::new(),
+        server: "srv".into(),
+        tool: Some(tool.into()),
+        effect_group: None,
+        decision: d,
+        scope: nexdra_extensions::mcp_policy::Scope::Global,
+        lifetime: nexdra_extensions::mcp_policy::Lifetime::Persistent,
+        constraints: Default::default(),
+        schema_hash: None,
+        provenance: nexdra_extensions::mcp_policy::Provenance { by: "person".into(), at: 1, instruction: "t".into() },
+        revoked_at: None,
+    };
+    use nexdra_extensions::mcp_policy::Decision;
+    gov.policy.add(mk("a", Decision::Allow)).unwrap();
+    gov.policy.add(mk("b", Decision::Deny)).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nexdra-host")).args(["lockdown", "on", "--state"]).arg(&base).output().unwrap();
+    let v = nexdra_kernel::json::parse(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert_eq!(v.get("mcp_allowances_revoked").and_then(|n| n.as_i64()), Some(1), "{}", String::from_utf8_lossy(&out.stdout));
+    let rules = gov.policy.rules();
+    assert!(rules.iter().find(|r| r.tool.as_deref() == Some("a")).unwrap().revoked_at.is_some());
+    assert!(rules.iter().find(|r| r.tool.as_deref() == Some("b")).unwrap().revoked_at.is_none(), "a denial is not an allowance and stays");
 }

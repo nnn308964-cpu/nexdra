@@ -1360,11 +1360,7 @@ impl PermissionEngine {
     /// the traditional grants and approvals, the ACS delegations, or both; any denial is final.
     pub fn authorize_tool(&self, principal: &Principal, tool: Option<&str>, category: Category, target: &Target, cwd: Option<&Path>, correlation_id: Option<&str>) -> Result<Grant, Denial> {
         if category != Category::Read && self.lockdown_on() {
-            return Err(Denial {
-                reason: "Emergency Lockdown is on: only reading is allowed, and nothing can be approved or delegated until the person turns it off".into(),
-                approval_declined: false,
-                kind: DenialKind::Explicit,
-            });
+            return Err(Denial { reason: "Emergency Lockdown is on: only reading is allowed, and nothing can be approved or delegated until the person turns it off".into(), approval_declined: false, kind: DenialKind::Explicit });
         }
         self.refresh_rules();
         self.refresh_acs();

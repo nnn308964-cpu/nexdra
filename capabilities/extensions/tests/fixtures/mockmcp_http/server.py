@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG = sys.argv[1]
 # "paged": the tool list comes in three pages and carries annotations, a title and an output schema; "failpage": the second page fails.
 MODE = sys.argv[2] if len(sys.argv) > 2 else ""
+# "evolve": from the second initialize on, read_file has a new argument, delete_file is gone and brand_new appears.
+INITS = [0]
 TOOLS = [
     {"name": "echo", "description": "Echo text", "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}},
     {"name": "boom", "description": "Always reports an error", "inputSchema": {"type": "object", "properties": {}}},
@@ -72,8 +74,17 @@ class H(BaseHTTPRequestHandler):
             return self._send(202)
         i = msg["id"]
         if m == "initialize":
+            INITS[0] += 1
             res = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "mockhttp", "version": "0"}}
             return self._send(200, json.dumps({"jsonrpc": "2.0", "id": i, "result": res}).encode(), extra=[("Mcp-Session-Id", "sess-1")])
+        if m == "tools/list" and MODE == "evolve":
+            def t(n, props):
+                return {"name": n, "description": "tool " + n, "inputSchema": {"type": "object", "properties": props}}
+            if INITS[0] < 2:
+                tools = [t("read_file", {"path": {"type": "string"}}), t("delete_file", {"path": {"type": "string"}})]
+            else:
+                tools = [t("read_file", {"path": {"type": "string"}, "encoding": {"type": "string"}}), t("brand_new", {})]
+            return self._send(200, json.dumps({"jsonrpc": "2.0", "id": i, "result": {"tools": tools}}).encode())
         if m == "tools/list" and MODE in ("paged", "failpage"):
             cur = (msg.get("params") or {}).get("cursor")
             def tool(n, **extra):

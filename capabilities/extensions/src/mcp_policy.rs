@@ -222,9 +222,7 @@ impl InventoryStore {
         Inventory::from_json(&json::parse(&std::fs::read_to_string(self.file(server)).ok()?).ok()?)
     }
     pub fn servers(&self) -> Vec<String> {
-        let mut v: Vec<String> = std::fs::read_dir(&self.dir)
-            .map(|d| d.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(|s| s.to_string())).collect())
-            .unwrap_or_default();
+        let mut v: Vec<String> = std::fs::read_dir(&self.dir).map(|d| d.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(|s| s.to_string())).collect()).unwrap_or_default();
         v.sort();
         v
     }
@@ -368,13 +366,7 @@ impl Constraints {
     }
     fn from_json(v: &Value) -> Constraints {
         Constraints {
-            resources: v
-                .get("resources")
-                .and_then(|r| r.as_array())
-                .map(|a| {
-                    a.iter().filter_map(|x| Some((x.get("arg")?.as_str()?.to_string(), x.get("allowed")?.as_array()?.iter().filter_map(|s| s.as_str().map(|s| s.to_string())).collect()))).collect()
-                })
-                .unwrap_or_default(),
+            resources: v.get("resources").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|x| Some((x.get("arg")?.as_str()?.to_string(), x.get("allowed")?.as_array()?.iter().filter_map(|s| s.as_str().map(|s| s.to_string())).collect()))).collect()).unwrap_or_default(),
             forbid_args: v.get("forbid_args").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(|s| s.to_string())).collect()).unwrap_or_default(),
         }
     }
@@ -456,12 +448,11 @@ impl Rule {
         })
     }
     fn live(&self, now: u64) -> bool {
-        self.revoked_at.is_none()
-            && match self.lifetime {
-                Lifetime::Persistent => true,
-                Lifetime::Until(t) => now < t,
-                Lifetime::Once { used } => !used,
-            }
+        self.revoked_at.is_none() && match self.lifetime {
+            Lifetime::Persistent => true,
+            Lifetime::Until(t) => now < t,
+            Lifetime::Once { used } => !used,
+        }
     }
 }
 
@@ -513,11 +504,7 @@ impl PolicyStore {
     }
 
     fn read(&self) -> Vec<Rule> {
-        std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|t| json::parse(&t).ok())
-            .and_then(|v| v.get("rules").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(Rule::from_json).collect()))
-            .unwrap_or_default()
+        std::fs::read_to_string(&self.path).ok().and_then(|t| json::parse(&t).ok()).and_then(|v| v.get("rules").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(Rule::from_json).collect())).unwrap_or_default()
     }
 
     fn write(&self, rules: &[Rule]) -> Result<(), String> {
@@ -616,13 +603,7 @@ impl PolicyStore {
             return Verdict::Deny { rule: "lockdown".into(), reason: "Emergency Lockdown is on: no MCP tool can be used until the person lifts it, and every earlier allowance was revoked".into() };
         }
         let rules = self.read();
-        let applies = |r: &Rule| {
-            r.live(now)
-                && r.server == server
-                && scope_matches(&r.scope, ctx)
-                && r.tool.as_deref().map(|t| t == tool).unwrap_or(true)
-                && r.effect_group.as_deref().map(|g| g == effect_hint).unwrap_or(true)
-        };
+        let applies = |r: &Rule| r.live(now) && r.server == server && scope_matches(&r.scope, ctx) && r.tool.as_deref().map(|t| t == tool).unwrap_or(true) && r.effect_group.as_deref().map(|g| g == effect_hint).unwrap_or(true);
         // 1. Denials: unconditional unless the rule carries constraints, in which case it denies only the calls they describe.
         for r in rules.iter().filter(|r| r.decision == Decision::Deny && applies(r)) {
             if r.constraints.is_empty() || args.map(|a| r.constraints.violation(a).is_none()).unwrap_or(false) {
@@ -683,14 +664,7 @@ pub struct McpGovernance {
 
 impl McpGovernance {
     pub fn new(state_dir: &Path, project: &str, session: &str) -> McpGovernance {
-        McpGovernance {
-            policy: PolicyStore::new(&state_dir.join("mcp-tool-policy.json")).with_lockdown_file(&state_dir.join(nexdra_kernel::permissions::LOCKDOWN_FILE)),
-            inventory: InventoryStore::new(&state_dir.join("mcp-inventory")),
-            project: project.into(),
-            session: session.into(),
-            audit_dir: state_dir.to_path_buf(),
-            starting: Mutex::new(None),
-        }
+        McpGovernance { policy: PolicyStore::new(&state_dir.join("mcp-tool-policy.json")).with_lockdown_file(&state_dir.join(nexdra_kernel::permissions::LOCKDOWN_FILE)), inventory: InventoryStore::new(&state_dir.join("mcp-inventory")), project: project.into(), session: session.into(), audit_dir: state_dir.to_path_buf(), starting: Mutex::new(None) }
     }
     pub fn context(&self, principal: &str) -> CallContext {
         CallContext { project: self.project.clone(), session: self.session.clone(), principal: principal.into() }

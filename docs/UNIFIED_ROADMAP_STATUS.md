@@ -87,6 +87,7 @@ Line numbers below were read from the code when this was written and will drift;
 | `mcp.install` | prepare_action (the person says yes in chat), then execute_action | `host/src/mcp_ops.rs` `McpControl::install` (the MCP manager's `add` / `add-url`) |
 | `mcp.configure` | prepare_action | `host/src/mcp_ops.rs` `McpControl::configure` (a variable NAME only) |
 | `mcp.sign_in` | prepare_action | `host/src/mcp_ops.rs` `McpControl::sign_in` (begin / check) |
+| `mcp.refresh` | prepare_action | `host/src/mcp_ops.rs` `McpControl::refresh` |
 | `mcp.activate` | prepare_action | `host/src/mcp_ops.rs` `McpControl::activate` (`ExtensionManager::load`) |
 | `mcp.deactivate` | none: reduces what runs | `host/src/mcp_ops.rs` `McpControl::deactivate` |
 | `mcp.set_mode` | prepare_action | `host/src/mcp_ops.rs` `McpControl::set_mode` |
@@ -132,14 +133,49 @@ Notes that the table cannot carry:
 | Piece | Implemented | Integrated | Verified (where, and what is NOT verified) |
 |---|---|---|---|
 | Complete tool inventory: every page of `tools/list`, exact name, title, description, input and output schema, annotations, schema hash, server hint, `complete` flag with the reason when a page failed, stable id `server::tool`, change detection (added / removed / schema changed) | YES (`capabilities/extensions/src/mcp_policy.rs`; adapter `tools.list` no longer truncates at a fixed number of tools) | YES: stored on every start of an MCP server in `<state>/mcp-inventory/`; shown by `mcp.status` | YES against a local mock server that pages in three pages and one that fails on page two. Never against a real server. Servers that only announce a change by notification are not watched live: the list is re-read when the server is started again (activate). |
+| Tool changes | `mcp.refresh` re-reads a running server's tools and reports added / removed / changed tools and the allowances that stop applying; starting a server does the same | YES | YES against a mock that changes its tools (`a_server_that_changes_its_tools_is_noticed...`). A server's own `tools/list_changed` notification is NOT watched: the change is found when the person asks, or at the next start. |
 | Effect classification | Server annotations are stored as unverified hints only. Every MCP tool is still treated as external side effect. | YES | YES (a tool the server calls read-only still needs permission). There is no verified effect classification: it cannot be derived from a tool's name or a server's claim. |
 | Per-tool policy (allow / deny / ask; scope project, session, task, global; lifetime persistent, time limit, once; argument limits; provenance; revoke) | YES (`PolicyStore`) | YES: `ExternalTool` checks it before asking and again immediately before every call (retries, resumed tasks, sub-agents and parallel calls all pass through it); the session approver answers from it | YES in `capabilities/extensions/tests/extensions.rs` and `host/tests/mcp_lifecycle.rs`: denial wins over allow, a sibling is not allowed, a changed schema ends an allow, scope and expiry, one-use, argument limits fail closed, revocation applies to the next call, a sub-agent is covered only by a task rule, concurrent writers lose nothing. Not tested under real concurrent load. |
-| Lifecycle: discover, install, configure, sign in (begin/check), activate, deactivate, disconnect, uninstall, set mode (persistent / on demand), status | YES (`host/src/mcp_ops.rs`; 13 `mcp.*` operations) | YES through `prepare_action` / `execute_action`; the person's yes in chat (no picker); starting a server uses the approval already given for that activation | YES: `host/tests/mcp_lifecycle.rs` (real MCP manager, extension manager, adapter, permission engine against the mock server) and a bridge test through the real host and the chat-approval path. |
+| Lifecycle: discover, install, configure, sign in (begin/check), activate, deactivate, disconnect, uninstall, set mode (persistent / on demand), status | YES (`host/src/mcp_ops.rs`; 15 `mcp.*` operations) | YES through `prepare_action` / `execute_action`; the person's yes in chat (no picker); starting a server uses the approval already given for that activation | YES: `host/tests/mcp_lifecycle.rs` (real MCP manager, extension manager, adapter, permission engine against the mock server) and a bridge test through the real host and the chat-approval path. |
 | Sign-in: token variable | Credentials are NAMES of environment variables set outside the chat; `check` really starts the server and lists its tools; a pending "then activate" continues only after a verified check | YES | YES against the mock; never with a real account. |
 | Sign-in: OAuth 2.1 (authorization code + PKCE S256) | YES (`capabilities/mcp/mcp_oauth.py`: metadata discovery, dynamic registration, one-shot loopback listener with state check, token file 0600, renewal before expiry, revocation on disconnect; adapter reads the token per request) | YES (`mcp.install` with `oauth: true`, `mcp.sign_in` begin/check, `mcp.disconnect`) | YES against a local MOCK provider (`mockoauth`): PKCE accepted, forged state refused, forged code refused, token never in manifests or records, renewal before a call, revocation. **Not tried with any real provider** (GitHub, Google, Slack ...). Providers that do not follow the standard, need a client secret, or only offer device-code sign-in are not supported. The person opens the address in their own browser; Nexdra does not drive a browser. |
 | The 500 targets | YES: `capabilities/mcp/targets.json` (500 numbered targets in 20 categories, plus the 30-item first wave), searchable with `mcp.discover`; `registry: true` asks the official MCP Registry about the best match and returns CANDIDATES to review (publisher, repository, how it is reached), or `adapter-required` when it lists nothing, or no verdict when it cannot be reached | YES | YES: count, numbering, no install command or endpoint in the file; registry lookup against a local stand-in for the registry's search (its real answer shape was written from memory of the published API and is **untried**: the registry host is not reachable from this build environment). **Every target is `unverified` except `filesystem`**, which was run end to end as a real server. Only 8 first-wave targets map to a configured catalogue entry; the rest have no verified source or install method yet and are not "supported". |
 | Real MCP server | YES | `host/tests/mcp_real.rs` | YES, once: the reference filesystem server from npm (14 tools): discovery, full inventory, per-tool allow, call, process killed and restored, stop leaves no process. Not covered by a real server: authentication, a changing tool list, Streamable HTTP. Servers behind a proxy need the proxy variables named in the manifest's `env`. |
-| Emergency Lockdown | YES: while the lockdown marker exists no MCP tool call passes, every standing allowance is revoked and stays revoked when the lockdown lifts | YES | YES (`emergency_lockdown_revokes_every_allowance_for_good...`). The revoke happens at the next MCP call or approval after the lockdown starts, not at the instant of the lockdown command. |
+| Emergency Lockdown | YES: while the lockdown marker exists no MCP tool call passes, every standing allowance is revoked and stays revoked when the lockdown lifts | YES | YES (`emergency_lockdown_revokes_every_allowance_for_good...`). `nexdra-host lockdown on` revokes every standing MCP allowance at once (and reports how many); a lockdown switched on another way is noticed at the next MCP call or approval, which then revokes them. |
 | Lifting a denial from chat | YES: `mcp.tool_unrestrict` (asks again each time; the tool is then asked about, not allowed; a remaining second denial is reported) | YES | YES |
 
 Limits stated plainly: the specification text says 25 categories; its list has 20 (and 500 items), and the file follows the list. "Many MCP servers at once" was tested with three mock servers, not with hundreds. Nothing here was run on a phone or on 32-bit ARM.
+
+## Not done yet (complete list, stated plainly)
+
+Nothing below is hidden behind a "supported" label. If it is on this list, it was not done or not verified.
+
+### Stage 2 gaps still open
+1. **OAuth with a real provider.** Tested only against a local mock provider. Never tried with GitHub, Google, Slack or any real account. Not supported: providers that need a client secret, device-code-only sign-in, providers that do not follow the standard. Nexdra does not open a browser for the person; they open the address themselves.
+2. **Real-server testing is one server.** Only the reference filesystem server (stdio, no sign-in) ran for real. Not tested with a real server: authentication, a changing tool list, Streamable HTTP, a dropped HTTP connection, an expired session, many servers at once (three mocks were used, not dozens).
+3. **The 500 targets are not supported yet.** Every target is `unverified` except `filesystem`. Only 8 first-wave targets map to a catalogue entry. The other targets have no trusted source, no verification record and no real install method. The official MCP Registry lookup was never run against the real registry (the host is unreachable from the build environment; the response shape was written from memory). There is no workflow that records a reviewed candidate as verified. The specification says 25 categories but its list has 20.
+4. **Tool changes are found only on request.** A server's `tools/list_changed` notification is not watched; the change is found by `mcp.refresh` or at the next start.
+5. **Effect classification is a server hint only.** There is no verified read-only / write / destructive classification; every MCP tool is treated as an external side effect.
+6. **Lockdown.** `nexdra-host lockdown on` revokes standing MCP allowances at once. A lockdown set another way is noticed at the next MCP call or approval. There is no separate user command to revoke all allowances outside lockdown.
+7. **Proxy variables** must be named per server in the manifest `env`; there is no global setting.
+8. **Transport.** Only stdio and Streamable HTTP. No legacy SSE transport.
+
+### Bug report: Termux armv8l (32-bit), "hi" fails with "host is not running"
+- **Not reproduced and root cause unknown.** No device, and the 32-bit ARM target could not be downloaded here.
+- What was added: the host's stderr and stop reason are captured and shown, a stale or wrong binary is detected (`CMD-VERSION`), `unknown command` is no longer reported as `CMD-NOTFOUND`, and the bridge restarts the host on a 503.
+- Needed from the person: rebuild (`cargo build --release -p nexdra-host`), run again, and send the new error text.
+
+### Never verified on real targets
+- A real model provider end to end (first request to verified result).
+- A real browser against the web UI.
+- macOS, Windows, Termux, 32-bit ARM, the desktop and Android apps.
+- Startup-time and performance targets (no real-device measurement, so none are claimed).
+- Step 8 (real integration tests across all 15 operations, the permission system and lifecycle together) is only partly done: mock servers plus one real server.
+
+### Deliberately not built
+- `agents.manage` and `updates.apply` stay NOT_IMPLEMENTED (no handlers registered, by decision).
+- Platform filtering of operations is not built.
+- Person-only operations (`gc_blobs`, `gc_delete`, `backup_snapshot`, `backup_restore`, `plan_approve`, `purge_file`, `sync_now`, `mode_set`) stay unavailable to the model; `acs.lockdown_off` is forbidden from chat.
+
+### Order of work
+Stage 3 must not start until the 15 MCP operations, the permission system and lifecycle management are shown to work together against real servers and a real OAuth provider (items 1–3 above).
