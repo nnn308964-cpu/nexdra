@@ -4,7 +4,7 @@
 //! (they live where they are and must be backed up there), folder grants, the sync secret, and per-device bookkeeping (peers, plans).
 
 use crate::storage::{blob_path, hash_file, valid_hash};
-use crate::{Scope, WsError, Workspace, NS_CHG, NS_META};
+use crate::{Scope, Workspace, WsError, NS_CHG, NS_META};
 use nexdra_kernel::json::{self, Value};
 use nexdra_memory::engine::NewRecord;
 use std::fs;
@@ -123,9 +123,21 @@ impl Workspace {
             .with("records", Value::Num(records as f64))
             .with("blobs", Value::Num(blobs as f64))
             .with("files", Value::Arr(files))
-            .with("not_included", Value::obj().with("referenced_files", Value::Num(refs as f64)).with("note", Value::str("Files that are only referenced live where they are: back them up there. Folder grants, the sync secret, peers and plans are per-device and not included.")));
+            .with(
+                "not_included",
+                Value::obj().with("referenced_files", Value::Num(refs as f64)).with(
+                    "note",
+                    Value::str("Files that are only referenced live where they are: back them up there. Folder grants, the sync secret, peers and plans are per-device and not included."),
+                ),
+            );
         fs::write(dir.join("manifest.json"), json::to_string(&manifest)).map_err(st)?;
-        let ev = self.event(&crate::Actor { kind: "system", id: "backup".into() }, "backup_create", &[], "committed", Value::obj().with("records", Value::Num(records as f64)).with("blobs", Value::Num(blobs as f64)));
+        let ev = self.event(
+            &crate::Actor { kind: "system", id: "backup".into() },
+            "backup_create",
+            &[],
+            "committed",
+            Value::obj().with("records", Value::Num(records as f64)).with("blobs", Value::Num(blobs as f64)),
+        );
         self.commit(vec![ev])?;
         Ok(BackupInfo { path: dir, records, blobs, bytes, references_not_included: refs })
     }
@@ -230,7 +242,12 @@ impl Workspace {
             return Err(WsError::Invalid(vec!["keep at least 1 backup".into()]));
         }
         let info = self.backup_create(root)?;
-        let mut all: Vec<PathBuf> = fs::read_dir(root).map_err(st)?.flatten().map(|e| e.path()).filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("nexdra-backup-")).unwrap_or(false) && p.join("manifest.json").is_file()).collect();
+        let mut all: Vec<PathBuf> = fs::read_dir(root)
+            .map_err(st)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("nexdra-backup-")).unwrap_or(false) && p.join("manifest.json").is_file())
+            .collect();
         all.sort();
         let mut removed = vec![];
         while all.len() > keep {

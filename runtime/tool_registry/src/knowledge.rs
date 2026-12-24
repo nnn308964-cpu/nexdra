@@ -226,7 +226,11 @@ mod tests {
     use super::*;
     fn schema(extra: bool) -> Value {
         let o = Value::obj().with("type", Value::str("object")).with("properties", Value::obj().with("path", Value::str("string")));
-        if extra { o.with("required", Value::Arr(vec![Value::str("path")])) } else { o }
+        if extra {
+            o.with("required", Value::Arr(vec![Value::str("path")]))
+        } else {
+            o
+        }
     }
 
     #[test]

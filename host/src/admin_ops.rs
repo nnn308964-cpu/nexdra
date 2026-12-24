@@ -41,7 +41,11 @@ pub fn config_change(state: &Path, p: &Value) -> Result<Value, String> {
     }
     audit(state, "config.change", &key, &format!("{} -> {}", before.map(|d| d.to_string()).unwrap_or("off".into()), value));
     let prev = before.map(|d| d.to_string()).unwrap_or_else(|| "off".into());
-    Ok(Value::obj().with("key", Value::str(&key)).with("previous", Value::str(&prev)).with("now", Value::str(&value)).with("undo", Value::str(&format!("run config.change again with key={} value={}", key, prev))))
+    Ok(Value::obj()
+        .with("key", Value::str(&key))
+        .with("previous", Value::str(&prev))
+        .with("now", Value::str(&value))
+        .with("undo", Value::str(&format!("run config.change again with key={} value={}", key, prev))))
 }
 
 /// Deletes what the retention policy already marks as old, in the five areas the policy covers. Needs a policy (the person sets one with
@@ -80,7 +84,11 @@ pub fn tools_enable_disable(state: &Path, config: &Path, p: &Value) -> Result<Va
         return Err(format!("asked for enabled={} but the list now says {:?}", on, now));
     }
     audit(state, "tools.enable_disable", &id, &format!("{} -> {}", before, on));
-    Ok(Value::obj().with("feature", Value::str(&id)).with("was_enabled", Value::Bool(before)).with("enabled", Value::Bool(on)).with("undo", Value::str(&format!("run tools.enable_disable again with enabled={}", before))))
+    Ok(Value::obj()
+        .with("feature", Value::str(&id))
+        .with("was_enabled", Value::Bool(before))
+        .with("enabled", Value::Bool(on))
+        .with("undo", Value::str(&format!("run tools.enable_disable again with enabled={}", before))))
 }
 
 /// Installs a feature package from a local folder: validated first (manifest, versions, dependencies), installed DISABLED, listed back.
@@ -100,7 +108,13 @@ pub fn skills_install(state: &Path, config: &Path, p: &Value) -> Result<Value, S
         None => return Err(format!("installed '{}' but it is not in the list", id)),
     }
     audit(state, "skills.install", &id, &format!("from {} (installed disabled)", shown));
-    Ok(Value::obj().with("feature", Value::str(&id)).with("version", v.get("version").cloned().unwrap_or(Value::Null)).with("provides_skills", v.get("provides_skills").cloned().unwrap_or(Value::Null)).with("enabled", Value::Bool(false)).with("next", Value::str("enabling it is a separate approval (tools.enable_disable)")).with("undo", Value::str("the person can remove it with `nexdra features remove`")))
+    Ok(Value::obj()
+        .with("feature", Value::str(&id))
+        .with("version", v.get("version").cloned().unwrap_or(Value::Null))
+        .with("provides_skills", v.get("provides_skills").cloned().unwrap_or(Value::Null))
+        .with("enabled", Value::Bool(false))
+        .with("next", Value::str("enabling it is a separate approval (tools.enable_disable)"))
+        .with("undo", Value::str("the person can remove it with `nexdra features remove`")))
 }
 
 /// Registers the four handlers.

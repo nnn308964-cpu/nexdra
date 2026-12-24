@@ -312,7 +312,8 @@ pub fn capability_record() -> nexdra_kernel::capability::Record {
     match availability(backend) {
         Availability::Unavailable(why) => Record::new(id, Status::Unsupported, Level::Probed, &why, 1, 3600).unwrap_or_else(|_| Record::unknown(id, &why)),
         Availability::Ready(exe) => match verify_isolation(backend, &exe) {
-            Ok(ev) => Record::new(id, Status::Partial, Level::Verified, &format!("{}; covers the sh Shell tool only, off unless NEXDRA_SANDBOX is set", ev), 1, 3600).unwrap_or_else(|e| Record::unknown(id, &e)),
+            Ok(ev) => Record::new(id, Status::Partial, Level::Verified, &format!("{}; covers the sh Shell tool only, off unless NEXDRA_SANDBOX is set", ev), 1, 3600)
+                .unwrap_or_else(|e| Record::unknown(id, &e)),
             Err(why) => Record::new(id, Status::Failed, Level::Probed, &why, 1, 3600).unwrap_or_else(|_| Record::unknown(id, &why)),
         },
     }

@@ -13,7 +13,6 @@ use nexdra_tool_runtime::{ExecError, Executor};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-
 fn s(x: &str) -> Value {
     Value::str(x)
 }
@@ -45,7 +44,8 @@ fn a_real_mcp_server_is_discovered_listed_in_full_called_stopped_killed_and_rest
     {
         let g = gov.clone();
         engine.set_approver(Some(Arc::new(move |req| {
-            (req.category == Category::Execute && g.start_open(&req.principal_id).is_some()) || g.approval_answer(&req.target, &req.principal_id, nexdra_kernel::permissions::is_relaxable(&req.reason)).unwrap_or(false)
+            (req.category == Category::Execute && g.start_open(&req.principal_id).is_some())
+                || g.approval_answer(&req.target, &req.principal_id, nexdra_kernel::permissions::is_relaxable(&req.reason)).unwrap_or(false)
         })));
     }
     let exec = Arc::new(Executor::new(bus.clone(), engine.clone()));

@@ -11,11 +11,11 @@
 //! tool) through the Executor as the calling principal, so the permission engine, the autonomy mode and the audit still decide. There is
 //! one path to each change, not two. A consequence: in "ask" mode the person may also be asked by the tool's own permission check.
 
+use nexdra_builtin_tools::{file_tool_platforms, schema};
 use nexdra_kernel::dispatch::{Dispatched, Dispatcher};
 use nexdra_kernel::json::Value;
 use nexdra_kernel::operations::{self, AuthMode};
 use nexdra_kernel::permissions::{Category, Grant, PermissionEngine, Risk};
-use nexdra_builtin_tools::{file_tool_platforms, schema};
 use nexdra_tool_runtime::{Classification, Effect, ExecContext, Executor, Need, Tool, ToolError, ToolSpec};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -172,7 +172,9 @@ impl Tool for PrepareActionTool {
         match self.engine.ask_person(&ctx.principal, Category::Write, target.clone(), why, risk) {
             Ok(true) => {
                 let pid = self.dispatcher.record_approval(id, &params, &ctx.principal, &target).map_err(ToolError::Failed)?;
-                Ok(reply("prepared", "The person said yes. Call execute_action once with this operation, exactly these params and the prepared_id.").with("prepared_id", Value::str(&pid)).with("operation", Value::str(id)))
+                Ok(reply("prepared", "The person said yes. Call execute_action once with this operation, exactly these params and the prepared_id.")
+                    .with("prepared_id", Value::str(&pid))
+                    .with("operation", Value::str(id)))
             }
             Ok(false) => Ok(reply("declined", "The person declined. Nothing was prepared or changed. Do not ask again unchanged.")),
             Err(e) => Ok(reply("not_asked", &format!("Nobody could be asked right now ({}). Nothing was prepared or changed.", e))),
