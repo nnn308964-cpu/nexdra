@@ -163,6 +163,7 @@ Nothing below is hidden behind a "supported" label. If it is on this list, it wa
 ### Bug report: Termux armv8l (32-bit), "hi" fails with "host is not running"
 - **Not reproduced and root cause unknown.** No device, and the 32-bit ARM target could not be downloaded here.
 - What was added: the host's stderr and stop reason are captured and shown, a stale or wrong binary is detected (`CMD-VERSION`), `unknown command` is no longer reported as `CMD-NOTFOUND`, and the bridge restarts the host on a 503.
+- **Found from the device's own error message** ("request journal: Corrupt … sequence goes backwards"): two hosts wrote one journal. Fixed and tested here (D-193); the phone itself has not yet confirmed the fix after the new build. Remaining: the web interface and the terminal still run separate hosts; crashed private journals (`requests-PID.journal`) are not cleaned up.
 - A stale-lock cause was found and fixed in the memory store (reused process numbers; see CHANGELOG). It is NOT confirmed to be the cause on the device. The features store (`capabilities/features/src/store.rs`) still checks only the process number; it fails with a clear message and only for feature operations.
 - Needed from the person: rebuild (`cargo build --release -p nexdra-host`), run again, and send the new error text.
 

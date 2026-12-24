@@ -7,11 +7,11 @@ pub mod extras;
 pub mod glob;
 pub mod lsp;
 pub mod mcp;
+pub mod pty;
 #[cfg(not(unix))]
 mod platform_other;
 #[cfg(unix)]
 mod platform_unix;
-pub mod pty;
 pub mod regex;
 mod rpc;
 pub mod search;

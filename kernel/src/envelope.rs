@@ -110,84 +110,24 @@ fn rid(prefix: &str) -> String {
 impl Envelope {
     /// A person's own message arriving over an authenticated local channel. The caller (the ingress) is the only one that can say so.
     pub fn user(principal_ref: &str, channel: &str, component: &str) -> Envelope {
-        Envelope {
-            kind: RequestKind::User,
-            request_id: rid("req"),
-            parent_request_id: None,
-            principal_ref: principal_ref.into(),
-            source_class: SourceClass::AuthenticatedUser,
-            source_component: component.into(),
-            channel: channel.into(),
-            received_at: crate::capability::now(),
-            auth: AuthState::Authenticated,
-            provenance: Provenance::UserAuthored,
-            trace_ref: rid("trace"),
-        }
+        Envelope { kind: RequestKind::User, request_id: rid("req"), parent_request_id: None, principal_ref: principal_ref.into(), source_class: SourceClass::AuthenticatedUser, source_component: component.into(), channel: channel.into(), received_at: crate::capability::now(), auth: AuthState::Authenticated, provenance: Provenance::UserAuthored, trace_ref: rid("trace") }
     }
     /// A request whose origin could not be established or whose credential failed. It never carries authority.
     pub fn unknown(channel: &str) -> Envelope {
-        Envelope {
-            kind: RequestKind::User,
-            request_id: rid("req"),
-            parent_request_id: None,
-            principal_ref: "unknown".into(),
-            source_class: SourceClass::Unknown,
-            source_component: "unknown".into(),
-            channel: channel.into(),
-            received_at: crate::capability::now(),
-            auth: AuthState::Failed,
-            provenance: Provenance::ExternallyRetrieved,
-            trace_ref: rid("trace"),
-        }
+        Envelope { kind: RequestKind::User, request_id: rid("req"), parent_request_id: None, principal_ref: "unknown".into(), source_class: SourceClass::Unknown, source_component: "unknown".into(), channel: channel.into(), received_at: crate::capability::now(), auth: AuthState::Failed, provenance: Provenance::ExternallyRetrieved, trace_ref: rid("trace") }
     }
     /// An agent's request derived from `self`. It keeps the principal and trace, gets its own id, and can never be more than its parent:
     /// the child of an unauthenticated parent is itself unauthenticated.
     pub fn child_agent(&self, agent: &str) -> Envelope {
-        Envelope {
-            kind: RequestKind::Agent,
-            request_id: rid("req"),
-            parent_request_id: Some(self.request_id.clone()),
-            principal_ref: self.principal_ref.clone(),
-            source_class: SourceClass::AgentChild,
-            source_component: agent.into(),
-            channel: self.channel.clone(),
-            received_at: crate::capability::now(),
-            auth: self.auth,
-            provenance: Provenance::ModelGenerated,
-            trace_ref: self.trace_ref.clone(),
-        }
+        Envelope { kind: RequestKind::Agent, request_id: rid("req"), parent_request_id: Some(self.request_id.clone()), principal_ref: self.principal_ref.clone(), source_class: SourceClass::AgentChild, source_component: agent.into(), channel: self.channel.clone(), received_at: crate::capability::now(), auth: self.auth, provenance: Provenance::ModelGenerated, trace_ref: self.trace_ref.clone() }
     }
     /// What a tool returned for an invocation made under `self`: data, never instruction.
     pub fn tool_output(&self, tool: &str) -> Envelope {
-        Envelope {
-            kind: RequestKind::ToolCallback,
-            request_id: rid("req"),
-            parent_request_id: Some(self.request_id.clone()),
-            principal_ref: self.principal_ref.clone(),
-            source_class: SourceClass::ToolOutput,
-            source_component: tool.into(),
-            channel: self.channel.clone(),
-            received_at: crate::capability::now(),
-            auth: AuthState::NotApplicable,
-            provenance: Provenance::ToolReturned,
-            trace_ref: self.trace_ref.clone(),
-        }
+        Envelope { kind: RequestKind::ToolCallback, request_id: rid("req"), parent_request_id: Some(self.request_id.clone()), principal_ref: self.principal_ref.clone(), source_class: SourceClass::ToolOutput, source_component: tool.into(), channel: self.channel.clone(), received_at: crate::capability::now(), auth: AuthState::NotApplicable, provenance: Provenance::ToolReturned, trace_ref: self.trace_ref.clone() }
     }
     /// Retrieved content (a file, a page, an email) attached to `self`: data from outside, whoever asked for it.
     pub fn external_content(&self, what: &str) -> Envelope {
-        Envelope {
-            kind: RequestKind::ToolCallback,
-            request_id: rid("req"),
-            parent_request_id: Some(self.request_id.clone()),
-            principal_ref: self.principal_ref.clone(),
-            source_class: SourceClass::ExternalContent,
-            source_component: what.into(),
-            channel: self.channel.clone(),
-            received_at: crate::capability::now(),
-            auth: AuthState::NotApplicable,
-            provenance: Provenance::ExternallyRetrieved,
-            trace_ref: self.trace_ref.clone(),
-        }
+        Envelope { kind: RequestKind::ToolCallback, request_id: rid("req"), parent_request_id: Some(self.request_id.clone()), principal_ref: self.principal_ref.clone(), source_class: SourceClass::ExternalContent, source_component: what.into(), channel: self.channel.clone(), received_at: crate::capability::now(), auth: AuthState::NotApplicable, provenance: Provenance::ExternallyRetrieved, trace_ref: self.trace_ref.clone() }
     }
     /// May this envelope's content be treated as an instruction from the principal at all? (Authorization is a separate question.)
     pub fn may_instruct(&self) -> bool {
@@ -204,14 +144,7 @@ impl Envelope {
             .with("source_component", Value::str(&self.source_component))
             .with("channel", Value::str(&self.channel))
             .with("received_at", Value::Num(self.received_at as f64))
-            .with(
-                "authentication",
-                Value::str(match self.auth {
-                    AuthState::Authenticated => "authenticated",
-                    AuthState::Failed => "failed",
-                    AuthState::NotApplicable => "not_applicable",
-                }),
-            )
+            .with("authentication", Value::str(match self.auth { AuthState::Authenticated => "authenticated", AuthState::Failed => "failed", AuthState::NotApplicable => "not_applicable" }))
             .with("content_provenance", Value::str(self.provenance.name()))
             .with("audit_trace_ref", Value::str(&self.trace_ref))
     }

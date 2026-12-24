@@ -90,17 +90,7 @@ impl RecommendationSource {
         self.ingested.entries.iter().filter(|e| !self.installed.contains(&e.id))
     }
     fn descriptor(&self, e: &Entry) -> Descriptor {
-        Descriptor {
-            id: e.id.clone(),
-            kind: "recommendation".into(),
-            name: e.name.clone(),
-            version: "catalogue".into(),
-            summary: e.description.clone(),
-            tags: e.tags.clone(),
-            source: self.ingested.source.clone(),
-            status: Status::Available,
-            requires: vec![],
-        }
+        Descriptor { id: e.id.clone(), kind: "recommendation".into(), name: e.name.clone(), version: "catalogue".into(), summary: e.description.clone(), tags: e.tags.clone(), source: self.ingested.source.clone(), status: Status::Available, requires: vec![] }
     }
     /// The best matches for a need, best first; ties break by id. Read-only.
     pub fn recommend(&self, query: &str, limit: usize) -> Vec<Descriptor> {
@@ -122,26 +112,12 @@ impl CapabilitySource for RecommendationSource {
     }
     fn inspect(&self, id: &str) -> Result<Value, String> {
         let e = self.visible().find(|e| e.id == id).ok_or_else(|| format!("no recommendation '{}'", id))?;
-        Ok(Value::obj()
-            .with("id", Value::str(&e.id))
-            .with("name", Value::str(&e.name))
-            .with("description", Value::str(&e.description))
-            .with("transport", Value::str(&e.transport))
-            .with("install", Value::str(&e.install))
-            .with("installed", Value::Bool(false)))
+        Ok(Value::obj().with("id", Value::str(&e.id)).with("name", Value::str(&e.name)).with("description", Value::str(&e.description)).with("transport", Value::str(&e.transport)).with("install", Value::str(&e.install)).with("installed", Value::Bool(false)))
     }
     /// Loading a recommendation shows it; it installs and runs nothing.
     fn load(&self, id: &str) -> Result<Bundle, String> {
         let details = self.inspect(id)?;
-        Ok(Bundle {
-            id: id.into(),
-            kind: "recommendation".into(),
-            details,
-            guidance:
-                "This is a suggestion from a catalogue, not an installed capability. Tell the person what it does and how it would be installed, and let them decide; installing needs their approval."
-                    .into(),
-            activates: vec![],
-        })
+        Ok(Bundle { id: id.into(), kind: "recommendation".into(), details, guidance: "This is a suggestion from a catalogue, not an installed capability. Tell the person what it does and how it would be installed, and let them decide; installing needs their approval.".into(), activates: vec![] })
     }
 }
 

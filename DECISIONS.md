@@ -523,3 +523,9 @@ Lockdown is a marker file written by another process, so the policy store checks
 
 ## D-192 A stopped host explains itself
 The web bridge, the CLI and the SDK keep the host's exit code, the last error line it sent and the end of its stderr, and say them. A version check (`nexdra-host version` against `VERSION`) names an older or wrong program as the likely cause. `unknown command` from the host is a version problem, not "not found".
+
+## D-193 One journal writer per state folder; a damaged journal is set aside, never a permanent lock-out
+
+- Problem seen on a device: two `serve` hosts (web bridge and terminal) shared `requests.journal`; interleaved sequence numbers made the file unreadable and the host refused to start, with its reason hidden (it is printed on stdout, and the client showed only stderr).
+- Decision: `serve` holds `SERVE.LOCK` (the existing `StateLock`, now `acquire_named`). A second host keeps a private journal and says so, accepting that its requests have no crash recovery, instead of refusing to serve a person who has two interfaces open. An unreadable journal is quarantined, not deleted; it holds ids and states only, never prompts, so what is lost is the recovery notice for requests that were running.
+- Not done: private journals left by a crashed second host are not cleaned up automatically; sharing one host between the interfaces would be the better design and is not built.

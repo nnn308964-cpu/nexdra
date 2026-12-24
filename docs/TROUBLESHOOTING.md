@@ -121,3 +121,5 @@ The bootloader (`boot.sh`) runs the CLI as its child and the CLI runs `nexdra-ho
 
 
 Note: an error that is already in the one error layout (`error: … [CODE]`, with affected / why / completed / next lines) is shown once. Earlier builds formatted it a second time, which printed `error: error:`, ran the lines together and added a wrong `[CMD-NOTFOUND]` code. The real cause of a `RUN-001` / "runtime process exited with code 1" is shown after "and said:" when the host wrote anything to stderr; if nothing follows, the host exited silently and `nexdra --diagnose` is the next step.
+
+Note: `request journal: Corrupt { … "sequence goes backwards" }` came from two hosts writing one `requests.journal`. This version sets such a file aside as `requests.journal.corrupt-SECONDS` (in the state folder) and starts a new one, and tells you so. The old file can be deleted once you no longer need it.

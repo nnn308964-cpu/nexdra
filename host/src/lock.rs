@@ -66,8 +66,13 @@ pub fn is_held(state_dir: &Path) -> bool {
 
 impl StateLock {
     pub fn acquire(state_dir: &Path) -> Result<StateLock, String> {
+        Self::acquire_named(state_dir, "LOCK")
+    }
+
+    /// The same lock on another file of the state directory (`serve` holds `SERVE.LOCK` for as long as it runs; the engine takes `LOCK` per request).
+    pub fn acquire_named(state_dir: &Path, file: &str) -> Result<StateLock, String> {
         std::fs::create_dir_all(state_dir).map_err(|e| format!("state dir: {}", e))?;
-        let path = state_dir.join("LOCK");
+        let path = state_dir.join(file);
         // Atomic creation first; if the file already exists, open it. The lock below decides ownership.
         let mut file = match OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
             Ok(f) => f,

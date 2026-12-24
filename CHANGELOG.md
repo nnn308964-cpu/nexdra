@@ -7,6 +7,9 @@ development and are kept as history; statements in them describe the state at th
 
 ## Unreleased
 
+- Fixed (found on a phone: every request failed with "the runtime ended without sending a result"): the web interface and the terminal interface each start a `nexdra-host serve` on the same state folder, and both appended to `requests.journal`. Each host numbers its own records, so the file ended with "sequence goes backwards" and no host would start again. Now `serve` holds `SERVE.LOCK`; a host that finds it held keeps a private journal (`requests-PID.journal`, removed when it ends; no crash recovery of its own) and says so. A journal that cannot be read is moved to `requests.journal.corrupt-SECONDS` and a new one is started, with a notice, instead of locking the host out. Tests: `host/tests/journal_open.rs`.
+- Fixed: the OAuth helper now hands out the sign-in address only after its local listener accepts connections (a test that connected at once could be refused); if the listener cannot start it says so and starts nothing.
+- Fixed: two source files ended with an extra blank line (`workspace/src/backup.rs`, `workspace/src/storage.rs`).
 - Fixed: when the host stopped, the "runtime ended without sending a result" message showed only the host's stderr. The host reports its own failure as an error line on stdout, so its reason was lost. The message now carries both.
 - Fixed: a leftover memory-store `LOCK` whose process number had been reused by another process (common on Android and after a reboot) kept the store closed ("in use by process N"). The lock now also records the owner's start time, so a recycled number counts as stale; old-format locks still work. An error already in the standard layout is also shown once (no doubled `error:`, no wrong `CMD-NOTFOUND`).
 - `mcp.refresh` (re-read a running MCP server's tools and report what changed); `nexdra-host lockdown on` revokes standing MCP allowances immediately.

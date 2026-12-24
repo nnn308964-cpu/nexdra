@@ -5,8 +5,8 @@
 
 use crate::hooks::{ExternalHook, HookEvent, HookRegistry};
 use crate::host::{ExtensionHost, ExternalTool, ToolGovernance};
-use crate::manifest::{ExtensionManifest, ToolDecl};
 use crate::mcp_policy::{now_secs, Changes, Inventory, McpGovernance, ToolRecord};
+use crate::manifest::{ExtensionManifest, ToolDecl};
 use nexdra_kernel::acs::CapabilityKind;
 use nexdra_kernel::event::Event;
 use nexdra_kernel::event_bus::EventBus;

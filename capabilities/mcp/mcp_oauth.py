@@ -279,7 +279,27 @@ def main(argv):
             auth_url, port = begin(cfg, sid, url, client, scope)
             # the listener outlives this command; it is detached so the chat request that started it can end
             import subprocess
-            subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", sid], env=dict(os.environ, NEXDRA_CONFIG_DIR=cfg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", sid], env=dict(os.environ, NEXDRA_CONFIG_DIR=cfg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            # The address is handed out only once the listener really accepts connections. A bare connection that sends nothing is
+            # ignored by the listener (only a correct redirect ends it), so this probe cannot use up the sign-in.
+            ready, give_up = False, time.time() + 10
+            while time.time() < give_up and child.poll() is None:
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    ready = True
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            if not ready:
+                try:
+                    child.kill()
+                except OSError:
+                    pass
+                try:
+                    os.remove(_path(cfg, sid, "pending"))
+                except OSError:
+                    pass
+                raise OAuthError("the local page that receives the sign-in could not be started on 127.0.0.1:%d; nothing was started" % port)
             print(json.dumps({"authorize_url": auth_url, "listening_on": "127.0.0.1:%d" % port, "expires_in": TIMEOUT_SECONDS}))
         elif cmd == "serve":
             return serve(cfg, argv[1])
