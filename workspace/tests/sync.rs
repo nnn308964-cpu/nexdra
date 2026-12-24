@@ -35,7 +35,18 @@ fn proj(w: &Workspace, n: &str) -> String {
     w.create_project(NewProject { actor: &user(), name: n, purpose: "p", design: None, label: Label::UserConfirmed, op_key: None, allow_same_name: false }).unwrap().id
 }
 fn note(w: &Workspace, p: &str, t: &str) -> String {
-    w.create_object(NewObject { actor: &user(), ty: "note", project_id: Some(p), fields: Value::obj().with("title", Value::str(t)).with("content", Value::str("v1")), tags: vec![], label: Label::UserConfirmed, source: "t", op_key: None }).unwrap().id
+    w.create_object(NewObject {
+        actor: &user(),
+        ty: "note",
+        project_id: Some(p),
+        fields: Value::obj().with("title", Value::str(t)).with("content", Value::str("v1")),
+        tags: vec![],
+        label: Label::UserConfirmed,
+        source: "t",
+        op_key: None,
+    })
+    .unwrap()
+    .id
 }
 fn serve(p: &Pair) -> SyncServer {
     SyncServer::start(p.a.clone(), "127.0.0.1:0", p.secret.clone()).unwrap()
@@ -184,7 +195,10 @@ fn an_interrupted_content_transfer_resumes_and_the_result_is_hash_verified() {
     assert!(part > 0 && part < big.len() as u64, "part of the content arrived: {}", part);
     assert!(!p.b.has_blob(&hash), "an incomplete blob is never used");
     assert_eq!(p.b.check_asset(&f, &WS).unwrap().state, "missing");
-    assert!(p.b.sync_status().unwrap().get("peers").and_then(|x| x.as_array()).unwrap().iter().any(|x| x.get("last_error").and_then(|e| e.as_str()).is_some()), "the failure is visible in the sync status");
+    assert!(
+        p.b.sync_status().unwrap().get("peers").and_then(|x| x.as_array()).unwrap().iter().any(|x| x.get("last_error").and_then(|e| e.as_str()).is_some()),
+        "the failure is visible in the sync status"
+    );
     let r = sync_with(&p.b, &srv.addr().to_string(), &p.secret).unwrap();
     assert_eq!(r.blobs_in, 1);
     assert_eq!(p.b.read_content(&f, &WS).unwrap(), big, "the resumed content is byte-identical");
@@ -206,13 +220,22 @@ fn a_wrong_secret_a_replayed_request_a_foreign_workspace_and_bad_content_are_all
     let ts = nexdra_memory::util::now_ms();
     let nonce = "0123456789abcdef0123456789abcdef";
     let sign = |body: &[u8]| nexdra_kernel::checksum::hmac_sha256_hex(&p.secret, format!("POST\n/sync/hello\n{}\n{}\n{}", ts, nonce, nexdra_kernel::checksum::sha256_hex(body)).as_bytes());
-    let head = |body: &[u8]| format!("POST /sync/hello HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nX-Nexdra-Ts: {}\r\nX-Nexdra-Nonce: {}\r\nX-Nexdra-Sig: {}\r\nConnection: close\r\n\r\n", body.len(), ts, nonce, sign(body));
+    let head = |body: &[u8]| {
+        format!(
+            "POST /sync/hello HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nX-Nexdra-Ts: {}\r\nX-Nexdra-Nonce: {}\r\nX-Nexdra-Sig: {}\r\nConnection: close\r\n\r\n",
+            body.len(),
+            ts,
+            nonce,
+            sign(body)
+        )
+    };
     // a correctly SIGNED but PLAINTEXT message is refused: nothing is accepted unencrypted
     {
         let mut s = std::net::TcpStream::connect(srv.addr()).unwrap();
         let n2 = "fedcba9876543210fedcba9876543210";
         let sig2 = nexdra_kernel::checksum::hmac_sha256_hex(&p.secret, format!("POST\n/sync/hello\n{}\n{}\n{}", ts, n2, nexdra_kernel::checksum::sha256_hex(b"{}")).as_bytes());
-        let mut m = format!("POST /sync/hello HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nX-Nexdra-Ts: {}\r\nX-Nexdra-Nonce: {}\r\nX-Nexdra-Sig: {}\r\nConnection: close\r\n\r\n", ts, n2, sig2).into_bytes();
+        let mut m =
+            format!("POST /sync/hello HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nX-Nexdra-Ts: {}\r\nX-Nexdra-Nonce: {}\r\nX-Nexdra-Sig: {}\r\nConnection: close\r\n\r\n", ts, n2, sig2).into_bytes();
         m.extend_from_slice(b"{}");
         s.write_all(&m).unwrap();
         let mut o = Vec::new();
@@ -293,17 +316,25 @@ fn nothing_readable_crosses_the_wire_during_a_sync() {
                 let up = std::thread::spawn(move || {
                     let mut b = [0u8; 8192];
                     while let Ok(n) = c2.read(&mut b) {
-                        if n == 0 { break; }
+                        if n == 0 {
+                            break;
+                        }
                         seen_up.lock().unwrap().extend_from_slice(&b[..n]);
-                        if s2.write_all(&b[..n]).is_err() { break; }
+                        if s2.write_all(&b[..n]).is_err() {
+                            break;
+                        }
                     }
                     let _ = s2.shutdown(std::net::Shutdown::Write);
                 });
                 let mut b = [0u8; 8192];
                 while let Ok(n) = s.read(&mut b) {
-                    if n == 0 { break; }
+                    if n == 0 {
+                        break;
+                    }
                     seen.lock().unwrap().extend_from_slice(&b[..n]);
-                    if c.write_all(&b[..n]).is_err() { break; }
+                    if c.write_all(&b[..n]).is_err() {
+                        break;
+                    }
                 }
                 let _ = up.join();
             });

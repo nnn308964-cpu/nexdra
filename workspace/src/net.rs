@@ -8,7 +8,7 @@
 //! owner and is never logged.
 
 use crate::sync::{unhex, ApplyReport, CHUNK};
-use crate::{hexstr, WsError, Workspace};
+use crate::{hexstr, Workspace, WsError};
 use nexdra_kernel::checksum::{constant_time_eq, hmac_sha256_hex, sha256_hex};
 use nexdra_kernel::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -152,7 +152,13 @@ fn write_response(s: &mut TcpStream, status: u16, secret: &[u8], nonce: &str, bo
         409 => "Conflict",
         _ => "Error",
     };
-    let head = format!("HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-Nexdra-Sig: {}\r\nConnection: close\r\n\r\n", status, reason, b.len(), resp_sig(secret, status, nonce, &b));
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-Nexdra-Sig: {}\r\nConnection: close\r\n\r\n",
+        status,
+        reason,
+        b.len(),
+        resp_sig(secret, status, nonce, &b)
+    );
     let _ = s.write_all(head.as_bytes());
     let _ = s.write_all(&b);
 }
@@ -285,7 +291,11 @@ fn handle_conn(s: &mut TcpStream, ws: &Workspace, secret: &[u8], seen: &Seen, fa
         let hash = || body.get("hash").and_then(|x| x.as_str()).unwrap_or("").to_string();
         let offset = || body.get("offset").and_then(|x| x.as_i64()).unwrap_or(0).max(0) as u64;
         match req.path.as_str() {
-            "/sync/hello" => Ok(Value::obj().with("workspace_id", Value::str(&ws.id)).with("name", Value::str(&ws.name)).with("device_id", Value::str(&ws.device_id)).with("cursors", cursors_value(&ws.cursors().map_err(e)?))),
+            "/sync/hello" => Ok(Value::obj()
+                .with("workspace_id", Value::str(&ws.id))
+                .with("name", Value::str(&ws.name))
+                .with("device_id", Value::str(&ws.device_id))
+                .with("cursors", cursors_value(&ws.cursors().map_err(e)?))),
             "/sync/pull" => {
                 let peer_c = cursors_from(body.get("cursors"));
                 let limit = body.get("limit").and_then(|x| x.as_i64()).unwrap_or(200).clamp(1, 1000) as usize;
@@ -350,7 +360,12 @@ pub struct SyncReport {
 }
 impl SyncReport {
     pub fn to_value(&self) -> Value {
-        Value::obj().with("peer_device", Value::str(&self.peer_device)).with("pulled", self.pulled.to_value()).with("pushed", self.pushed.to_value()).with("blobs_in", Value::Num(self.blobs_in as f64)).with("blobs_out", Value::Num(self.blobs_out as f64))
+        Value::obj()
+            .with("peer_device", Value::str(&self.peer_device))
+            .with("pulled", self.pulled.to_value())
+            .with("pushed", self.pushed.to_value())
+            .with("blobs_in", Value::Num(self.blobs_in as f64))
+            .with("blobs_out", Value::Num(self.blobs_out as f64))
     }
 }
 
@@ -385,7 +400,15 @@ impl Peer<'_> {
         }
     }
     fn ok(&self, path: &str, body: &Value) -> Result<Value, WsError> {
-        self.call(path, body).map_err(|(c, m)| if c == 409 { WsError::Conflict(m) } else if c == 401 { WsError::Refused(m) } else { WsError::Storage(m) })
+        self.call(path, body).map_err(|(c, m)| {
+            if c == 409 {
+                WsError::Conflict(m)
+            } else if c == 401 {
+                WsError::Refused(m)
+            } else {
+                WsError::Storage(m)
+            }
+        })
     }
 }
 

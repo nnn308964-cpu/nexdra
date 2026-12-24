@@ -56,7 +56,17 @@ impl CapabilitySource for Handle {
 }
 
 fn d(source: &str, id: &str, version: &str, summary: &str) -> Descriptor {
-    Descriptor { id: id.into(), kind: "mcp".into(), name: id.into(), version: version.into(), summary: summary.into(), tags: vec![], source: source.into(), status: Status::Available, requires: vec![] }
+    Descriptor {
+        id: id.into(),
+        kind: "mcp".into(),
+        name: id.into(),
+        version: version.into(),
+        summary: summary.into(),
+        tags: vec![],
+        source: source.into(),
+        status: Status::Available,
+        requires: vec![],
+    }
 }
 
 struct Rig {

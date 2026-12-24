@@ -8,7 +8,7 @@
 //! Relations and events are add-only (union); a permanent delete replicates as a delete. Applying a change twice changes nothing.
 
 use crate::storage::{blob_path, hex, valid_hash, NS_REV};
-use crate::{chg_id, vv_from, vv_to_value, Actor, Scope, WsError, Workspace, NS_CHG, NS_META, SRC};
+use crate::{chg_id, vv_from, vv_to_value, Actor, Scope, Workspace, WsError, NS_CHG, NS_META, SRC};
 use nexdra_kernel::json::{self, Value};
 use nexdra_memory::engine::NewRecord;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +29,12 @@ pub struct ApplyReport {
 }
 impl ApplyReport {
     pub fn to_value(&self) -> Value {
-        Value::obj().with("applied", Value::Num(self.applied as f64)).with("duplicates", Value::Num(self.duplicates as f64)).with("stale", Value::Num(self.stale as f64)).with("conflicts", Value::Arr(self.conflicts.iter().map(|c| Value::str(c)).collect())).with("gap", Value::Bool(self.gap))
+        Value::obj()
+            .with("applied", Value::Num(self.applied as f64))
+            .with("duplicates", Value::Num(self.duplicates as f64))
+            .with("stale", Value::Num(self.stale as f64))
+            .with("conflicts", Value::Arr(self.conflicts.iter().map(|c| Value::str(c)).collect()))
+            .with("gap", Value::Bool(self.gap))
     }
 }
 
@@ -94,10 +99,22 @@ impl Workspace {
                 let rid = c.body.get("rid").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let cur = self.engine.get(&rid)?;
                 let (tomb, record) = match cur {
-                    Some(r) if !r.deleted => (false, Value::obj().with("id", Value::str(&r.id)).with("ns", Value::str(&r.ns)).with("kind", Value::str(&r.kind)).with("src", Value::str(&r.src)).with("body", r.body.clone())),
+                    Some(r) if !r.deleted => {
+                        (false, Value::obj().with("id", Value::str(&r.id)).with("ns", Value::str(&r.ns)).with("kind", Value::str(&r.kind)).with("src", Value::str(&r.src)).with("body", r.body.clone()))
+                    }
                     _ => (true, Value::Null),
                 };
-                out.push(Value::obj().with("device", c.body.get("device").cloned().unwrap_or(Value::Null)).with("seq", c.body.get("seq").cloned().unwrap_or(Value::Null)).with("rid", Value::str(&rid)).with("kind", c.body.get("kind").cloned().unwrap_or(Value::Null)).with("ns", c.body.get("ns").cloned().unwrap_or(Value::Null)).with("at", c.body.get("at").cloned().unwrap_or(Value::Null)).with("tomb", Value::Bool(tomb)).with("record", record));
+                out.push(
+                    Value::obj()
+                        .with("device", c.body.get("device").cloned().unwrap_or(Value::Null))
+                        .with("seq", c.body.get("seq").cloned().unwrap_or(Value::Null))
+                        .with("rid", Value::str(&rid))
+                        .with("kind", c.body.get("kind").cloned().unwrap_or(Value::Null))
+                        .with("ns", c.body.get("ns").cloned().unwrap_or(Value::Null))
+                        .with("at", c.body.get("at").cloned().unwrap_or(Value::Null))
+                        .with("tomb", Value::Bool(tomb))
+                        .with("record", record),
+                );
             }
         }
         Ok((out, more))
@@ -184,7 +201,14 @@ impl Workspace {
                             }
                             batch.push(put(w));
                             own_log.push((own_n, rid.clone(), ns.to_string(), kind.clone()));
-                            let (a, z) = { let (x, y) = (json::to_string(&without_vv(&body)), json::to_string(&without_vv(&l.body))); if x < y { (x, y) } else { (y, x) } };
+                            let (a, z) = {
+                                let (x, y) = (json::to_string(&without_vv(&body)), json::to_string(&without_vv(&l.body)));
+                                if x < y {
+                                    (x, y)
+                                } else {
+                                    (y, x)
+                                }
+                            };
                             let cid = format!("cnf:{}:{}", rid, &nexdra_kernel::checksum::sha256_hex(format!("{}\n{}", a, z).as_bytes())[..16]);
                             if self.engine.get(&cid)?.filter(|r| !r.deleted).is_none() {
                                 let project = lose.get("project_id").and_then(|x| x.as_str()).unwrap_or("");
@@ -216,10 +240,40 @@ impl Workspace {
                 }
             }
             // keep the change entry (so this device can relay it) and advance the cursor, in the same atomic batch
-            batch.push(NewRecord::new(&format!("{}:{}", NS_CHG, dev), "chg", SRC, Value::obj().with("device", Value::str(&dev)).with("seq", Value::Num(seq as f64)).with("rid", Value::str(&rid)).with("ns", b.get("ns").cloned().unwrap_or(Value::Null)).with("kind", Value::str(&kind)).with("tomb", Value::Bool(tomb)).with("at", b.get("at").cloned().unwrap_or(Value::Null))).id(&chg_id(&dev, seq)));
+            batch.push(
+                NewRecord::new(
+                    &format!("{}:{}", NS_CHG, dev),
+                    "chg",
+                    SRC,
+                    Value::obj()
+                        .with("device", Value::str(&dev))
+                        .with("seq", Value::Num(seq as f64))
+                        .with("rid", Value::str(&rid))
+                        .with("ns", b.get("ns").cloned().unwrap_or(Value::Null))
+                        .with("kind", Value::str(&kind))
+                        .with("tomb", Value::Bool(tomb))
+                        .with("at", b.get("at").cloned().unwrap_or(Value::Null)),
+                )
+                .id(&chg_id(&dev, seq)),
+            );
             batch.push(NewRecord::new(NS_META, "cursor", SRC, Value::obj().with("seq", Value::Num(seq as f64))).id(&format!("cursor:{}", dev)));
             for (n, r, ns, k) in &own_log {
-                batch.push(NewRecord::new(&format!("{}:{}", NS_CHG, self.device_id), "chg", SRC, Value::obj().with("device", Value::str(&self.device_id)).with("seq", Value::Num(*n as f64)).with("rid", Value::str(r)).with("ns", Value::str(ns)).with("kind", Value::str(k)).with("tomb", Value::Bool(false)).with("at", Value::Num(crate::now() as f64))).id(&chg_id(&self.device_id, *n)));
+                batch.push(
+                    NewRecord::new(
+                        &format!("{}:{}", NS_CHG, self.device_id),
+                        "chg",
+                        SRC,
+                        Value::obj()
+                            .with("device", Value::str(&self.device_id))
+                            .with("seq", Value::Num(*n as f64))
+                            .with("rid", Value::str(r))
+                            .with("ns", Value::str(ns))
+                            .with("kind", Value::str(k))
+                            .with("tomb", Value::Bool(false))
+                            .with("at", Value::Num(crate::now() as f64)),
+                    )
+                    .id(&chg_id(&self.device_id, *n)),
+                );
             }
             if !own_log.is_empty() {
                 batch.push(NewRecord::new(NS_META, "seq", SRC, Value::obj().with("seq", Value::Num(own_n as f64))).id(&format!("seq:{}", self.device_id)));
@@ -246,7 +300,11 @@ impl Workspace {
     // ---- conflicts -------------------------------------------------------------------------------------------------------------
 
     pub fn conflicts(&self, open_only: bool) -> Result<Vec<crate::Object>, WsError> {
-        Ok(self.list(&crate::Filter { ty: Some("sync_conflict".into()), ..Default::default() }, &Scope::Workspace, None, 500)?.into_iter().filter(|c| !open_only || c.text("state") == "open").collect())
+        Ok(self
+            .list(&crate::Filter { ty: Some("sync_conflict".into()), ..Default::default() }, &Scope::Workspace, None, 500)?
+            .into_iter()
+            .filter(|c| !open_only || c.text("state") == "open")
+            .collect())
     }
 
     /// `use_other`: the stored (losing) content becomes current, as a normal change on this device. `keep_current`: only closes the conflict.
@@ -380,9 +438,22 @@ impl Workspace {
         let mut peers = vec![];
         for r in self.engine.page_ns(NS_PEER, None, 500)?.into_iter().filter(|r| !r.deleted) {
             let theirs = r.body.get("their_cursor_for_me").and_then(|x| x.as_i64()).unwrap_or(0) as u64;
-            peers.push(Value::obj().with("device", r.body.get("device").cloned().unwrap_or(Value::Null)).with("last_sync", r.body.get("last_sync").cloned().unwrap_or(Value::Null)).with("last_error", r.body.get("last_error").cloned().unwrap_or(Value::Null)).with("pending_to_send", Value::Num(own.saturating_sub(theirs) as f64)));
+            peers.push(
+                Value::obj()
+                    .with("device", r.body.get("device").cloned().unwrap_or(Value::Null))
+                    .with("last_sync", r.body.get("last_sync").cloned().unwrap_or(Value::Null))
+                    .with("last_error", r.body.get("last_error").cloned().unwrap_or(Value::Null))
+                    .with("pending_to_send", Value::Num(own.saturating_sub(theirs) as f64)),
+            );
         }
-        Ok(Value::obj().with("workspace_id", Value::str(&self.id)).with("device_id", Value::str(&self.device_id)).with("own_changes", Value::Num(own as f64)).with("peers", Value::Arr(peers)).with("open_conflicts", Value::Num(self.conflicts(true)?.len() as f64)).with("missing_content", Value::Num(self.missing_blobs()?.len() as f64)).with("transport", Value::str("HTTP over TCP, every message encrypted (ChaCha20-Poly1305) and signed with a shared secret; no forward secrecy: keep the secret file private")))
+        Ok(Value::obj()
+            .with("workspace_id", Value::str(&self.id))
+            .with("device_id", Value::str(&self.device_id))
+            .with("own_changes", Value::Num(own as f64))
+            .with("peers", Value::Arr(peers))
+            .with("open_conflicts", Value::Num(self.conflicts(true)?.len() as f64))
+            .with("missing_content", Value::Num(self.missing_blobs()?.len() as f64))
+            .with("transport", Value::str("HTTP over TCP, every message encrypted (ChaCha20-Poly1305) and signed with a shared secret; no forward secrecy: keep the secret file private")))
     }
 }
 

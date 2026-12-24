@@ -98,7 +98,9 @@ pub fn detect() -> PlatformInfo {
 pub fn capability(name: &str, _p: &PlatformInfo) -> Support {
     match name {
         "event_bus" | "config" | "identity" | "module_registry" => Support::Supported,
-        "process_isolation" => Support::Optional("an opt-in sandbox exists for the shell tool only (Linux Bubblewrap, macOS Seatbelt), off by default; whether it works here is a probed fact, see `nexdra-host capabilities`"),
+        "process_isolation" => Support::Optional(
+            "an opt-in sandbox exists for the shell tool only (Linux Bubblewrap, macOS Seatbelt), off by default; whether it works here is a probed fact, see `nexdra-host capabilities`",
+        ),
         "tool_execution" => Support::Supported,
         _ => Support::Unsupported("unknown capability"),
     }
