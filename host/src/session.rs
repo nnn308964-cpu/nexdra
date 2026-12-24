@@ -577,7 +577,8 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     {
         // Workspace OS: projects, objects and relationships (docs/WORKSPACE_OS_AUDIT.md). Like memory, failure to open it never stops a session.
         let wdir = state_dir.join("workspace-os");
-        let opened = if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
+        let opened =
+            if wdir.join("engine").exists() { nexdra_workspace::Workspace::open(&wdir) } else { nexdra_workspace::Workspace::create(&wdir, "My workspace", "this device", std::env::consts::OS) };
         match opened.map_err(|e| e.to_string()).and_then(|w| {
             // permanent deletes by the model need the person's plan_approve, a single-use prepared action and Emergency Lockdown to be off
             let eng = engine.clone();
@@ -782,14 +783,17 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     {
         let ui2 = ui.clone();
         // Only the two end events settle an approval; "started" must not (a wildcard would have closed every approved question as failed).
-        bus.subscribe("tool.execution.*", Box::new(move |ev| {
-            match ev.event_type.as_str() {
-                "tool.execution.completed" => ui2.approval_settled(true),
-                "tool.execution.failed" => ui2.approval_settled(false),
-                _ => {}
-            }
-            Ok(())
-        }));
+        bus.subscribe(
+            "tool.execution.*",
+            Box::new(move |ev| {
+                match ev.event_type.as_str() {
+                    "tool.execution.completed" => ui2.approval_settled(true),
+                    "tool.execution.failed" => ui2.approval_settled(false),
+                    _ => {}
+                }
+                Ok(())
+            }),
+        );
     }
     if crate::model_assist::reply_judge_enabled() {
         ui.set_reply_judge(crate::reply_judge::model_judge(model.clone()));

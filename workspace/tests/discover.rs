@@ -16,7 +16,18 @@ fn proj(w: &Workspace, n: &str) -> String {
     w.create_project(NewProject { actor: &user(), name: n, purpose: "p", design: None, label: Label::UserConfirmed, op_key: None, allow_same_name: false }).unwrap().id
 }
 fn note(w: &Workspace, p: &str, title: &str, content: &str, tags: &[&str]) -> String {
-    w.create_object(NewObject { actor: &user(), ty: "note", project_id: Some(p), fields: Value::obj().with("title", Value::str(title)).with("content", Value::str(content)), tags: tags.iter().map(|t| t.to_string()).collect(), label: Label::UserConfirmed, source: "t", op_key: None }).unwrap().id
+    w.create_object(NewObject {
+        actor: &user(),
+        ty: "note",
+        project_id: Some(p),
+        fields: Value::obj().with("title", Value::str(title)).with("content", Value::str(content)),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        label: Label::UserConfirmed,
+        source: "t",
+        op_key: None,
+    })
+    .unwrap()
+    .id
 }
 fn q(text: &str) -> Query {
     Query { text: Some(text.into()), ..Default::default() }
@@ -102,7 +113,13 @@ fn inbox_captures_without_deciding_suggests_with_reasons_and_files_only_on_instr
     let s = w.inbox_suggest(&Actor::agent("claude"), &id).unwrap();
     assert_eq!(s.text("suggested_project"), p);
     assert!(s.text("reason").contains("mentions the project 'Nexdra Browser'"));
-    assert_eq!(s.fields.get("confidence").and_then(|x| match x { Value::Num(n) => Some(*n), _ => None }), Some(0.8));
+    assert_eq!(
+        s.fields.get("confidence").and_then(|x| match x {
+            Value::Num(n) => Some(*n),
+            _ => None,
+        }),
+        Some(0.8)
+    );
     assert_eq!(w.search(&Query { ty: Some("note".into()), ..Default::default() }, &WS, 0, 10).unwrap().total, 0, "suggesting created nothing");
     let n = w.inbox_file(&user(), &id, &p, "note", "triage").unwrap();
     let it = w.get(&id, &WS).unwrap();

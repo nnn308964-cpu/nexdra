@@ -31,7 +31,19 @@ impl Term {
         std::fs::create_dir_all(&cfg).unwrap();
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize().unwrap();
         let mut child = Command::new(HOST)
-            .args(["terminal", "--workspace", ws.to_str().unwrap(), "--state", base.join("state").to_str().unwrap(), "--config", cfg.to_str().unwrap(), "--repo-root", repo.to_str().unwrap(), "--approval-timeout", "20"])
+            .args([
+                "terminal",
+                "--workspace",
+                ws.to_str().unwrap(),
+                "--state",
+                base.join("state").to_str().unwrap(),
+                "--config",
+                cfg.to_str().unwrap(),
+                "--repo-root",
+                repo.to_str().unwrap(),
+                "--approval-timeout",
+                "20",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

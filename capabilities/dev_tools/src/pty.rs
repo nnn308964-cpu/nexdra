@@ -317,7 +317,15 @@ pub fn register(exec: &Executor, python: &Path, helper: &Path) -> Result<Result<
         ),
         (
             Kind::Write,
-            background::mk("pty_write", "TerminalWrite", "Send keystrokes to an interactive session.", &format!(r#"{},"text":{{"type":"string","maxLength":65536}}"#, id), r#""id","text""#, Classification::WRITE, vec![]),
+            background::mk(
+                "pty_write",
+                "TerminalWrite",
+                "Send keystrokes to an interactive session.",
+                &format!(r#"{},"text":{{"type":"string","maxLength":65536}}"#, id),
+                r#""id","text""#,
+                Classification::WRITE,
+                vec![],
+            ),
         ),
         (Kind::Resize, background::mk("pty_resize", "TerminalResize", "Change an interactive session's size.", &format!("{},{}", id, dims), r#""id""#, Classification::WRITE, vec![])),
         (Kind::Stop, background::mk("pty_stop", "TerminalStop", "Stop an interactive session and everything it started.", id, r#""id""#, Classification::WRITE, vec![])),
@@ -431,7 +439,12 @@ mod tests {
         assert!(text.contains("is-a-tty") && text.contains("got:abc"), "{:?}", text);
         assert_eq!(exit.as_deref(), Some("exited 5"));
         // The fallback says plainly what it cannot do.
-        let ctx = ExecContext { principal: nexdra_kernel::permissions::Principal::root("t", &[], &[], &[]).unwrap(), cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)), deadline: Instant::now() + Duration::from_secs(5), correlation_id: "t".into() };
+        let ctx = ExecContext {
+            principal: nexdra_kernel::permissions::Principal::root("t", &[], &[], &[]).unwrap(),
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            deadline: Instant::now() + Duration::from_secs(5),
+            correlation_id: "t".into(),
+        };
         let r = PtyTool { kind: Kind::Resize, ..script_tool(&reg) }.execute(&ctx, &[], &nexdra_kernel::json::parse(r#"{"id":"pty1","rows":30,"cols":90}"#).unwrap());
         assert!(format!("{:?}", r).contains("not supported"), "{:?}", r);
     }
