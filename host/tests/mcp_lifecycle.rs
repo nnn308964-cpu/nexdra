@@ -348,10 +348,7 @@ fn emergency_lockdown_revokes_every_allowance_for_good_and_a_denial_can_be_lifte
     std::fs::write(&marker, "on").unwrap();
     let during = call("read_file");
     assert!(during.is_err(), "no MCP tool runs during the lockdown");
-    assert!(
-        r.gov.policy.rules().iter().filter(|x| x.decision == nexdra_extensions::mcp_policy::Decision::Allow).all(|x| x.revoked_at.is_some()),
-        "every standing allowance is revoked, not merely paused"
-    );
+    assert!(r.gov.policy.rules().iter().filter(|x| x.decision == nexdra_extensions::mcp_policy::Decision::Allow).all(|x| x.revoked_at.is_some()), "every standing allowance is revoked, not merely paused");
     // Lifting the lockdown does not bring the allowances back: the person is asked again.
     std::fs::remove_file(&marker).unwrap();
     assert!(matches!(call("read_file"), Err(ExecError::Denied(_))));

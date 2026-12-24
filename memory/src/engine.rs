@@ -403,10 +403,7 @@ impl Engine {
                 }
                 let body = if latest.aux == "rel" {
                     let old = self.record_of(&latest)?.body;
-                    Value::obj()
-                        .with("from", old.get("from").cloned().unwrap_or(Value::Null))
-                        .with("to", old.get("to").cloned().unwrap_or(Value::Null))
-                        .with("type", old.get("type").cloned().unwrap_or(Value::Null))
+                    Value::obj().with("from", old.get("from").cloned().unwrap_or(Value::Null)).with("to", old.get("to").cloned().unwrap_or(Value::Null)).with("type", old.get("type").cloned().unwrap_or(Value::Null))
                 } else {
                     Value::Null
                 };
@@ -474,10 +471,7 @@ impl Engine {
         // would stay visible to neighbour queries after `unrelate`.
         let body = if latest.aux == "rel" {
             let old = self.record_of(&latest)?.body;
-            Value::obj()
-                .with("from", old.get("from").cloned().unwrap_or(Value::Null))
-                .with("to", old.get("to").cloned().unwrap_or(Value::Null))
-                .with("type", old.get("type").cloned().unwrap_or(Value::Null))
+            Value::obj().with("from", old.get("from").cloned().unwrap_or(Value::Null)).with("to", old.get("to").cloned().unwrap_or(Value::Null)).with("type", old.get("type").cloned().unwrap_or(Value::Null))
         } else {
             Value::Null
         };

@@ -77,3 +77,26 @@ test("an error already in the one layout is not formatted a second time (no doub
   assert.equal(renderHostError(m), m);
   assert.ok(!/CMD-NOTFOUND/.test(renderCommandError(m)));
 });
+
+test("a host that stops after reporting its reason as an error line on stdout (not stderr): the reason reaches the person", async () => {
+  // Covers: the real host writes {"type":"error"} to stdout and exits 1; the "runtime ended" message must carry that text.
+  const dir = mkdtempSync(join(tmpdir(), "nxfake-"));
+  const bin = join(dir, "fakehost.sh");
+  writeFileSync(bin, '#!/bin/sh\nprintf \'{"type":"error","message":"request journal: cannot open the file","v":2}\\n\'\nexit 1\n');
+  chmodSync(bin, 0o755);
+  const old = process.env.NEXDRA_HOST_BIN;
+  process.env.NEXDRA_HOST_BIN = bin;
+  try {
+    const c = new ServeConnection(join(dir, "st"));
+    const link = c.submit(["--prompt", "hi"]);
+    for await (const _ of link.lines) { /* drain */ }
+    await new Promise((r) => setTimeout(r, 100));
+    const code = await link.exitCode();
+    const text = missingResultError(code, link.stderrTail?.() ?? "", "");
+    assert.match(text, /request journal: cannot open the file/);
+    assert.match(text, /code 1/);
+    c.close();
+  } finally {
+    if (old === undefined) delete process.env.NEXDRA_HOST_BIN; else process.env.NEXDRA_HOST_BIN = old;
+  }
+});

@@ -147,17 +147,7 @@ mod tests {
         engine.set_lockdown(true);
         let Dispatched::Done(v) = d.execute("permissions.inspect", None, &Value::obj(), &p) else { panic!("a read needs no approval, even under lockdown") };
         assert_eq!(v.get("emergency_lockdown").and_then(|x| x.as_bool()), Some(true));
-        let effect = |name: &str| {
-            v.get("categories")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r.get("category").and_then(|c| c.as_str()) == Some(name))
-                .and_then(|r| r.get("effect").and_then(|e| e.as_str()))
-                .unwrap()
-                .to_string()
-        };
+        let effect = |name: &str| v.get("categories").unwrap().as_array().unwrap().iter().find(|r| r.get("category").and_then(|c| c.as_str()) == Some(name)).and_then(|r| r.get("effect").and_then(|e| e.as_str())).unwrap().to_string();
         assert_eq!(effect("READ"), "allowed");
         assert_eq!(effect("WRITE"), "allowed");
         assert_eq!(effect("DELETE"), "asks you");

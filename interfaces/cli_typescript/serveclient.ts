@@ -105,6 +105,17 @@ export class ServeConnection {
     });
   }
 
+  /** The last error the host reported outside any request (for instance why it could not start or had to stop). */
+  hostSaid(): string {
+    for (const raw of [...this.general].reverse()) {
+      try {
+        const v = JSON.parse(raw);
+        if (v && v.type === "error" && typeof v.message === "string") return v.message;
+      } catch { /* not JSON */ }
+    }
+    return "";
+  }
+
   get alive(): boolean {
     return !this.dead;
   }
@@ -130,7 +141,8 @@ export class ServeConnection {
       question: (n, a) => this.write(questionLine(id, n, a)),
       reply: (text, n) => this.write(replyLine(id, text, n)),
       kill: () => this.child.kill("SIGKILL"),
-      stderrTail: () => this.tail,
+      // The host reports its own failure as an error line on stdout (no request id), not on stderr: both are what it "said".
+      stderrTail: () => [this.tail.trim(), this.hostSaid()].filter(Boolean).join("\n"),
       exitCode: async () => (this.dead && this.open.has(id) ? 1 : this.dead && this.child.exitCode ? this.child.exitCode : 0),
     };
   }

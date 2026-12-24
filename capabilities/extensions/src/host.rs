@@ -2,8 +2,8 @@
 //! Executor, so the kernel's permission engine authorizes the declared needs first; the module only
 //! receives the resolved, confined paths (never the raw input paths).
 
+use crate::mcp_policy::{McpGovernance, Verdict, now_secs};
 use crate::manifest::{Access, ExtensionManifest, ToolDecl};
-use crate::mcp_policy::{now_secs, McpGovernance, Verdict};
 use nexdra_kernel::json::Value;
 use nexdra_kernel::permissions::{Category, Grant, Target};
 use nexdra_kernel::platform::Support;
@@ -201,8 +201,7 @@ impl Tool for ExternalTool {
             Verdict::Deny { reason, .. } => return Err(ToolError::Failed(format!("not allowed: {}", reason))),
             Verdict::Allow { rule } => {
                 if let Some(g) = &self.gov {
-                    let _ =
-                        nexdra_kernel::acs::audit(&g.gov.audit_dir, "mcp.tool_call_allowed", &format!("{}::{}", self.module_id, self.remote_name()), &format!("rule {}", rule), &ctx.principal.id());
+                    let _ = nexdra_kernel::acs::audit(&g.gov.audit_dir, "mcp.tool_call_allowed", &format!("{}::{}", self.module_id, self.remote_name()), &format!("rule {}", rule), &ctx.principal.id());
                 }
             }
             Verdict::Ask { .. } | Verdict::NoRule => {}

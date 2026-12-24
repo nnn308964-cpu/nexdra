@@ -5,7 +5,7 @@
 //! run an approved plan but can never approve one. Every step is checked again right before it runs (the world may have changed since the
 //! preview); a failure stops the plan and reports what ran and what did not. Reversible steps can be undone; permanent deletes cannot.
 
-use crate::{invalid, now, rid, Actor, Scope, Workspace, WsError, SRC};
+use crate::{invalid, now, rid, Actor, Scope, WsError, Workspace, SRC};
 use nexdra_kernel::json::{self, Value};
 use nexdra_memory::engine::NewRecord;
 
@@ -124,13 +124,7 @@ impl Workspace {
 
     fn plan_from(r: &nexdra_memory::engine::Record) -> Result<Plan, WsError> {
         let b = &r.body;
-        let steps = b
-            .get("steps")
-            .and_then(|x| x.as_array())
-            .ok_or_else(|| WsError::Storage("plan without steps".into()))?
-            .iter()
-            .map(|s| Step::from_value(s).map_err(WsError::Storage))
-            .collect::<Result<Vec<_>, _>>()?;
+        let steps = b.get("steps").and_then(|x| x.as_array()).ok_or_else(|| WsError::Storage("plan without steps".into()))?.iter().map(|s| Step::from_value(s).map_err(WsError::Storage)).collect::<Result<Vec<_>, _>>()?;
         Ok(Plan {
             id: r.id.clone(),
             ver: r.ver,
@@ -222,16 +216,7 @@ impl Workspace {
         if deps > 0 && matches!(s, Step::Trash(_) | Step::Purge(_) | Step::Move(..) | Step::Rename(..)) {
             warns.push(format!("{} other item(s) depend on or point at '{}'", deps, name));
         }
-        (
-            problems,
-            Value::obj()
-                .with("op", Value::str(s.op()))
-                .with("id", Value::str(s.id()))
-                .with("summary", Value::str(&line))
-                .with("destructive", Value::Bool(s.destructive()))
-                .with("dependents", Value::Num(deps as f64)),
-            warns,
-        )
+        (problems, Value::obj().with("op", Value::str(s.op())).with("id", Value::str(s.id())).with("summary", Value::str(&line)).with("destructive", Value::Bool(s.destructive())).with("dependents", Value::Num(deps as f64)), warns)
     }
 
     /// Builds and stores a plan with its preview. Nothing is changed. Problems found now are listed; a plan with problems cannot be approved.
@@ -272,21 +257,7 @@ impl Workspace {
         warnings.push("Impact covers relations recorded in the workspace; files used by things outside it (other programs, links elsewhere) are not known, so coverage may be incomplete.".into());
         let hash = nexdra_kernel::checksum::sha256_hex(json::to_string(&Value::Arr(steps.iter().map(|s| s.to_value()).collect())).as_bytes());
         let needs_approval = steps.iter().any(|s| s.destructive()) || steps.len() > BULK_THRESHOLD;
-        Ok(Plan {
-            id: rid("plan"),
-            ver: 0,
-            steps,
-            hash,
-            project,
-            proposed_by: actor.id.clone(),
-            status: "proposed".into(),
-            needs_approval,
-            approved_by: None,
-            warnings,
-            problems,
-            results: vec![],
-            preview,
-        })
+        Ok(Plan { id: rid("plan"), ver: 0, steps, hash, project, proposed_by: actor.id.clone(), status: "proposed".into(), needs_approval, approved_by: None, warnings, problems, results: vec![], preview })
     }
 
     /// Only a person approves, and only the exact steps that were previewed (`hash`).
@@ -386,13 +357,7 @@ impl Workspace {
         }
         p.status = if failed { "failed" } else { "executed" }.into();
         let done = p.results.iter().filter(|r| r.get("status").and_then(|x| x.as_str()) == Some("ok")).count();
-        let ev = self.event(
-            actor,
-            "plan_execute",
-            &[id],
-            if failed { "partial_failure" } else { "committed" },
-            Value::obj().with("steps_done", Value::Num(done as f64)).with("steps_total", Value::Num(p.steps.len() as f64)),
-        );
+        let ev = self.event(actor, "plan_execute", &[id], if failed { "partial_failure" } else { "committed" }, Value::obj().with("steps_done", Value::Num(done as f64)).with("steps_total", Value::Num(p.steps.len() as f64)));
         self.commit(vec![NewRecord::new(NS_PLAN, "plan", SRC, p.body()).id(id).expect(p.ver), ev])?;
         self.plan_get(id)
     }

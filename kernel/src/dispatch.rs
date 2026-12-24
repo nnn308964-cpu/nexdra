@@ -75,24 +75,7 @@ impl Dispatcher {
         let p = self
             .store
             .create(
-                NewPending {
-                    envelope: &env,
-                    session: "actions",
-                    conversation: &conv,
-                    operation_id: op.id,
-                    operation_version: op.version,
-                    params: bound,
-                    target: op.title,
-                    scope: "once",
-                    capability: op.capability,
-                    risk: op.risk,
-                    qtype: if op.auth == AuthMode::FreshEachTime { QuestionType::FreshConfirmation } else { QuestionType::Permission },
-                    question,
-                    asked_turn: 0,
-                    ttl_secs: 0,
-                    task_id: None,
-                    attempt_id: None,
-                },
+                NewPending { envelope: &env, session: "actions", conversation: &conv, operation_id: op.id, operation_version: op.version, params: bound, target: op.title, scope: "once", capability: op.capability, risk: op.risk, qtype: if op.auth == AuthMode::FreshEachTime { QuestionType::FreshConfirmation } else { QuestionType::Permission }, question, asked_turn: 0, ttl_secs: 0, task_id: None, attempt_id: None },
                 op.hard_denied().as_deref(),
             )
             .map_err(|e| e.to_string())?;
@@ -127,10 +110,7 @@ impl Dispatcher {
             if let Some(rec) = self.store.get(pid) {
                 if rec.operation_id == operation_id && rec.operation_version != op.version && !rec.state.is_terminal() {
                     let _ = self.store.cancel(pid, "the operation's definition changed after approval");
-                    return Dispatched::Refused(format!(
-                        "the approval was for version {} of '{}', which is now version {}; it is void and the person must approve again",
-                        rec.operation_version, operation_id, op.version
-                    ));
+                    return Dispatched::Refused(format!("the approval was for version {} of '{}', which is now version {}; it is void and the person must approve again", rec.operation_version, operation_id, op.version));
                 }
             }
             if let Err(e) = self.store.redeem(pid, operation_id, &Self::bind(params, principal)) {
@@ -140,14 +120,10 @@ impl Dispatcher {
         let result = h(principal, params);
         if approved {
             let pid = prepared_id.unwrap_or_default();
-            let _ = self.store.finish(
-                pid,
-                result.is_ok(),
-                &match &result {
-                    Ok(_) => "the handler reported success".to_string(),
-                    Err(e) => e.chars().take(200).collect(),
-                },
-            );
+            let _ = self.store.finish(pid, result.is_ok(), &match &result {
+                Ok(_) => "the handler reported success".to_string(),
+                Err(e) => e.chars().take(200).collect(),
+            });
         }
         match result {
             Ok(v) => Dispatched::Done(v),
@@ -175,14 +151,7 @@ mod tests {
         let d = Dispatcher::new(store.clone(), Box::new(move || l.load(Ordering::SeqCst)));
         let ran = Arc::new(AtomicUsize::new(0));
         let r = ran.clone();
-        d.register(
-            "harness.compression",
-            Box::new(move |_, _| {
-                r.fetch_add(1, Ordering::SeqCst);
-                Ok(Value::obj().with("done", Value::Bool(true)))
-            }),
-        )
-        .unwrap();
+        d.register("harness.compression", Box::new(move |_, _| { r.fetch_add(1, Ordering::SeqCst); Ok(Value::obj().with("done", Value::Bool(true))) })).unwrap();
         T { d, store, locked, ran, who: Principal::root("agent", &[], &[], &[]).unwrap() }
     }
     fn params(on: bool) -> Value {
@@ -261,10 +230,7 @@ mod tests {
         assert!(t.d.register("audit.clear", Box::new(|_, _| Ok(Value::Null))).is_err());
         assert!(t.d.register("no.such.operation", Box::new(|_, _| Ok(Value::Null))).is_err());
         assert!(matches!(t.d.execute("no.such.operation", None, &Value::obj(), &t.who), Dispatched::Refused(_)));
-        assert!(
-            matches!(t.d.execute("memory.erase", Some("x"), &Value::obj(), &t.who), Dispatched::Refused(m) if m.contains("no handler is registered")),
-            "real handler exists in the code but none is registered here"
-        );
+        assert!(matches!(t.d.execute("memory.erase", Some("x"), &Value::obj(), &t.who), Dispatched::Refused(m) if m.contains("no handler is registered")), "real handler exists in the code but none is registered here");
     }
     #[test]
     fn a_handler_that_fails_uses_the_approval_and_records_failed_and_a_read_needs_no_approval_even_in_lockdown() {
