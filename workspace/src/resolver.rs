@@ -67,32 +67,16 @@ pub struct Context {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Resolution {
-    CreateProject {
-        name: String,
-    },
+    CreateProject { name: String },
     /// Create an object of `ty` inside `project` (None = workspace level).
-    CreateObject {
-        ty: String,
-        project: Option<String>,
-    },
-    UseExistingProject {
-        id: String,
-    },
-    ModifyProject {
-        id: String,
-    },
-    MoveInto {
-        folder: String,
-    },
+    CreateObject { ty: String, project: Option<String> },
+    UseExistingProject { id: String },
+    ModifyProject { id: String },
+    MoveInto { folder: String },
     /// Nothing is created or changed; keep it in the Inbox for classification (the safe default for a capture with no context).
     Inbox,
-    Ask {
-        question: String,
-        candidates: Vec<(String, String)>,
-    },
-    Refuse {
-        reason: String,
-    },
+    Ask { question: String, candidates: Vec<(String, String)> },
+    Refuse { reason: String },
 }
 
 fn label(o: &Object) -> (String, String) {
@@ -149,10 +133,7 @@ pub fn resolve(ws: &Workspace, intent: &Intent, ctx: &Context) -> Result<Resolut
         return Ok(match folders.len() {
             0 => Resolution::Ask { question: format!("There is no folder called '{}' there. Create it, or choose another?", fname), candidates: vec![] },
             1 => Resolution::MoveInto { folder: folders[0].id.clone() },
-            _ => Resolution::Ask {
-                question: format!("More than one folder is called '{}'. Which one?", fname),
-                candidates: folders.iter().map(|f| (f.id.clone(), format!("{} (in project {})", f.name(), f.project_id.as_deref().unwrap_or("workspace")))).collect(),
-            },
+            _ => Resolution::Ask { question: format!("More than one folder is called '{}'. Which one?", fname), candidates: folders.iter().map(|f| (f.id.clone(), format!("{} (in project {})", f.name(), f.project_id.as_deref().unwrap_or("workspace")))).collect() },
         });
     }
     // 3. Anything else being created or saved goes INTO an existing context; the word "new" never makes a project.

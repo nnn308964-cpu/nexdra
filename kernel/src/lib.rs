@@ -2,13 +2,12 @@
 
 pub mod acs;
 pub mod acs_plan;
-pub mod aead;
 pub mod artifacts;
 pub mod capability;
+pub mod aead;
 pub mod checksum;
 pub mod config;
 pub mod deps;
-pub mod dispatch;
 pub mod enforcement;
 pub mod envelope;
 pub mod event;
@@ -16,9 +15,10 @@ pub mod event_bus;
 pub mod identity;
 pub mod json;
 pub mod nacl;
-pub mod operations;
 pub mod ossl;
 pub mod paths;
+pub mod operations;
+pub mod dispatch;
 pub mod pending;
 pub mod permissions;
 pub mod platform;

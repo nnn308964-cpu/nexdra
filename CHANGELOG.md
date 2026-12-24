@@ -7,6 +7,7 @@ development and are kept as history; statements in them describe the state at th
 
 ## Unreleased
 
+- Fixed: a leftover memory-store `LOCK` whose process number had been reused by another process (common on Android and after a reboot) kept the store closed ("in use by process N"). The lock now also records the owner's start time, so a recycled number counts as stale; old-format locks still work. An error already in the standard layout is also shown once (no doubled `error:`, no wrong `CMD-NOTFOUND`).
 - `mcp.refresh` (re-read a running MCP server's tools and report what changed); `nexdra-host lockdown on` revokes standing MCP allowances immediately.
 - OAuth sign-in for MCP servers reached by address (`mcp.install` with `oauth: true`, then `mcp.sign_in`): authorization code with PKCE, a one-shot listener on this computer, the token in a private file, renewal before it expires, revocation on disconnect. Tested only against a local mock provider.
 - `mcp.discover` with `registry: true` checks a target against the official MCP Registry and answers with candidates to review; `filesystem` is marked verified (run as a real server).

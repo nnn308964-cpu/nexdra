@@ -219,6 +219,33 @@ fn pid_alive(pid: u32) -> Option<bool> {
     }
 }
 
+/// When the process started (clock ticks since boot, field 22 of /proc/PID/stat). A process number alone is not an identity:
+/// numbers are reused (on Android quickly, and from the start again after a reboot), so a leftover LOCK could name an unrelated live process.
+fn proc_start(pid: u32) -> Option<u64> {
+    let t = fs::read_to_string(format!("/proc/{}/stat", pid)).ok()?;
+    let after = &t[t.rfind(')')? + 1..]; // the command name may contain spaces and ')'
+    after.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// What the LOCK file says: the owner's process number and, when it was recorded, the owner's start time.
+fn parse_owner(text: &str) -> Option<(u32, Option<u64>)> {
+    let mut it = text.split_whitespace();
+    let pid: u32 = it.next()?.parse().ok()?;
+    Some((pid, it.next().and_then(|v| v.parse().ok())))
+}
+
+/// Some(true) = that very process is still running; Some(false) = gone, or the number now belongs to another process; None = cannot be checked.
+fn owner_alive(pid: u32, started: Option<u64>) -> Option<bool> {
+    let up = pid_alive(pid)?;
+    if !up {
+        return Some(false);
+    }
+    match (started, proc_start(pid)) {
+        (Some(was), Some(now)) => Some(was == now),
+        _ => Some(true), // an old-format lock (no start time) or an unreadable stat: keep the safe answer
+    }
+}
+
 impl DirLock {
     fn acquire(dir: &Path) -> Result<DirLock, String> {
         let key = dir.display().to_string();
@@ -231,8 +258,8 @@ impl DirLock {
         let mut f = match attempt() {
             Ok(f) => f,
             Err(_) => {
-                let owner: Option<u32> = fs::read_to_string(&path).ok().and_then(|t| t.trim().parse().ok());
-                match owner.map(|p| (p, pid_alive(p))) {
+                let owner = fs::read_to_string(&path).ok().and_then(|t| parse_owner(&t));
+                match owner.map(|(p, st)| (p, owner_alive(p, st))) {
                     Some((p, Some(true))) if p != me => {
                         lock(held()).remove(&key);
                         return Err(format!("memory store {} is in use by process {}", dir.display(), p));
@@ -254,7 +281,10 @@ impl DirLock {
                 }
             }
         };
-        let _ = writeln!(f, "{}", me);
+        let _ = match proc_start(me) {
+            Some(st) => writeln!(f, "{} {}", me, st),
+            None => writeln!(f, "{}", me),
+        };
         Ok(DirLock { path, key })
     }
 }
@@ -1181,6 +1211,31 @@ mod tests {
         let d = tmp("stale");
         fs::write(d.join("LOCK"), "999999999\n").unwrap();
         assert!(Store::open(&d, Profile::standard()).is_ok());
+    }
+
+    #[test]
+    fn a_lock_naming_a_reused_process_number_is_taken_over_but_a_real_owner_is_respected() {
+        // Covers: the owner's start time is part of its identity (a leftover LOCK whose number now belongs to another process is stale);
+        // a live owner with the matching start time, and an old-format lock naming a live process, still refuse a second opener.
+        if !Path::new("/proc/self/stat").exists() {
+            return; // the check exists only where /proc does
+        }
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let start = proc_start(pid).expect("start time of a live process");
+        let d = tmp("reused");
+        fs::write(d.join("LOCK"), format!("{} {}\n", pid, start + 12345)).unwrap();
+        let taken = Store::open(&d, Profile::standard());
+        assert!(taken.is_ok(), "a recycled process number must not block the store: {:?}", taken.err());
+        drop(taken);
+        for text in [format!("{} {}\n", pid, start), format!("{}\n", pid)] {
+            let d = tmp("owner");
+            fs::write(d.join("LOCK"), text).unwrap();
+            let e = Store::open(&d, Profile::standard()).err().expect("a live owner must be respected");
+            assert!(e.contains("in use by process"), "{}", e);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]
