@@ -81,7 +81,16 @@ pub fn builtin() -> Vec<Schema> {
             ],
         ),
         mk("task_ref", vec![f("task_id", FieldType::Text, true), f("source_system", FieldType::Text, true), f("status_snapshot", FieldType::Text, false)]),
-        mk("resource", vec![f("label", FieldType::Text, true), f("kind", FieldType::Text, true), f("endpoint", FieldType::Url, false), f("secret_ref", FieldType::Text, false), f("expires_on", FieldType::Date, false)]),
+        mk(
+            "resource",
+            vec![
+                f("label", FieldType::Text, true),
+                f("kind", FieldType::Text, true),
+                f("endpoint", FieldType::Url, false),
+                f("secret_ref", FieldType::Text, false),
+                f("expires_on", FieldType::Date, false),
+            ],
+        ),
         mk("collection", vec![f("name", FieldType::Text, true), f("saved_query", FieldType::Text, false)]),
         mk(
             "file_asset",
@@ -125,7 +134,13 @@ pub fn builtin() -> Vec<Schema> {
         ),
         mk(
             "rule",
-            vec![f("name", FieldType::Text, true), f("when_contains", FieldType::Text, true), f("then_project", FieldType::Reference(Some("project".into())), true), f("then_type", sel(&["note", "idea"]), true), f("enabled", FieldType::Bool, true)],
+            vec![
+                f("name", FieldType::Text, true),
+                f("when_contains", FieldType::Text, true),
+                f("then_project", FieldType::Reference(Some("project".into())), true),
+                f("then_type", sel(&["note", "idea"]), true),
+                f("enabled", FieldType::Bool, true),
+            ],
         ),
         mk("milestone", vec![f("title", FieldType::Text, true), f("due", FieldType::Date, false), f("status", sel(&["open", "done", "missed"]), true)]),
     ]
@@ -294,7 +309,13 @@ fn check(ty: &FieldType, v: &Value, reference_ok: &dyn Fn(&str, Option<&str>) ->
         }
         (FieldType::Number, Value::Num(n)) if n.is_finite() => Ok(()),
         (FieldType::Bool, Value::Bool(_)) => Ok(()),
-        (FieldType::Date, Value::Str(s)) => if valid_date(s) { Ok(()) } else { Err(format!("'{}' is not a date (YYYY-MM-DD)", s)) },
+        (FieldType::Date, Value::Str(s)) => {
+            if valid_date(s) {
+                Ok(())
+            } else {
+                Err(format!("'{}' is not a date (YYYY-MM-DD)", s))
+            }
+        }
         (FieldType::Url, Value::Str(s)) => {
             if (s.starts_with("https://") || s.starts_with("http://")) && !s.contains(char::is_whitespace) && s.len() <= 2000 {
                 Ok(())
@@ -302,7 +323,13 @@ fn check(ty: &FieldType, v: &Value, reference_ok: &dyn Fn(&str, Option<&str>) ->
                 Err("not an http(s) URL".into())
             }
         }
-        (FieldType::Select(o), Value::Str(s)) => if o.contains(s) { Ok(()) } else { Err(format!("'{}' is not one of {}", s, o.join(", "))) },
+        (FieldType::Select(o), Value::Str(s)) => {
+            if o.contains(s) {
+                Ok(())
+            } else {
+                Err(format!("'{}' is not one of {}", s, o.join(", ")))
+            }
+        }
         (FieldType::MultiSelect(o), Value::Arr(a)) => {
             for x in a {
                 match x.as_str() {
@@ -312,7 +339,13 @@ fn check(ty: &FieldType, v: &Value, reference_ok: &dyn Fn(&str, Option<&str>) ->
             }
             Ok(())
         }
-        (FieldType::Reference(t), Value::Str(id)) => if reference_ok(id, t.as_deref()) { Ok(()) } else { Err(format!("'{}' does not refer to an existing object{}", id, t.as_ref().map(|t| format!(" of type {}", t)).unwrap_or_default())) },
+        (FieldType::Reference(t), Value::Str(id)) => {
+            if reference_ok(id, t.as_deref()) {
+                Ok(())
+            } else {
+                Err(format!("'{}' does not refer to an existing object{}", id, t.as_ref().map(|t| format!(" of type {}", t)).unwrap_or_default()))
+            }
+        }
         _ => Err("wrong kind of value".into()),
     }
 }
