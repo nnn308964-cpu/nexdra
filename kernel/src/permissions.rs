@@ -813,6 +813,8 @@ pub struct PermissionEngine {
     write_guard: Mutex<Option<WriteGuard>>,
     rules: Mutex<RulesState>,
     /// Principals whose requests the rules do not see (the host's own launcher, trusted by exact command match).
+    /// Which agent card a sub-agent principal runs as, for rule exceptions.
+    agents: Mutex<std::collections::HashMap<String, String>>,
     rules_exempt: Mutex<Vec<String>>,
     /// Directory whose `rules.json` is re-read when it changes, and the stamp (modified time, size) last seen.
     rules_watch: Mutex<Option<(PathBuf, RulesStamp)>>,
@@ -867,6 +869,7 @@ impl PermissionEngine {
             protected: Mutex::new(Vec::new()),
             write_guard: Mutex::new(None),
             rules: Mutex::new(RulesState { set: Arc::new(RuleSet::default()), allow_relax: false }),
+            agents: Default::default(),
             rules_exempt: Mutex::new(Vec::new()),
             auto_acquire: std::sync::atomic::AtomicBool::new(false),
             lockdown: std::sync::atomic::AtomicBool::new(false),
@@ -984,6 +987,19 @@ impl PermissionEngine {
         self.is_protected(resolved)
     }
 
+    pub fn agent_of(&self, principal_id: &str) -> Option<String> {
+        lock(&self.agents).get(principal_id).cloned()
+    }
+
+    /// Records which agent card a principal runs as (`None` forgets it). Only the delegation code calls this.
+    pub fn tag_agent(&self, principal_id: &str, agent: Option<&str>) {
+        let mut g = lock(&self.agents);
+        match agent {
+            Some(a) => g.insert(principal_id.to_string(), a.to_string()),
+            None => g.remove(principal_id),
+        };
+    }
+
     /// Policy rules never apply to this principal. Used for the host's launcher, whose only job is to start the
     /// intelligence module and which is already limited to one exact, pre-approved command: a user rule must not be
     /// able to block (or silently re-approve) the runtime's own startup.
@@ -1040,7 +1056,7 @@ impl PermissionEngine {
 
     /// Applies the policy rules to an engine decision, per command segment. Invariants come first: a Deny from the
     /// engine is final, and ALLOW rules cannot relax approvals that `is_relaxable` rejects.
-    fn apply_rules(&self, category: Category, effective: Category, target: &Target, decision: Decision, relax_override: Option<bool>) -> (Decision, Option<RuleHit>) {
+    fn apply_rules(&self, principal_id: &str, category: Category, effective: Category, target: &Target, decision: Decision, relax_override: Option<bool>) -> (Decision, Option<RuleHit>) {
         if matches!(decision, Decision::Deny(_)) {
             return (decision, None);
         }
@@ -1069,9 +1085,11 @@ impl PermissionEngine {
             _ => return (decision, None),
         };
         let _ = category;
+        let agent = lock(&self.agents).get(principal_id).cloned();
         // A winning ALLOW only counts for a piece when it names that piece's own category: an EXECUTE allow must
         // not cover `pip install` (INSTALL).
-        let matches: Vec<Option<&Rule>> = pieces.iter().map(|(t, cats, own, _)| set.best_match_any(cats, t).filter(|r| r.action != RuleAction::Allow || r.category == *own)).collect();
+        let matches: Vec<Option<&Rule>> =
+            pieces.iter().map(|(t, cats, own, _)| set.best_match_for(cats, t, agent.as_deref()).filter(|r| r.action != RuleAction::Allow || r.category == *own)).collect();
         if let Some(r) = matches.iter().flatten().filter(|r| r.action == RuleAction::Deny).max_by_key(|r| r.priority) {
             return (Decision::Deny(format!("rule {}: {}", r.id, r.reason)), Some(RuleHit { rule: (*r).clone(), relaxed: false }));
         }
@@ -1294,13 +1312,13 @@ impl PermissionEngine {
             let (mode, epoch) = if exempt { (PermissionMode::Traditional, 0) } else { self.acs.mode_epoch() };
             if mode == PermissionMode::Traditional {
                 let (base, t, c, eff) = self.evaluate(principal, category, target, cwd);
-                let (d, hit) = if exempt { (base, None) } else { self.apply_rules(category, eff, &t, base, None) };
+                let (d, hit) = if exempt { (base, None) } else { self.apply_rules(&principal.id, category, eff, &t, base, None) };
                 return Decided { decision: d, hit, target: t, cwd: c, effective: eff, mode, used: vec![], waived: false, missing: vec![] };
             }
             let required = Self::required_categories(category, target);
             let (base, t, c, eff) = if mode == PermissionMode::Acs { self.evaluate_acs(principal, category, target, cwd, &required) } else { self.evaluate(principal, category, target, cwd) };
             // In ACS Only an ALLOW rule is not a source of authority (the delegation is); DENY and PROMPT still apply.
-            let (mut d, hit) = self.apply_rules(category, eff, &t, base, if mode == PermissionMode::Acs { Some(false) } else { None });
+            let (mut d, hit) = self.apply_rules(&principal.id, category, eff, &t, base, if mode == PermissionMode::Acs { Some(false) } else { None });
             let (mut used, mut waived, mut missing) = (vec![], false, vec![]);
             if !matches!(d, Decision::Deny(_)) {
                 let (needs, paths) = Self::cover_needs(category, &t, c.as_deref());
@@ -1366,6 +1384,15 @@ impl PermissionEngine {
                 kind: DenialKind::Explicit,
             });
         }
+        if let Target::Command(c) = target {
+            if is_status_text(c) {
+                return Err(Denial {
+                    reason: "this is not a command: it is a status or error message. Nothing was run and nobody was asked; run the command that produced it, or explain the failure".into(),
+                    approval_declined: false,
+                    kind: DenialKind::Invariant,
+                });
+            }
+        }
         self.refresh_rules();
         self.refresh_acs();
         let exempt = lock(&self.rules_exempt).contains(&principal.id);
@@ -1399,6 +1426,25 @@ impl PermissionEngine {
                 }
             }
         };
+        // A yes is for what was shown, under the rules then in force. A restriction or lockdown that appeared while the person
+        // was deciding wins over it.
+        let mut overtaken = false;
+        if final_ok && approved {
+            self.refresh_rules();
+            let later = if category != Category::Read && self.lockdown_on() {
+                Some("Emergency Lockdown was turned on while this was waiting".to_string())
+            } else if exempt {
+                None
+            } else {
+                match self.apply_rules(&principal.id, category, effective_category, &resolved_target, Decision::Allow, None).0 {
+                    Decision::Deny(r) => Some(r),
+                    _ => None,
+                }
+            };
+            if let Some(r) = later {
+                (final_ok, overtaken, reason) = (false, true, r);
+            }
+        }
         // The delegations are re-verified at the moment of use: one that ended while a person was deciding does not count.
         if final_ok && !used.is_empty() {
             if let Err(e) = self.acs.consume(&used) {
@@ -1485,7 +1531,7 @@ impl PermissionEngine {
         if final_ok {
             Ok(Grant { principal_id: principal.id.clone(), category, target: resolved_target, approved, cwd: resolved_cwd, delegations: used })
         } else {
-            Err(Denial { reason, approval_declined: matches!(decision, Decision::RequireApproval(_)), kind: kind.unwrap_or(DenialKind::Invariant) })
+            Err(Denial { reason, approval_declined: !overtaken && matches!(decision, Decision::RequireApproval(_)), kind: kind.unwrap_or(DenialKind::Invariant) })
         }
     }
 
@@ -2597,6 +2643,32 @@ mod tests {
     }
 }
 
+/// Text that only reports how something ended, mistaken for a command: `(exit status 1)`, `sh: 1: exit: Illegal number: x`.
+/// A real `exit 1` or `(exit 1)` is not matched.
+fn is_status_text(command: &str) -> bool {
+    let t = command.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let inner = t.strip_prefix('(').and_then(|x| x.strip_suffix(')')).unwrap_or(t);
+    let reports_status = inner.strip_prefix("exit status").is_some_and(|r| r.trim().parse::<i32>().is_ok());
+    let shell_complaint = !t.contains('\n') && t.strip_prefix("sh: ").or_else(|| t.strip_prefix("bash: line ")).is_some_and(|r| r.split(':').next().is_some_and(|n| n.trim().parse::<u32>().is_ok()));
+    reports_status || shell_complaint
+}
+
+#[cfg(test)]
+mod status_text_tests {
+    #[test]
+    fn a_status_message_is_not_a_command_and_real_commands_still_are() {
+        for bad in ["", "(exit status 1)", "exit status 127", "sh: 1: exit: Illegal number: status", "bash: line 3: foo: not found"] {
+            assert!(super::is_status_text(bad), "{:?}", bad);
+        }
+        for good in ["exit 1", "(exit 1)", "ls", "sh build.sh", "git commit -m 'exit status 1'", "echo exit status 1"] {
+            assert!(!super::is_status_text(good), "{:?}", good);
+        }
+    }
+}
+
 #[cfg(test)]
 mod lockdown_tests {
     use super::*;
@@ -2606,7 +2678,7 @@ mod lockdown_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let eng = PermissionEngine::new(Arc::new(EventBus::new()));
         eng.watch_lockdown(&dir);
-        let p = Principal::root("t", &ALL_CATEGORIES, &[dir.clone()], &[dir.clone()]).unwrap();
+        let p = Principal::root("t", &ALL_CATEGORIES, std::slice::from_ref(&dir), std::slice::from_ref(&dir)).unwrap();
         let f = dir.join("a.txt");
         std::fs::write(&f, "x").unwrap();
         assert!(eng.authorize(&p, Category::Write, &Target::Path(f.clone()), None, None).is_ok(), "allowed before the lockdown");

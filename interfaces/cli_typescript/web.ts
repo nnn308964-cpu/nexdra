@@ -19,7 +19,7 @@ export async function startWeb(o: { state?: string; config?: string; port?: numb
     stateDir = String(r.line.root);
   }
   const state = stateDir;
-  const client = new NexdraClient({ stateDir: state, hostPath: hostBinary(), hostArgs: o.config ? ["--config", o.config] : [] });
+  const client = new NexdraClient({ stateDir: state, hostPath: hostBinary(), hostArgs: o.config ? ["--config", o.config] : [], shared: true, clientName: "web" });
   await client.connect();
   // Conversation management goes through the host's own `conversations` command; the bridge only passes fixed argument lists.
   const admin = (args: string[], stdin?: string) => {

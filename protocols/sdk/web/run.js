@@ -97,9 +97,15 @@ export function ingest(run, m, seq, now = 0) {
     case "approval_notice": {
       // the host did not take the typed words as an answer; the question is still open
       for (const a of run.approvals.values()) if (a.state === "answering") a.state = "waiting";
-      note(run, "notice", m.message);
+      if (m.kind !== "reply") note(run, "notice", m.message); // a reply is shown as the assistant's own message
       return true;
     }
+    case "approval_settled": {
+      const a = run.approvals.get(m.id);
+      if (a) a.state = m.approved ? "approved" : "declined";
+      break;
+    }
+    case "approval_withdrawn":
     case "approval_expired": {
       const a = run.approvals.get(m.id);
       if (a) a.state = "expired";

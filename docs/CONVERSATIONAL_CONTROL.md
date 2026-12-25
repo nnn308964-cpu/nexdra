@@ -24,6 +24,28 @@ types the answer. Only an exact yes or no counts ("yes, but only b.txt" approves
 | The real binary, end to end (typed yes, unclear, wrong id, replay, typed no leaves no effect) | `nexdra-host terminal` | `host/tests/terminal_e2e.rs` (two new tests) |
 | CLI relays words untouched, asks again after a notice, never decides | `session.ts` | `test/chat_approval.test.ts` |
 
+## Talking while something is waiting or running
+| What happens | Detail |
+|---|---|
+| A question is open and you write something else | The model answers it. The question stays open. |
+| You change the request | The affected question is withdrawn and the agent re-plans. Anything new that needs permission is asked again. |
+| You cancel | Open questions are withdrawn and the task stops. |
+| Nothing is waiting | The agent reads the message before its next model call. If the run ends first, you are told which messages were not read. |
+| The model cannot be reached | The message is kept for the agent and you are told it was noted. A clear yes or no still works. |
+
+The model words the question (8 seconds at most, otherwise the English text is used); the category, target and "yes / no" are always appended by the host.
+The web page and the terminal screen accept messages during a run. The classic line prompt accepts them only while a question is waiting.
+
+## Restrictions made in chat
+`policy.restrict {path, level: deny|ask, reason}` adds write and delete rules on one folder or file. `policy.lift {restriction, path}` removes them after you are
+asked; the path must be the covered one. `policy.allow_exception {restriction, path, agent?, reason}` opens one folder inside a restriction, for everyone or for
+one agent card id, and is asked every time; `policy.remove_exception {exception}` takes it back. An exception only stops that restriction's file rules
+from applying there; it grants nothing else, and shell commands are still asked about. `locks.inspect` lists restrictions and state-folder locks. Limits, stated plainly:
+- While any restriction is active, **every shell command is asked about, in every project**, because a command's writes cannot be known beforehand.
+- Extension and MCP tools that declare network use or side effects are asked about; one that changes local files without declaring the path is not
+  covered, and neither is input typed into an already running terminal session.
+- No broad ALLOW rules from chat (the existing permission grant and revoke operations cover grants).
+
 ## Memory manager
 `memory` tool actions added: `list` (one named scope, paged), `delete_selected` (exact ids, `confirm_count` must match, whole batch refused if any id is
 unreadable, verified by re-query), `clear_scope` (one explicit scope, no wildcard or "all", `confirm_scope` must repeat it, export written first and the
@@ -42,6 +64,7 @@ refused honestly, not faked.
 - The "Turbo profile" named in the spec was not found in the code base, so nothing was built for it.
 - Provenance labels exist (`envelope.rs`) but are not yet attached to every tool result in the agent loop.
 - Not run on macOS, Windows, Termux or ARM32.
+- Messages during a run were tested with scripted model replies only, not with a real provider.
 
 ## How typed answers are read
 

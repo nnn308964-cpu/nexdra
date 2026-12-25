@@ -7,6 +7,7 @@
 //!   * an expired record reads as `Unknown`, never as its old status;
 //!   * `Unknown` is not usable; neither is `Unsupported` or `Failed`;
 //!   * records are scoped (platform, probe version), so evidence from one probe or machine is not reused for another.
+//!
 //! Probes live next to the thing they check (the PTY probe in `nexdra-dev-tools`, the sandbox probe in `nexdra-builtin-tools`)
 //! and are registered by the host; the kernel only holds the contract.
 
@@ -154,7 +155,7 @@ impl Registry {
         let result = {
             let probes = self.probes.lock().unwrap_or_else(|p| p.into_inner());
             match probes.get(id) {
-                Some(p) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p())).unwrap_or_else(|_| Record {
+                Some(p) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(p)).unwrap_or_else(|_| Record {
                     status: Status::Failed,
                     evidence: "the check itself crashed".into(),
                     ..Record::unknown(id, "")

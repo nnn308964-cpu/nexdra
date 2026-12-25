@@ -201,7 +201,7 @@ export function serveFor(s: ReplState): ServeConnection | undefined {
   }
   if (s.serveConn && s.serveConn.alive && s.serveConn.stateDir === state) return s.serveConn;
   s.serveConn?.close();
-  s.serveConn = new ServeConnection(state);
+  s.serveConn = new ServeConnection(state, cfg(s), { shared: true, client: "terminal" });
   return s.serveConn;
 }
 /** The folder where the host keeps state (and so the attachments): the one given with --state, else what the host reports. */

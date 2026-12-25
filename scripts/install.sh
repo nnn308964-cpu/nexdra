@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs Nexdra from a source checkout. Needs cargo (to build the host), python3 and node >= 22.
 #   scripts/install.sh [--prefix DIR] [--no-build]     (default prefix: $HOME/.local)
-# Layout: PREFIX/bin/nexdra, PREFIX/bin/nexdra-host, PREFIX/share/nexdra/{intelligence,prompts,protocols/sdk/python,interfaces,VERSION,target/release}
+# Layout: PREFIX/bin/nexdra, PREFIX/bin/nexdra-host, PREFIX/share/nexdra/{intelligence,prompts,protocols/sdk/{python,typescript,web},interfaces,VERSION,target/release}
 # Nothing is downloaded. No network is used. Uninstall: scripts/install.sh --uninstall [--prefix DIR]
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,6 +33,10 @@ cp -R "$here/intelligence" "$share/intelligence"
 cp -R "$here/prompts" "$share/prompts"
 mkdir -p "$share/protocols/sdk"
 cp -R "$here/protocols/sdk/python" "$share/protocols/sdk/python"
+# the TypeScript SDK (the shared host lifecycle, the web bridge, the command helpers) and the web interface files
+mkdir -p "$share/protocols/sdk/typescript"
+for f in "$here"/protocols/sdk/typescript/*.ts; do cp "$f" "$share/protocols/sdk/typescript/"; done
+cp -R "$here/protocols/sdk/web" "$share/protocols/sdk/web"
 mkdir -p "$share/interfaces/cli_typescript"
 for f in "$here"/interfaces/cli_typescript/*.ts; do cp "$f" "$share/interfaces/cli_typescript/"; done
 mkdir -p "$share/interfaces/cli_typescript/ui"

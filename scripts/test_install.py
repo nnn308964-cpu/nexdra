@@ -19,7 +19,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         share = os.path.join(prefix, "share", "nexdra")
         self.assertFalse(os.path.exists(os.path.join(share, "intelligence", "tests")), "tests are not installed")
-        for must in ("intelligence/main.py", "prompts/system/main.md", "interfaces/cli_typescript/nexdra.ts", "VERSION", "target/release/nexdra-host"):
+        for must in ("intelligence/main.py", "prompts/system/main.md", "interfaces/cli_typescript/nexdra.ts", "VERSION", "target/release/nexdra-host", "protocols/sdk/typescript/nexdra_hostd.ts", "protocols/sdk/typescript/nexdra_bridge.ts", "protocols/sdk/web/app.js"):
             self.assertTrue(os.path.exists(os.path.join(share, must)), must)
         version = open(os.path.join(ROOT, "VERSION")).read().strip()
         # run it from somewhere unrelated to the checkout
@@ -33,6 +33,10 @@ class InstallTest(unittest.TestCase):
             ver = subprocess.run([os.path.join(prefix, "bin", "nexdra-host"), "version"], capture_output=True, text=True, env=env, cwd=work)
             self.assertEqual(ver.returncode, 0, ver.stderr)
             self.assertIn(version, ver.stdout, "the installed host reports the VERSION file's version")
+            # the shared-host command is imported from the installed SDK files: it must run from an installed copy (covers: a file left out of install.sh)
+            hs = subprocess.run([os.path.join(prefix, "bin", "nexdra"), "hostd", "status", "--state", os.path.join(work, "hostd-state")], capture_output=True, text=True, env=env, cwd=work, timeout=60)
+            self.assertEqual(hs.returncode, 0, hs.stdout + hs.stderr)
+            self.assertIn("No shared host is running", hs.stdout)
             out = subprocess.run([os.path.join(prefix, "bin", "nexdra"), "run", "hello"], capture_output=True, text=True, env=env, cwd=work, timeout=90)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertIn("completed", out.stdout + out.stderr)

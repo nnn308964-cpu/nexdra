@@ -394,6 +394,7 @@ pub fn serve(chan: Arc<TermChannel>, exec: Arc<Executor>, principal: Arc<Princip
                 match chan.conv.typed(named, msg.get("text").and_then(|t| t.as_str()).unwrap_or("")) {
                     crate::conversational::Settle::Answer(n, scope) => chan.answer(n, scope),
                     crate::conversational::Settle::Notice(m) => emit_line(&Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str(&m))),
+                    _ => {} // only `message` produces the others
                 }
             }
             "cancel" => {

@@ -4,7 +4,7 @@
 //! * `suggest`   the model can read, search, simulate and propose plans; it cannot change anything.
 //! * `ask`       (default) every change the model makes goes through the permission prompt.
 //! * `auto_safe` ordinary in-workspace edits (create, update, link) run without a prompt. Deleting, moving or renaming files, plans with a
-//!               permanent delete or many files, folder access and syncing are never automatic in any mode.
+//!   permanent delete or many files, folder access and syncing are never automatic in any mode.
 
 use crate::*;
 

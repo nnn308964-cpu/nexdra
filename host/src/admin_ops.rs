@@ -127,6 +127,21 @@ pub fn register(d: &Dispatcher, state: &Path, config: Option<&Path>) -> Result<V
     d.register("logs.clear", Box::new(move |_, p| logs_clear(&s, p)))?;
     done.push("logs.clear");
     if let Some(c) = config {
+        let c2 = c.to_path_buf();
+        d.register("policy.restrict", Box::new(move |_, p| crate::policy_ops::restrict(&c2, p)))?;
+        done.push("policy.restrict");
+        let c2 = c.to_path_buf();
+        d.register("policy.lift", Box::new(move |_, p| crate::policy_ops::lift(&c2, p)))?;
+        done.push("policy.lift");
+        let c2 = c.to_path_buf();
+        d.register("policy.allow_exception", Box::new(move |_, p| crate::policy_ops::allow_exception(&c2, p)))?;
+        done.push("policy.allow_exception");
+        let c2 = c.to_path_buf();
+        d.register("policy.remove_exception", Box::new(move |_, p| crate::policy_ops::remove_exception(&c2, p)))?;
+        done.push("policy.remove_exception");
+        let (s2, c2) = (state.to_path_buf(), c.to_path_buf());
+        d.register("locks.inspect", Box::new(move |_, _| crate::policy_ops::inspect(&c2, &s2)))?;
+        done.push("locks.inspect");
         let (s, c2) = (state.to_path_buf(), c.to_path_buf());
         d.register("tools.enable_disable", Box::new(move |_, p| tools_enable_disable(&s, &c2, p)))?;
         done.push("tools.enable_disable");

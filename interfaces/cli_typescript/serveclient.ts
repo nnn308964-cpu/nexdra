@@ -1,6 +1,8 @@
 // A client for `nexdra-host serve` (protocol V2): one long-lived host process, many requests. Each request gets a
 // Link with the same shape the one-shot `run` child has, so the session code is the same for both.
 
+import { randomBytes } from "node:crypto";
+import { HostChild } from "../../protocols/sdk/typescript/nexdra_hostd.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostBinary, hostProblem } from "./host.ts";
@@ -63,6 +65,8 @@ export class ServeConnection {
   private open = new Map<string, Chan>();
   private dead = false;
   private seq = 0;
+  /** Makes this client's request ids differ from every other client's, even in the same process and the same millisecond (clients share one host). */
+  private readonly tag = randomBytes(3).toString("hex");
   readonly stateDir: string;
   /** Lines not tied to a request (recovery notices, protocol errors): kept for diagnostics. */
   readonly general: string[] = [];
@@ -70,9 +74,17 @@ export class ServeConnection {
   /** Why the host stopped, once it has (exit code and the last thing it said); empty while it runs. */
   reason = "";
 
-  constructor(stateDir: string, extraArgs: string[] = []) {
+  /**
+   * `shared: true` attaches to the one host of this state folder (started on first use) instead of starting a private one, so the terminal
+   * and the web interface use one host, one journal and one set of running requests (see protocols/sdk/typescript/nexdra_hostd.ts).
+   * `NEXDRA_HOSTD=0` forces a private host (a diagnostic mode: the old behaviour, with the journal rule of host/src/journal_open.rs).
+   */
+  constructor(stateDir: string, extraArgs: string[] = [], opts: { shared?: boolean; client?: string } = {}) {
     this.stateDir = stateDir;
-    this.child = spawn(hostBinary(), ["serve", "--state", stateDir, ...extraArgs], { stdio: ["pipe", "pipe", "pipe"], env: process.env });
+    this.child =
+      opts.shared && process.env.NEXDRA_HOSTD !== "0"
+        ? (new HostChild({ stateDir, hostPath: hostBinary(), hostArgs: extraArgs, client: opts.client ?? "terminal" }) as unknown as ChildProcess)
+        : spawn(hostBinary(), ["serve", "--state", stateDir, ...extraArgs], { stdio: ["pipe", "pipe", "pipe"], env: process.env });
     this.child.stdin?.on("error", () => {});
     // Not printed (the terminal belongs to the interface); kept so a stop can be explained.
     this.child.stderr?.on("data", (d: Buffer) => (this.tail = (this.tail + String(d)).slice(-2000)));
@@ -122,7 +134,7 @@ export class ServeConnection {
 
   /** A fresh request id, unique across this connection (the host also refuses ids it has seen before). */
   newId(): string {
-    return `ureq_${process.pid.toString(36)}_${Date.now().toString(36)}_${(++this.seq).toString(36)}`;
+    return `ureq_${process.pid.toString(36)}_${this.tag}_${Date.now().toString(36)}_${(++this.seq).toString(36)}`;
   }
 
   submit(args: string[], id = this.newId()): Link {

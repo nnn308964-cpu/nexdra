@@ -232,6 +232,14 @@ default on a terminal that supports it, with the classic REPL one switch away (`
 a terminal it cannot use. Design tokens in `design/tokens.json` generate the colour blocks of the shell and TypeScript
 sources, and `scripts/check.sh` fails if they drift.
 
+### 12.1 One host per state folder, many interfaces
+
+Every interface is a client of one authoritative `nexdra-host serve` per state folder, which alone writes the request journal. A small owner process
+(`protocols/sdk/typescript/nexdra_hostd.ts`, Node built-ins only) starts that host the first time any interface needs it, proves readiness with `ping`/`pong`,
+and lets the terminal, the web bridge and SDK programs attach over loopback with a token. Starting is serialised, so simultaneous first starts give one host.
+Closing an interface never stops the host or a running request. Protocol details: `protocols/serve-protocol.v2.md`; decision: D-194 in `DECISIONS.md`.
+Defence in depth stays: the host holds `SERVE.LOCK`, and a damaged journal is set aside instead of locking the host out (`host/src/journal_open.rs`).
+
 ## 13. Intent routing (UIRE)
 
 `runtime/uire` defines the intent contract (strictly parsed, schema version 1) and a router. Handlers are trusted code that

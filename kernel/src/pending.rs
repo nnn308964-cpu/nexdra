@@ -8,6 +8,7 @@
 //!   * the words are a clear yes or no (read by the host's reply judge, exact words as the fallback): "yes, but only the other file" is neither, and approves nothing;
 //!   * exactly one question is open (with two open, nothing is approved until the person says which);
 //!   * after the reply, the caller revalidates policy, scope and state (`authorize`) before anything runs.
+//!
 //! A hard policy denial is recorded as POLICY_DENIED when the question would have been created and no reply can undo it.
 //! Content that is not the person's own turn (tool output, files, web pages, model text) never reaches `reply`: the ingress
 //! passes only an `Envelope` that `may_instruct()`.
@@ -324,42 +325,25 @@ impl std::ops::DerefMut for Guard<'_> {
     }
 }
 
-/// A lock file created with `create_new` (atomic). A lock older than `STALE_SECS` belongs to a process that died and is taken over.
-pub struct FileLock(PathBuf);
-const STALE_SECS: u64 = 10;
+/// An operating-system lock on a file beside the store. The system releases it when the holder exits or crashes, so nothing
+/// is ever judged stale by age and no file is deleted (deleting one that another process has open would split the lock).
+pub struct FileLock(#[allow(dead_code)] Option<std::fs::File>);
+const WAIT_SECS: u64 = 12;
 impl FileLock {
     pub fn take(store: &std::path::Path) -> FileLock {
         let lock = store.with_extension("lock");
         if let Some(d) = lock.parent() {
             let _ = crate::ossl::private_dir(d);
         }
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock) else { return FileLock(None) };
         let started = std::time::Instant::now();
         loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
-                Ok(mut f) => {
-                    use std::io::Write;
-                    let _ = write!(f, "{}", std::process::id());
-                    return FileLock(lock);
-                }
-                Err(_) => {
-                    let old = std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|e| e.as_secs() >= STALE_SECS).unwrap_or(false);
-                    if old {
-                        let _ = std::fs::remove_file(&lock);
-                    } else if started.elapsed().as_secs() >= STALE_SECS + 2 {
-                        // Never wait forever; the change goes ahead (the file is still replaced atomically).
-                        return FileLock(PathBuf::from(""));
-                    } else {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                }
+            match file.try_lock() {
+                Ok(()) => return FileLock(Some(file)),
+                Err(std::fs::TryLockError::WouldBlock) if started.elapsed().as_secs() < WAIT_SECS => std::thread::sleep(std::time::Duration::from_millis(5)),
+                // No locking here, or a holder that never lets go: the change goes ahead (the store is still replaced atomically).
+                Err(_) => return FileLock(None),
             }
-        }
-    }
-}
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        if !self.0.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&self.0);
         }
     }
 }
@@ -528,6 +512,7 @@ impl Store {
         self.reply_inner(env, session, conversation, turn, text, Some(pending_id), false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reply_inner(&self, env: &Envelope, session: &str, conversation: &str, turn: u64, text: &str, named: Option<&str>, judged: bool) -> ReplyOutcome {
         if !env.may_instruct() {
             return ReplyOutcome::Rejected("only the person's own authenticated message can answer a question".into());
@@ -1076,14 +1061,18 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_process_lock_is_taken_over_and_no_lock_is_left_behind() {
+    fn a_leftover_lock_file_never_blocks_and_a_live_holder_is_never_robbed() {
         let f = tmp_file("stale");
         let s = Store::open(f.clone()).unwrap();
         let lock = f.with_extension("lock");
         std::fs::write(&lock, "999999").unwrap();
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        std::fs::File::options().write(true).open(&lock).unwrap().set_modified(old).unwrap();
         s.create(ask(&user(), "workspace.delete", "a.txt", 1), None).unwrap();
-        assert!(!lock.exists(), "the lock is released after the change");
+        let held = FileLock::take(&f);
+        let other = std::fs::File::options().write(true).open(&lock).unwrap();
+        // However old the file looks, it cannot be taken while it is held.
+        other.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        assert!(other.try_lock().is_err());
+        drop(held);
+        assert!(other.try_lock().is_ok());
     }
 }

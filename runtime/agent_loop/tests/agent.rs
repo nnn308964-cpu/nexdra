@@ -5,7 +5,7 @@ use nexdra_kernel::permissions::{Category, PermissionEngine, Principal};
 use nexdra_tool_runtime::Executor;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1320,4 +1320,18 @@ fn a_reply_parses_provider_metadata_only_when_it_is_an_object() {
     let r = nexdra_agent_loop::model::parse_reply(&v).unwrap();
     assert!(r.tool_calls[0].provider_meta.is_some());
     assert!(r.tool_calls[1].provider_meta.is_none() && r.tool_calls[2].provider_meta.is_none());
+}
+
+#[test]
+fn what_the_person_says_during_a_run_reaches_the_model_even_when_it_was_about_to_finish() {
+    // handed out on the second look: after the first model call, while the "final" answer is in hand
+    let looks = Arc::new(AtomicU64::new(0));
+    let l = looks.clone();
+    let e = env("inbox", &[Category::Read], vec![text("Done."), text("تم.")], move |c| {
+        c.inbox = Some(nexdra_agent_loop::Inbox(Arc::new(move || if l.fetch_add(1, Ordering::SeqCst) == 1 { vec!["Speak Arabic.".to_string()] } else { vec![] })));
+    });
+    let r = e.agent.run("Summarise.", Arc::new(AtomicBool::new(false)));
+    assert_eq!(r.final_text, "تم.");
+    let reqs = e.model.requests.lock().unwrap();
+    assert!(nexdra_kernel::json::to_string(&reqs[1]).contains("Speak Arabic."));
 }

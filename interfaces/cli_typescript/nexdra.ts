@@ -403,6 +403,32 @@ async function main(): Promise<number> {
     if (sub === "set" && o11.positional.length === 1) return simple("preset", o11, ["set", "--mode", o11.positional[0], ...ws, ...passthrough(o11, ["config"])]);
     throw new Error("usage: nexdra preset [show] | set acs|traditional|hybrid | clear   (for the project in the current folder)");
   }
+  if (cmd === "hostd") {
+    // The one shared host of a state folder: `nexdra hostd status` shows who is attached; `nexdra hostd stop` stops it.
+    const o16 = parseArgs(rest);
+    const { statusHostd, stopHostd } = await import("../../protocols/sdk/typescript/nexdra_hostd.ts");
+    let stateDir = val(o16, "state");
+    if (!stateDir) {
+      const r = hostCall(["paths"]);
+      if (!r.ok || typeof r.line?.root !== "string") throw new Error("cannot find the state folder: pass --state DIR");
+      stateDir = String(r.line.root);
+    }
+    const what = o16.positional[0] ?? "status";
+    if (what === "stop") {
+      process.stdout.write((await stopHostd(stateDir)) ? "The shared host was asked to stop.\n" : "No shared host is running for this state folder.\n");
+      return 0;
+    }
+    if (what !== "status") throw new Error("usage: nexdra hostd [status|stop] [--state DIR]");
+    const st = await statusHostd(stateDir);
+    if (!st) {
+      process.stdout.write("No shared host is running for this state folder. One starts when the terminal or the web interface is opened.\n");
+      return 0;
+    }
+    const open = (st.open_requests as string[]) ?? [];
+    const names = ((st.clients as string[]) ?? []).filter((n) => n !== "admin");
+    process.stdout.write(`Shared host running (host pid ${st.host_pid}, owner pid ${st.owner_pid}).\nAttached: ${names.length ? names.join(", ") : "none"}.\nRunning requests: ${open.length ? open.join(", ") : "none"}.\n`);
+    return 0;
+  }
   if (cmd === "bridge") {
     // An HTTP + SSE interface to the same Core (see docs/SDK.md): loopback only, a random bearer token, authority flags refused.
     const o15 = parseArgs(rest);
@@ -414,7 +440,7 @@ async function main(): Promise<number> {
       if (!r.ok || typeof r.line?.root !== "string") throw new Error("cannot find the state folder: pass --state DIR");
       stateDir = String(r.line.root);
     }
-    const client = new NexdraClient({ stateDir, hostPath: hostBinary() });
+    const client = new NexdraClient({ stateDir, hostPath: hostBinary(), shared: true, clientName: "bridge" });
     await client.connect();
     const page = readFileSync(join(repoRoot, "protocols", "sdk", "web", "index.html"), "utf8");
     const bridge = new Bridge({ client, page, webDir: join(repoRoot, "protocols", "sdk", "web"), port: Number(val(o15, "port") ?? 0) || 0 });

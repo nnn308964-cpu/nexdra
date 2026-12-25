@@ -150,7 +150,7 @@ fn tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16] {
     let mut otk = [0u8; 32];
     otk.copy_from_slice(&block(key, 0, nonce)[..32]);
     let pad = |v: &mut Vec<u8>| {
-        while v.len() % 16 != 0 {
+        while !v.len().is_multiple_of(16) {
             v.push(0);
         }
     };

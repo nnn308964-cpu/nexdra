@@ -529,3 +529,27 @@ The web bridge, the CLI and the SDK keep the host's exit code, the last error li
 - Problem seen on a device: two `serve` hosts (web bridge and terminal) shared `requests.journal`; interleaved sequence numbers made the file unreadable and the host refused to start, with its reason hidden (it is printed on stdout, and the client showed only stderr).
 - Decision: `serve` holds `SERVE.LOCK` (the existing `StateLock`, now `acquire_named`). A second host keeps a private journal and says so, accepting that its requests have no crash recovery, instead of refusing to serve a person who has two interfaces open. An unreadable journal is quarantined, not deleted; it holds ids and states only, never prompts, so what is lost is the recovery notice for requests that were running.
 - Not done: private journals left by a crashed second host are not cleaned up automatically; sharing one host between the interfaces would be the better design and is not built.
+
+## D-194 One authoritative host per state folder; interfaces are clients
+
+- Problem: D-193 stopped the corruption but not its cause: the terminal and the web bridge each started their own host on the same state folder, so there were two writers, two sets of running requests, and no owner of the lifecycle.
+- Decision: a lifecycle manager (`protocols/sdk/typescript/nexdra_hostd.ts`) owns exactly one `nexdra-host serve` per state folder. Interfaces attach over loopback TCP with a token kept in a 0600 file in the state folder. Readiness is an explicit `ping`/`pong` (never a connection probe, which could consume a one-shot listener). Starts are serialised by an atomic folder. A stale file is never trusted: a client handshakes, and removes the file only if it was the one that failed.
+- Why an owner process and not the host listening itself: the host would need a multi-client rewrite of its serve loop (about 1700 lines); the owner reuses the host unchanged apart from `ping`, and keeps one host implementation. If the host later gains a listener, the owner can go; the client protocol would not change.
+- Why TCP on 127.0.0.1: it works on Android/Termux, Linux, macOS and Windows with no per-platform code (Unix sockets have a short path limit that long Termux paths can exceed; Windows needs named pipes). Cost: any local process can try to connect; it needs the token, which is as protected as the state folder.
+- Why loopback is not enough on its own: a wrong token, a wrong state folder, or a wrong instance is refused; a connection that says nothing is dropped after 5 s.
+- Closing a client never stops a request. The host stops only when asked, when it dies, or after idle time with no client and no unfinished request.
+- Kept: `SERVE.LOCK` and the journal set-aside from D-193, now a last line of defence instead of the main mechanism. Private fallback journals remain only for the abnormal case of two hosts (for example `NEXDRA_HOSTD=0`).
+- The host reads its environment once, when it starts (provider, model, API-key variable names and their values, config folder). So the owner records a fingerprint (SHA-256, never the values) of the variables that matter (`NEXDRA_*`, `XDG_*`, home, proxy, and names that look like a key, token, secret or password). A client with a different fingerprint replaces an idle host (nobody attached, nothing running), or, if the host is busy, joins it and is told. Found when a terminal test inherited the previous test's provider settings from a still-running host. Idle time before an unused host stops: 120 s (`NEXDRA_HOSTD_IDLE_SECS`).
+- Not done (see UNIFIED_ROADMAP_STATUS.md): the terminal does not yet re-attach by itself to a request it started before a disconnect; a busy host keeps the environment of the client that started it (clients are told); Windows, macOS and Termux have not run the owner (only the earlier journal fix was confirmed on a phone); the web page itself does not reconnect after the owner restarts.
+
+## D-195 A message is always read; only the owner of a rule changes it
+
+- Problem: while an approval waited, anything that was not yes or no got a fixed notice and never reached the model (a request to speak Arabic was lost).
+- Decision: a plain yes or no is still read first by the existing strict path. Everything else goes to the model, which returns a typed intent (chat, modify, cancel). There is no approve intent. The running agent receives the words before its next model call.
+- A message can answer only a question that existed when the message arrived.
+- Restrictions from chat only add DENY and PROMPT rules. Editing other rules from chat stays forbidden (`acs.edit_policy`). Lifting a restriction is asked every time, names the path, and no delegation or session grant answers it.
+- Approval-store locking uses the operating system's file lock, which is released when its holder dies, so no age-based stale recovery is needed. Lease or fencing locks were not added: no existing owner needs one.
+- Exceptions are part of the rules file, not new ALLOW rules: each names one restriction, one folder and optionally one agent card, and only stops
+  that restriction's file rules from matching there. The engine learns a child's card from the delegation code. A program older than this ignores
+  exceptions, which is the stricter reading.
+

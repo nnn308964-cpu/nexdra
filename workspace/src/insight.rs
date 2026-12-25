@@ -266,7 +266,7 @@ impl Workspace {
                     .with("evidence", Value::Arr(new.iter().take(20).map(|o| Value::str(&o.id)).collect())),
             ));
         }
-        items.sort_by(|a, b| b.0.cmp(&a.0));
+        items.sort_by_key(|x| std::cmp::Reverse(x.0));
         Ok(items.into_iter().map(|x| x.1).take(limit).collect())
     }
 

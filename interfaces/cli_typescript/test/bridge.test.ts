@@ -532,7 +532,7 @@ test("web command catalog: listed with support states, completion from the real 
   const calls: string[][] = [];
   const nx = new NexdraClient({ stateDir: join(r.base, "state2"), hostPath: hostBinary(), env: { NEXDRA_HOME: repo, NEXDRA_CONFIG_DIR: join(r.base, "cfg") } });
   await nx.connect();
-  const admin = (a: string[]) => (calls.push(a), { ok: true, line: { type: "version", note: "api_key=sk-abcdefghijklmnop12345678" } as Record<string, unknown>, error: "" });
+  const admin = (a: string[]) => (calls.push(a), { ok: true, line: { type: "version", note: "api_key=sk-abcdefghijklmnop12345678" } as Record<string, unknown>, error: "" }); // audit-allow: deliberate fake value
   const completion = (c: string, w: string[]) => (c === "/tools" ? [{ name: "read", kind: "tool", description: "reads", ...(w.length ? {} : {}) }] : null);
   const bridge = new Bridge({ client: nx, trustedClient: true, admin, completion });
   const { port, token } = await bridge.listen();
@@ -578,14 +578,14 @@ test("web settings and attachments: typed calls only, every change confirmed, se
     assert.deepEqual(calls, [], "nothing refused reached the host");
     assert.equal((await post("/v1/settings/model", { confirm: true, provider: "openrouter", model: "vendor/m-1:free" })).status, 200);
     assert.deepEqual(calls.pop(), { args: ["model", "select", "--provider", "openrouter", "--model", "vendor/m-1:free"], stdin: undefined });
-    const key = "sk-abcdefghijklmnopqrstuvwxyz0123";
+    const key = "sk-abcdefghijklmnopqrstuvwxyz0123"; // audit-allow: deliberate fake value
     const add = await post("/v1/settings/provider", { confirm: true, kind: "openai", name: "mine", key });
     assert.equal(add.status, 200);
     const sent = calls.pop()!;
     assert.deepEqual(sent.args, ["provider", "add", "--name", "mine", "--kind", "openai", "--key-stdin"]);
     assert.equal(sent.stdin, key + "\n");
     assert.ok(!sent.args.join(" ").includes(key) && !JSON.stringify(await add.json()).includes(key), "the key is on stdin only and never returned");
-    assert.equal((await post("/v1/settings/provider", { confirm: true, kind: "openai", keyEnv: "sk-abcdefghijklmnopqrstuvwxyz0123-not a name" })).status, 400, "an env var field must be a name");
+    assert.equal((await post("/v1/settings/provider", { confirm: true, kind: "openai", keyEnv: "sk-abcdefghijklmnopqrstuvwxyz0123-not a name" })).status, 400, "an env var field must be a name"); // audit-allow: deliberate fake value
     assert.equal((await post("/v1/settings/provider", { confirm: true, kind: "custom", key })).status, 400, "custom needs a url");
     assert.equal((await post("/v1/settings/secret", { confirm: true, alias: "TOKEN_1", value: "v@lue\n" })).status, 200);
     assert.deepEqual(calls.pop(), { args: ["secrets", "set", "TOKEN_1"], stdin: "v@lue" });

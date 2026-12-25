@@ -378,7 +378,7 @@ fn discovery_does_not_authorize_test_r() {
     let w = wired("discover");
     // loading the bundle gives guidance and tool ids, but the engine still decides at call time
     w.catalog.load("resource", &w.id).unwrap();
-    let mut set = RuleSet { rules: vec![] };
+    let mut set = RuleSet::default();
     set.add(rule("deny-send", Action::Deny, Category::Execute, &format!("resource:{}/send_message", w.id))).unwrap();
     w.engine.set_rules(set, false).unwrap();
     let r = w.exec.execute(&w.principal, &format!("res.{}.send_message", w.id), &p(r#"{"to":"a@b"}"#), None);
@@ -389,7 +389,7 @@ fn discovery_does_not_authorize_test_r() {
 #[test]
 fn resource_rules_use_the_existing_rules_engine_test_q() {
     let w = wired("rules");
-    let mut set = RuleSet { rules: vec![] };
+    let mut set = RuleSet::default();
     set.add(rule("allow-read", Action::Allow, Category::Execute, &format!("resource:{}/list_messages", w.id))).unwrap();
     set.add(rule("deny-send", Action::Deny, Category::Execute, &format!("resource:{}/send_message", w.id))).unwrap();
     w.engine.set_rules(set, true).unwrap();

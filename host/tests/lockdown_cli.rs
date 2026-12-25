@@ -60,7 +60,7 @@ fn lockdown_withdraws_waiting_prepared_actions_and_the_screen_and_cancel_command
     assert!(matches!(disp.execute("harness.compression", Some(&keep), &params, &who), Dispatched::Refused(_)), "an approval from before the lockdown is gone");
     let after = json::parse(run(&["permissions-screen", "--state", &d]).trim()).unwrap();
     assert!(after.get("waiting_actions").unwrap().as_array().unwrap().is_empty());
-    let changes = format!("{}", json::to_string(after.get("recent_changes").unwrap()));
+    let changes = json::to_string(after.get("recent_changes").unwrap());
     assert!(changes.contains("lockdown.on") && changes.contains("prepared.withdrawn"), "the changes are in the audit view: {}", changes);
     let _ = std::fs::remove_dir_all(&dir);
 }

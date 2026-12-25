@@ -106,7 +106,10 @@ struct Request {
     body: Vec<u8>,
 }
 
-fn read_message(s: &mut TcpStream) -> Result<(String, BTreeMap<String, String>, Vec<u8>), String> {
+/// One HTTP message: the request line, the headers, the body.
+type Message = (String, BTreeMap<String, String>, Vec<u8>);
+
+fn read_message(s: &mut TcpStream) -> Result<Message, String> {
     let mut buf = vec![];
     let mut tmp = [0u8; 8192];
     let end = loop {
@@ -192,7 +195,8 @@ impl SyncServer {
         let addr = l.local_addr().map_err(st)?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
-        let seen: Arc<Mutex<(VecDeque<(u64, String)>, BTreeSet<String>)>> = Arc::new(Mutex::new((VecDeque::new(), BTreeSet::new())));
+        type Seen = (VecDeque<(u64, String)>, BTreeSet<String>);
+        let seen: Arc<Mutex<Seen>> = Arc::new(Mutex::new((VecDeque::new(), BTreeSet::new())));
         let blob_reqs = Arc::new(AtomicUsize::new(0));
         let handle = std::thread::spawn(move || {
             while !stop2.load(Ordering::Relaxed) {

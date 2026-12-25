@@ -160,7 +160,8 @@ async function send(text, names = []) {
   } catch (e) { run.error = e.message; run.done = true; }
   setBusy(false); finishTurn(run); $("input").focus();
 }
-function setBusy(b) { S.busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("stopBtn").disabled = false; renderSys(); renderLive(); }
+// Send stays visible while a request runs: the person can always say something.
+function setBusy(b) { S.busy = b; $("sendBtn").hidden = false; $("stopBtn").hidden = !b; $("stopBtn").disabled = false; renderSys(); renderLive(); }
 async function follow(run) {
   // fetch (not EventSource) because the token travels in a header; after a dropped connection it asks only for what it missed (Last-Event-ID)
   let failures = 0;
@@ -197,6 +198,8 @@ async function follow(run) {
 function onMessage(run, m) {
   if (m.type === "approval_request") askApproval(run, run.approvals.get(m.id));
   else if (m.type === "question_request") askQuestion(run, run.questions.get(m.id));
+  else if (m.type === "approval_notice" && m.kind === "reply") addMessage("assistant", String(m.message || ""));
+  else if (m.type === "approval_withdrawn" && !waitingApproval(run)) $("input").placeholder = L("placeholder");
   scheduleRender();
 }
 function finishTurn(run) {
@@ -206,6 +209,8 @@ function finishTurn(run) {
     renderHeader(); loadList();
   }
   for (const a of document.querySelectorAll("#asks .ask")) a.remove();
+  // Messages exchanged while it ran come first; the finished answer follows them, so the chat reads in order.
+  if (S.runView && S.runView.box.nextElementSibling) $("messages").append(S.runView.box);
   renderRun(); renderInspector(); loadModel();
 }
 
@@ -410,16 +415,18 @@ function askApproval(run, a) {
   const text = a.question || (L("approvalTitle") + ": " + (a.target ? redact(a.target) : a.category));
   addMessage("assistant", text);
   $("input").placeholder = L("approvalReplyHint");
-  $("sendBtn").hidden = false; // answering is sending: the box stays usable while the host waits
   $("input").focus();
 }
 const waitingApproval = (run) => (run ? [...run.approvals.values()].find((a) => a.state === "waiting") : undefined);
-async function replyToApproval(run, a, text) {
+// A message while a request is in progress goes to the host as typed. The host reads it: a plain yes or no settles the waiting
+// question, anything else is answered in the chat and approves nothing.
+async function sayWhileBusy(run, text) {
   addMessage("user", text);
-  a.state = "answering";
-  try { await api("/v1/requests/" + run.id + "/approval", { id: a.id, text }); }
-  catch (e) { a.state = "waiting"; toast(e.message, "error"); }
-  if (!waitingApproval(run)) { $("input").placeholder = L("placeholder"); if (S.busy) $("sendBtn").hidden = true; }
+  const a = waitingApproval(run);
+  if (a) a.state = "answering";
+  try { await api("/v1/requests/" + run.id + "/approval", a ? { text, id: a.id } : { text }); }
+  catch (e) { if (a) a.state = "waiting"; toast(e.message, "error"); }
+  if (!waitingApproval(run)) $("input").placeholder = L("placeholder");
   scheduleRender();
 }
 function askQuestion(run, q) {
@@ -859,8 +866,7 @@ function grow() { const i = $("input"); i.style.height = "auto"; i.style.height 
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   const v = $("input").value;
-  const wa = waitingApproval(S.run);
-  if (v.trim() && S.busy && wa && S.run && !v.trim().startsWith("/")) { $("input").value = ""; grow(); replyToApproval(S.run, wa, v.trim()); return; }
+  if (v.trim() && S.busy && S.run && S.run.id !== "pending" && !v.trim().startsWith("/")) { $("input").value = ""; grow(); sayWhileBusy(S.run, v.trim()); return; }
   if (!v.trim() || S.busy) return;
   if (!v.trim().startsWith("/") && navigator.onLine === false) return void toast(L("netOffline"), "error");
   closePalette();

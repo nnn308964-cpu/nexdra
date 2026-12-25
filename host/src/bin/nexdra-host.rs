@@ -11,7 +11,7 @@ use nexdra_kernel::json::{self, Value};
 use nexdra_kernel::permissions::Category;
 use nexdra_request_runtime::clock::SystemClock;
 use nexdra_request_runtime::contracts::{Priority, UserRequest};
-use nexdra_request_runtime::journal::{Accepted, FileStorage, Journal, RecoveryAction};
+use nexdra_request_runtime::journal::{Accepted, RecoveryAction};
 use nexdra_request_runtime::lifecycle::RequestState as RS;
 use nexdra_request_runtime::protocol_v2::{parse_inbound, tag, CancelOutcome, CancelRegistry, Delivery, Inbound, Mux, Reject, DEFAULT_WINDOW, MAX_LINE};
 use nexdra_request_runtime::scheduler::{Pool, Scheduler};
@@ -37,6 +37,33 @@ impl Ui for QuietUi {
     }
 }
 
+/// Carries out what a person's message came to: answer the waiting approval, stop, and/or say something back.
+fn deliver(s: Settle, answer: impl Fn(u64, ApprovalScope), stop: impl Fn(), say: impl Fn(&Value)) {
+    let withdrawn = |n: u64| Value::obj().with("type", Value::str("approval_withdrawn")).with("id", Value::Num(n as f64));
+    let line = |kind: &str, m: &str| Value::obj().with("type", Value::str("approval_notice")).with("kind", Value::str(kind)).with("message", Value::str(m));
+    match s {
+        Settle::Answer(n, scope) => {
+            say(&Value::obj().with("type", Value::str("approval_settled")).with("id", Value::Num(n as f64)).with("approved", Value::Bool(scope != ApprovalScope::Deny)));
+            answer(n, scope);
+        }
+        Settle::Notice(m) => say(&line("notice", &m)),
+        Settle::Say(m) => say(&line("reply", &m)),
+        Settle::Change(n, m) => {
+            // Withdrawn first, so no interface asks again for a question that is gone.
+            say(&withdrawn(n));
+            say(&line("reply", &m));
+            answer(n, ApprovalScope::Deny);
+        }
+        Settle::Stop(gone, m) => {
+            for n in gone {
+                say(&withdrawn(n));
+            }
+            say(&line("reply", &m));
+            stop();
+        }
+    }
+}
+
 /// A journal longer than this (in records) is compacted when `serve` starts, keeping the newest finished requests.
 const JOURNAL_COMPACT_AT: usize = 5000;
 const JOURNAL_KEEP_FINISHED: usize = 500;
@@ -51,6 +78,9 @@ fn out(v: &Value) {
     let _ = writeln!(l, "{}", json::to_string(v));
     let _ = l.flush();
 }
+
+/// A typed message on its way to be read: when it arrived, the approval it names, and the words.
+type Typed = (u64, Option<u64>, String);
 
 struct StdioUi {
     rx: Mutex<Receiver<(Option<u64>, ApprovalScope)>>,
@@ -71,6 +101,24 @@ impl StdioUi {
         let (atx, arx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let c2 = cancel.clone();
+        // Messages are read by a model, which takes time: their own thread, so cancel and the buttons are never held up.
+        let (msg_tx, msg_rx) = channel::<Typed>();
+        let conv_in = conv.clone();
+        {
+            let (conv, tx, cancel) = (conv.clone(), tx.clone(), cancel.clone());
+            std::thread::spawn(move || {
+                for (arrived, named, text) in msg_rx {
+                    deliver(
+                        conv.message_at(arrived, named, &text),
+                        |n, s| {
+                            let _ = tx.send((Some(n), s));
+                        },
+                        || cancel.store(true, Ordering::SeqCst),
+                        out,
+                    );
+                }
+            });
+        }
         std::thread::spawn(move || {
             let stdin = std::io::stdin();
             for line in stdin.lock().lines() {
@@ -88,14 +136,9 @@ impl StdioUi {
                         let _ = tx.send((id, scope));
                     }
                     Some("approval_reply") => {
-                        let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                        let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
                         let named = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64);
-                        match conv_r.typed(named, text) {
-                            Settle::Answer(n, scope) => {
-                                let _ = tx.send((Some(n), scope));
-                            }
-                            Settle::Notice(m) => out(&Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str(&m))),
-                        }
+                        let _ = msg_tx.send((conv_in.stamp(), named, text));
                     }
                     Some("question_response") => {
                         let id = v.get("id").and_then(|i| i.as_i64()).map(|i| i as u64).unwrap_or(0);
@@ -121,6 +164,13 @@ impl Ui for StdioUi {
     }
     fn approval_settled(&self, ok: bool) {
         self.conv.settle_thread(ok);
+    }
+    fn set_conversation_model(&self, model: Arc<dyn nexdra_agent_loop::ModelClient>, task: &str) {
+        self.conv.heard(&format!("Task: {}", task));
+        self.conv.set_model(Some(model));
+    }
+    fn take_messages(&self) -> Vec<String> {
+        self.conv.take_messages()
     }
     fn approve(&self, a: &ApprovalAsk) -> bool {
         self.approve_scope(a) != ApprovalScope::Deny
@@ -230,6 +280,13 @@ impl Ui for ServeUi {
     }
     fn approval_settled(&self, ok: bool) {
         self.conv.settle_thread(ok);
+    }
+    fn set_conversation_model(&self, model: Arc<dyn nexdra_agent_loop::ModelClient>, task: &str) {
+        self.conv.heard(&format!("Task: {}", task));
+        self.conv.set_model(Some(model));
+    }
+    fn take_messages(&self) -> Vec<String> {
+        self.conv.take_messages()
     }
     fn approve(&self, a: &ApprovalAsk) -> bool {
         self.approve_scope(a) != ApprovalScope::Deny
@@ -388,6 +445,7 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
     let cancels = Arc::new(CancelRegistry::new());
     let approvals: Approvals = Arc::new(Mutex::new(HashMap::new()));
     let convs: Convs = Arc::new(Mutex::new(HashMap::new()));
+    let messages: Arc<Mutex<HashMap<String, Sender<Typed>>>> = Arc::default();
     let questions: Questions = Arc::new(Mutex::new(HashMap::new()));
     let timeout = Duration::from_secs(args.get("approval-timeout").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n >= 1).unwrap_or(300));
     let stdin = std::io::stdin();
@@ -407,6 +465,7 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
         };
         match msg {
             Inbound::Shutdown => break,
+            Inbound::Ping => out(&Value::obj().with("v", Value::Num(2.0)).with("type", Value::str("pong")).with("pid", Value::Num(std::process::id() as f64))),
             Inbound::Cancel { target_id } => {
                 if pool.cancel_queued(&target_id) {
                     let _ = journal.transition(&target_id, RS::Accepted, RS::Cancelled);
@@ -456,17 +515,10 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                     out(&tag(Value::obj().with("type", Value::str("stale")).with("note", Value::str("no such request in flight; the reply was dropped")), &request_id));
                     continue;
                 }
-                let conv = convs.lock().unwrap().get(&request_id).cloned();
-                match conv.map(|c| c.typed(approval_id.filter(|i| *i >= 0).map(|i| i as u64), &text)) {
-                    Some(Settle::Answer(n, scope)) => {
-                        if let Some(tx) = approvals.lock().unwrap().get(&request_id) {
-                            let _ = tx.send((n as i64, scope));
-                        }
-                    }
-                    Some(Settle::Notice(m)) => out(&tag(Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str(&m)), &request_id)),
-                    None => {
-                        out(&tag(Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str("No question is waiting for an answer, so nothing was approved.")), &request_id))
-                    }
+                let arrived = convs.lock().unwrap().get(&request_id).map(|c| c.stamp()).unwrap_or(0);
+                let sent = messages.lock().unwrap().get(&request_id).map(|tx| tx.send((arrived, approval_id.filter(|i| *i >= 0).map(|i| i as u64), text)).is_ok());
+                if sent != Some(true) {
+                    out(&tag(Value::obj().with("type", Value::str("approval_notice")).with("message", Value::str("No question is waiting for an answer, so nothing was approved.")), &request_id))
                 }
             }
             Inbound::Request { id, args: rargs } => {
@@ -523,17 +575,36 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                 }
                 let token = cancels.register(&id);
                 let (tx, rx) = channel();
-                approvals.lock().unwrap().insert(id.clone(), tx);
+                approvals.lock().unwrap().insert(id.clone(), tx.clone());
                 let (qtx, qrx) = channel();
                 questions.lock().unwrap().insert(id.clone(), qtx);
                 // The questions of a served request are kept on disk, one file per request, so an approval is not lost with the process.
                 let durable = (!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| state.join("serve-approvals").join(&id));
                 let conv = Arc::new(Conversational::new(durable, "serve"));
                 convs.lock().unwrap().insert(id.clone(), conv.clone());
+                // One reader per request: its messages keep their order, and a slow model never holds up other requests.
+                let (mtx, mrx) = channel::<Typed>();
+                messages.lock().unwrap().insert(id.clone(), mtx);
+                {
+                    let (conv, tx, cancel, rid) = (conv.clone(), tx, token.clone(), id.clone());
+                    std::thread::spawn(move || {
+                        for (arrived, named, text) in mrx {
+                            deliver(
+                                conv.message_at(arrived, named, &text),
+                                |n, s| {
+                                    let _ = tx.send((n as i64, s));
+                                },
+                                || cancel.store(true, Ordering::SeqCst),
+                                |v| out(&tag(v.clone(), &rid)),
+                            );
+                        }
+                    });
+                }
                 let ui = Arc::new(ServeUi { request_id: id.clone(), rx: Mutex::new(rx), answers: Mutex::new(qrx), timeout, cancel: token, next: Mutex::new(0), conv });
                 out(&tag(Value::obj().with("type", Value::str("accepted")), &id));
                 let (mux2, cancels2, approvals2, questions2, id2, j2, tok2, convs2) =
                     (mux.clone(), cancels.clone(), approvals.clone(), questions.clone(), id.clone(), journal.clone(), ui.cancel.clone(), convs.clone());
+                let messages2 = messages.clone();
                 let job = move || {
                     for (a, b) in [(RS::Accepted, RS::Understanding), (RS::Understanding, RS::Planning), (RS::Planning, RS::Ready), (RS::Ready, RS::Running)] {
                         let _ = j2.transition(&id2, a, b);
@@ -556,6 +627,7 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                     cancels2.finish(&id2);
                     approvals2.lock().unwrap().remove(&id2);
                     convs2.lock().unwrap().remove(&id2);
+                    messages2.lock().unwrap().remove(&id2);
                     questions2.lock().unwrap().remove(&id2);
                     out(&tag(Value::obj().with("type", Value::str("request_done")), &id2));
                     mux2.end(&id2);
@@ -563,6 +635,8 @@ fn serve(args: &Args, state: PathBuf) -> Result<(), String> {
                 if pool.submit(&id, &owner, Priority::Normal, job).is_err() {
                     cancels.finish(&id);
                     approvals.lock().unwrap().remove(&id);
+                    messages.lock().unwrap().remove(&id);
+                    convs.lock().unwrap().remove(&id);
                     mux.end(&id);
                     out(&tag(Value::obj().with("type", Value::str("rejected")).with("reason", Value::str("busy")), &id));
                 }

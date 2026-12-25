@@ -114,7 +114,7 @@ fn a_concurrent_edit_of_the_same_note_keeps_both_versions_picks_the_same_winner_
     p.a.update_object(&user(), &n, &Value::obj().with("content", Value::str("edit on A")), None, None, &WS).unwrap();
     p.b.update_object(&user(), &n, &Value::obj().with("content", Value::str("edit on B")), None, None, &WS).unwrap();
     let r = sync(&p, &srv);
-    assert_eq!(r.pulled.conflicts.len() + r.pushed.conflicts.len() >= 1, true);
+    assert!(r.pulled.conflicts.len() + r.pushed.conflicts.len() >= 1);
     let (wa, wb) = (content(&p.a, &n), content(&p.b, &n));
     assert_eq!(wa, wb, "both devices end with the same winner");
     assert!(wa == "edit on A" || wa == "edit on B");

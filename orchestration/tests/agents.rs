@@ -193,6 +193,17 @@ fn a_card_task_runs_as_that_specialist_under_the_same_discovery_rules_with_isola
     assert!(evs.iter().any(|x| x.event_type == "task.started" && x.payload.get("agent").and_then(|a| a.as_str()) == Some("reviewer")));
 }
 
+/// The engine knows which card a child runs as: an exception made for "the reviewer" applies to that child and no other.
+#[test]
+fn a_card_child_is_recorded_under_its_card_id() {
+    let seen: Seen = Default::default();
+    let e = env("tagged", &[Category::Read], &[("reviewer", REVIEWER, Some("REVIEW CAREFULLY."))], loader_brain(seen));
+    let out = run(&e, vec![t("a", Some("reviewer"), &[("tools", Value::Arr(vec![s("read")]))])]);
+    let task = first(&out).get("task_id").and_then(|v| v.as_str()).unwrap().to_string();
+    assert_eq!(e.exec.engine().agent_of(&format!("parent.{}", task)).as_deref(), Some("reviewer"), "{}", reasons(&first(&out)));
+    assert_eq!(e.exec.engine().agent_of("parent"), None);
+}
+
 #[test]
 fn a_child_cannot_call_an_unloaded_tool_or_discover_agents_or_delegate() {
     let log = Arc::new(Mutex::new(Vec::<String>::new()));

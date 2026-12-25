@@ -331,6 +331,7 @@ impl Workspace {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // asset constructors take each column explicitly
     fn new_asset(
         &self,
         actor: &Actor,
@@ -436,6 +437,7 @@ impl Workspace {
     }
 
     /// Changes fields of an asset together with `extra` records in one atomic batch, with its own audit operation name.
+    #[allow(clippy::too_many_arguments)] // asset constructors take each column explicitly
     fn mutate_asset(&self, actor: &Actor, cur: &Object, patch: Vec<(&str, Value)>, op: &str, extra: Vec<NewRecord>, detail: Value, expect_ver: Option<u64>) -> Result<Done, WsError> {
         let mut fields = cur.fields.as_object().cloned().unwrap_or_default();
         for (k, v) in patch {

@@ -43,6 +43,9 @@ pub enum ApprovalScope {
 /// Part of the reason text the engine gives when the only thing missing is a category the person may grant.
 pub use nexdra_kernel::permissions::ESCALATION_MARKER;
 
+/// The start of an approval reason that no delegation or session grant may answer.
+pub const ASK_EVERY_TIME: &str = "[asks every time] ";
+
 pub trait Ui: Send + Sync {
     fn emit(&self, v: Value);
     /// Blocks until the user decides. Must return false when nobody can answer.
@@ -65,6 +68,12 @@ pub trait Ui: Send + Sync {
     }
     /// Lets the interface have typed answers to permission questions read by the model (see `reply_judge`). Default: nothing.
     fn set_reply_judge(&self, _judge: nexdra_kernel::pending::ReplyJudge) {}
+    /// The model that reads other messages sent during the request, and words permission questions. Default: none.
+    fn set_conversation_model(&self, _model: Arc<dyn nexdra_agent_loop::ModelClient>, _task: &str) {}
+    /// What the person said since the agent last looked.
+    fn take_messages(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// A tool call on the calling thread ended; closes the approvals it ran under (see `Conversational::settle_thread`).
     fn approval_settled(&self, _ok: bool) {}
     fn cancelled(&self) -> bool;
@@ -396,6 +405,18 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
         let gov = governance.clone();
         engine.set_approver(Some(Arc::new(move |req| {
             // The person's standing per-tool decisions about an MCP tool answer first (they were made in conversation, in advance).
+            // Widening a restriction, and anything a restriction made in chat asks about, is put to the person every time:
+            // no delegation, earlier "for this session" or trusted command answers it for them.
+            let always_ask = req.reason.starts_with(ASK_EVERY_TIME) || req.reason.starts_with("rule chat-");
+            if always_ask {
+                return ui.approve_scope(&ApprovalAsk {
+                    principal: req.principal_id.clone(),
+                    category: req.category.name().to_string(),
+                    target: req.target.clone(),
+                    reason: req.reason.clone(),
+                    risk: req.risk.name().to_string(),
+                }) != ApprovalScope::Deny;
+            }
             if req.category == Category::Execute && gov.start_open(&req.principal_id).is_some() {
                 return true;
             }
@@ -797,6 +818,7 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     }
     if crate::model_assist::reply_judge_enabled() {
         ui.set_reply_judge(crate::reply_judge::model_judge(model.clone()));
+        ui.set_conversation_model(model.clone(), &o.prompt);
     }
     let task_manager = Arc::new(TaskManager::new(bus.clone(), TaskLimits::default()));
     // Checkpoints belong to the conversation, not to the (new each time) session id.
@@ -989,6 +1011,10 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     };
     let tool_memory_file = crate::persist::tool_memory_file(&state_dir, &checkpoint_key);
     let config = AgentConfig {
+        inbox: Some({
+            let ui = ui.clone();
+            nexdra_agent_loop::Inbox(Arc::new(move || ui.take_messages()))
+        }),
         tool_memory_seed: crate::persist::load_tool_memory(&tool_memory_file),
         system_prompt: format!("{}{}", system_prompt, task_tool.waiting_note()),
         compression,
@@ -1108,6 +1134,10 @@ pub fn run_session(o: RunOptions, ui: Arc<dyn Ui>) -> Result<Value, String> {
     }
     tracker.walk(&[RequestState::Understanding, RequestState::Planning, RequestState::Ready, RequestState::Running]);
     let run = agent.run_with_history(&history, &o.prompt, cancel);
+    let unread = ui.take_messages();
+    if !unread.is_empty() {
+        warn(&ui, &format!("the run ended before the agent read {} message(s) you sent; send them again: {}", unread.len(), unread.join(" | ")));
+    }
     tracker.finish(run.outcome.label());
     // Everything ACS issued for this session ends with it (delegations are never kept for a later session).
     engine.acs_end_session(&session);

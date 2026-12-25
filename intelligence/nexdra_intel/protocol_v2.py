@@ -71,6 +71,8 @@ def parse_inbound(line):
             if len(a.encode()) > 4096:
                 raise ValueError("answer too long")
         return {"type": "question", "request_id": v["request_id"], "question_id": qid, "answers": ans}
+    if t == "ping":
+        return {"type": "ping"}
     if t == "shutdown":
         return {"type": "shutdown"}
     raise ValueError("unknown or missing type")

@@ -10,6 +10,7 @@
 > | 5 | What has **never** been tested, for any release | - |
 > | 6 | Package verification of an earlier release archive | - |
 > | 4d | Unified update routing and conservative cleanup, including the corrective follow-up to the first CI run | Linux aarch64 sandbox, tool versions in section 1 |
+> | 4f | Unreleased work: MCP lifecycle, journal safety, one shared host per state folder | Linux x86_64 sandbox, rustc 1.97.0 (equals `TESTED_RUST_VERSION`), Node 22.23.5 |
 
 Results are kept in four separate groups: **Passed**, **Failed**, **Skipped**, **Not Tested**. Nothing is counted as passed
 that was not run. Earlier per-version test notes were condensed into this report; the development history is in
@@ -142,6 +143,25 @@ Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a de
 - **create (same Windows environment):** `cargo test -p nexdra-host --lib create` (3) and `--test local_commands` (8, including scaffold, check and the person's install) passed. Not run on Linux until CI.
 - **Not tested:** `nexdra redact-saved` through the real host binary; the redactor against real transcripts. Recognition is pattern based and has false negatives by design.
 
+## 4f. Unreleased work: MCP lifecycle, journal safety, shared host (Linux x86_64 sandbox, 2026-12-24)
+
+Run step by step, not as one `bash scripts/check.sh` (that script was not run as a single command, and its `--test-threads=1` Rust run was not used).
+
+| Step | Result |
+|---|---|
+| `cargo fmt --all -- --check` | passed (about 40 files were reformatted first; formatting only) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | passed after fixing 30 findings of older code (doc indentation, needless borrows, two type aliases, `#[allow(too_many_arguments)]` on four constructors with a reason) |
+| `cargo test --workspace --no-fail-fast` | 1321 passed, 0 failed |
+| Node CLI/SDK suite (`node --test interfaces/cli_typescript/test/*.test.ts`) | 359 passed, 0 failed (includes 13 shared-host tests in `hostd.test.ts`) |
+| Python unit tests; update tests (7 files); manifest contract; Python and TypeScript conformance; audit, installer, sbom and release-check tests; explain files; project audit; design tokens | all passed |
+| Bootstrap, bootloader, rescue shell tests (dash and bash); menu, build-board and menu-state pty tests; bootlink | all passed |
+| Install script test (installs a copy and runs it) | passed after fixing `install.sh`, which had not copied the TypeScript SDK or the web interface files; the test now checks for them and runs `nexdra hostd status` from the installed copy |
+| Bootloader with the real runtime (`e2e_real_runtime.py`) | **failed once** (a 15 s wait for a healthy instance timed out in the middle of a long gate run) and **passed** when run alone; treat it as timing-sensitive |
+| Real MCP server (`mcp_real`, ignored by default, needs npx and the npm registry) | passed when last run with `--ignored`, before the final changes; not re-run for this section |
+| `lock::tests::is_held_follows_the_lock_not_the_pid_in_the_file` | failed once in a combined run; passed alone and in the full run; cause not found |
+
+Confirmed on a real Android phone (Termux) by the project owner, reported by them, no logs in the archive: after the journal-safety fix the request "hi" works. The shared host (owner process, token, attach) was **not** run on the phone.
+
 ## 5. Not Tested
 
 - Windows and macOS (the PowerShell and CMD launchers are present but were never run).
@@ -154,8 +174,12 @@ Windows 10 (x86_64-pc-windows-gnu), rustc 1.97.0, run by an AI assistant in a de
 - Live provider requests from the maintainers' environment: none (no keys, no network to providers). Providers are exercised
   against local mock servers. The owner reported live OpenRouter use only.
 - The build board and menu on a real Termux ARM32 terminal (the pseudo-terminal tests use a stand-in `cargo` and an emulator; the 45-column test imitates a phone screen but is not one), and a long real build watched on a device.
-- Real MCP servers (mock server only), real resource adapters (none exist), real weak networks, real terminals other than
-  Linux pseudo-terminals, concurrent use by several hosts on one state directory beyond lock tests.
+- Real MCP servers other than one (the reference filesystem server over stdio, no sign-in), OAuth with any real provider (only a local mock provider ran),
+  real resource adapters (none exist), real weak networks, real terminals other than Linux pseudo-terminals.
+- The shared host (one host per state folder, section 4f) on Windows, macOS and Termux/Android, and on any 32-bit ARM device. On Linux x86_64 it ran with real sockets
+  and the real host; several interfaces on one state directory are covered by `hostd.test.ts`. Not covered: a fault injected at a chosen byte of a journal write
+  (only a SIGKILL of the host while clients were attached).
+- A real model provider end to end in this environment (no keys, no network), and a real browser against the web interface.
 - Independent security review. (The CI workflow in `.github` runs on every push; see section 4b for its state.)
 
 ## 6. Package verification

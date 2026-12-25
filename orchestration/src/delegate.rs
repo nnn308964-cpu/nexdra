@@ -284,7 +284,11 @@ impl TaskTool {
                 }
             }
         }
-        let agent_name: Option<String> = resumed.as_ref().map(|w| w.agent.clone()).filter(|a| !a.is_empty()).or_else(|| spec.agent.clone());
+        // A resumed child stays who it was: a card named on the resume cannot give it that card's exceptions.
+        let agent_name: Option<String> = match &resumed {
+            Some(w) => Some(w.agent.clone()).filter(|a| !a.is_empty()),
+            None => spec.agent.clone(),
+        };
         outcome.agent = agent_name.clone().unwrap_or_default();
         let contract = match &resumed {
             Some(w) => Contract { require_tool_use: w.require_tool_use, expect_files: w.expect_files.clone() },
@@ -360,6 +364,7 @@ impl TaskTool {
         }
         // ACS: the child starts with the parent's baseline only; whatever it acquires ends when its task ends.
         exec.engine().acs_child_started(&child);
+        exec.engine().tag_agent(child.id(), agent_name.as_deref());
         let acs_child_id = child.id().to_string();
         let mut config = self.base.clone();
         config.system_prompt = format!("{}\n\nYou are a sub-agent working on one delegated task. Stay within it.{}\n{}", self.base.system_prompt, card_prompt, contract_text());

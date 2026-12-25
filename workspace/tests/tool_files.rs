@@ -230,7 +230,7 @@ fn auto_safe_skips_the_prompt_for_ordinary_edits_only() {
     let e = setup("autosafe", false);
     e.tool.run_as_person(&json::parse(r#"{"action":"mode_set","mode":"auto_safe"}"#).unwrap()).unwrap();
     assert_eq!(s(&ok(&e, r#"{"action":"mode_get"}"#), "mode"), "auto_safe");
-    let none = Principal::root("agent", &[Category::Read], &[e.outside.clone()], &[e.outside.clone()]).unwrap();
+    let none = Principal::root("agent", &[Category::Read], std::slice::from_ref(&e.outside), std::slice::from_ref(&e.outside)).unwrap();
     let mk = r#"{"action":"create_project","name":"Auto","purpose":"x","explicit_new_project":true}"#;
     assert!(call(&e, &none, mk).is_ok(), "auto_safe: no prompt for an ordinary edit");
     e.tool.run_as_person(&json::parse(r#"{"action":"mode_set","mode":"ask"}"#).unwrap()).unwrap();

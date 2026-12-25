@@ -598,6 +598,7 @@ impl PolicyStore {
     }
 
     /// The verdict for one call. `consume` uses up a matching one-use allow (call it only from the real invocation).
+    #[allow(clippy::too_many_arguments)] // one call evaluates one rule set against every fact of the call
     pub fn evaluate(&self, server: &str, tool: &str, tool_hash: &str, effect_hint: &str, args: &Value, ctx: &CallContext, now: u64, consume: bool) -> Verdict {
         self.eval(server, tool, tool_hash, effect_hint, Some(args), ctx, now, consume)
     }

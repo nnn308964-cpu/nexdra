@@ -9,6 +9,7 @@
 //!   5. unless the operation needs no approval, a prepared action id is given and `Store::redeem` accepts it: the approval is for exactly
 //!      this operation and these parameters, and is used once;
 //!   6. the handler runs, and the record is finished as verified or failed.
+//!
 //! Registration is the only way an operation becomes executable, and it refuses what the registry says cannot be: no handler can be
 //! registered for a forbidden operation, a `tool.*` approval, or an operation documented as `NOT_IMPLEMENTED`.
 

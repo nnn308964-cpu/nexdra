@@ -69,6 +69,18 @@ pub struct AgentConfig {
     /// Tools offered from the first step even in Harness-first mode (their schema is in the request, no discovery call needed). Models that
     /// do not think to call `discover_capabilities` otherwise answer without using any tool at all. Empty: only the meta-tool and `plan`.
     pub core_tools: Vec<String>,
+    /// Messages from the person that arrive during the run (see [`Inbox`]). None: nobody can say anything until it ends.
+    pub inbox: Option<Inbox>,
+}
+
+/// What the person said while this run was working. Drained before each model call, so it reaches the model as ordinary input.
+#[derive(Clone)]
+pub struct Inbox(pub Arc<dyn Fn() -> Vec<String> + Send + Sync>);
+
+impl std::fmt::Debug for Inbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Inbox")
+    }
 }
 
 /// Callback holder that keeps `AgentConfig` printable and cloneable.
@@ -158,6 +170,7 @@ impl Default for AgentConfig {
             resume: None,
             catalog: None,
             core_tools: Vec::new(),
+            inbox: None,
         }
     }
 }
@@ -889,6 +902,11 @@ impl Agent {
                 run.outcome = Outcome::DeadlineExceeded;
                 break;
             }
+            for said in self.config.inbox.as_ref().map(|i| (i.0)()).unwrap_or_default() {
+                let m = message("user", &said);
+                run.transcript.push(m.clone());
+                units.push(Unit::new(format!("u{}", units.len()), vec![m], Kind::History));
+            }
             let (side_in, side_out) = self.model.take_side_usage();
             run.total_input_tokens += side_in;
             run.total_output_tokens += side_out;
@@ -1062,6 +1080,24 @@ impl Agent {
                         continuations
                     );
                     self.emit(&run_id, "agent.output.truncated_final", Value::obj().with("continuations", Value::Num(continuations as f64)));
+                }
+                // Something the person said while this answer was being written is not dropped: the model gets another turn.
+                // At the circuit breaker they stay queued, and the host tells the person they were not acted on.
+                let late = self.config.inbox.as_ref().filter(|_| step < hard).map(|i| (i.0)()).unwrap_or_default();
+                if !late.is_empty() {
+                    let draft = message("assistant", &text);
+                    run.transcript.push(draft.clone());
+                    let mut msgs = vec![draft];
+                    for said in late {
+                        let m = message("user", &said);
+                        run.transcript.push(m.clone());
+                        msgs.push(m);
+                    }
+                    units.push(Unit::new(format!("u{}", units.len()), msgs, Kind::History));
+                    limit = limit.max(step + 1);
+                    partial.clear();
+                    run.steps.push(rec);
+                    continue 'steps;
                 }
                 run.transcript.push(message("assistant", &text));
                 run.final_text = text;

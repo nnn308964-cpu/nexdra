@@ -202,9 +202,52 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
+/// A narrower hole in one restriction: its DENY and PROMPT rules on files do not apply under `under`, to everyone or to one
+/// agent. It grants nothing: every other rule and the engine's own decision still apply.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exception {
+    pub id: String,
+    /// The group of rules it narrows: the rules whose ids start with this and a `-`.
+    pub restriction: String,
+    /// The agent card id it is for; `None` is everyone.
+    pub agent: Option<String>,
+    /// An absolute folder or file.
+    pub under: String,
+    pub reason: String,
+}
+
+impl Exception {
+    fn covers(&self, rule: &Rule, text: &str, agent: Option<&str>) -> bool {
+        rule.action != Action::Allow
+            && matches!(rule.category, Category::Write | Category::Delete)
+            && rule.id.strip_prefix(&self.restriction).is_some_and(|rest| rest.starts_with('-'))
+            && self.agent.as_deref().is_none_or(|a| Some(a) == agent)
+            && std::path::Path::new(text).starts_with(&self.under)
+    }
+
+    pub fn to_json(&self) -> Value {
+        let v = Value::obj().with("id", Value::str(&self.id)).with("restriction", Value::str(&self.restriction)).with("under", Value::str(&self.under)).with("reason", Value::str(&self.reason));
+        match &self.agent {
+            Some(a) => v.with("agent", Value::str(a)),
+            None => v,
+        }
+    }
+
+    fn from_json(v: &Value) -> Result<Exception, String> {
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(String::from).ok_or_else(|| format!("exception: missing '{}'", k));
+        let e = Exception { id: s("id")?, restriction: s("restriction")?, agent: v.get("agent").and_then(|x| x.as_str()).map(String::from), under: s("under")?, reason: s("reason")? };
+        if !std::path::Path::new(&e.under).is_absolute() {
+            return Err(format!("exception '{}': the path must be absolute", e.id));
+        }
+        check_reason(&e.reason)?;
+        Ok(e)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RuleSet {
     pub rules: Vec<Rule>,
+    pub exceptions: Vec<Exception>,
 }
 
 impl RuleSet {
@@ -222,6 +265,7 @@ impl RuleSet {
             source: Source::Default,
         };
         RuleSet {
+            exceptions: vec![],
             rules: vec![
                 d(
                     "default-write-workspace",
@@ -309,12 +353,22 @@ impl RuleSet {
         if !errs.is_empty() {
             return Err(errs);
         }
+        if let Some(list) = v.get("exceptions") {
+            for item in list.as_array().ok_or_else(|| vec!["'exceptions' must be an array".to_string()])? {
+                set.exceptions.push(Exception::from_json(item).map_err(|e| vec![e])?);
+            }
+        }
         set.validate()?;
         Ok(set)
     }
 
     pub fn to_json(&self) -> Value {
-        Value::obj().with("version", Value::Num(SCHEMA_VERSION as f64)).with("rules", Value::Arr(self.rules.iter().map(|r| r.to_json()).collect()))
+        let v = Value::obj().with("version", Value::Num(SCHEMA_VERSION as f64)).with("rules", Value::Arr(self.rules.iter().map(|r| r.to_json()).collect()));
+        if self.exceptions.is_empty() {
+            v
+        } else {
+            v.with("exceptions", Value::Arr(self.exceptions.iter().map(|e| e.to_json()).collect()))
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&Rule> {
@@ -360,7 +414,13 @@ impl RuleSet {
     /// Same precedence over the rules of several categories. A command segment such as `cargo install x` is both an
     /// EXECUTE and an INSTALL; a restriction written for either must see it.
     pub fn best_match_any(&self, categories: &[Category], text: &str) -> Option<&Rule> {
-        let hits: Vec<&Rule> = self.rules.iter().filter(|r| categories.iter().any(|c| r.matches(*c, text))).collect();
+        self.best_match_for(categories, text, None)
+    }
+
+    /// [`Self::best_match_any`] for a named agent, which may have an exception of its own.
+    pub fn best_match_for(&self, categories: &[Category], text: &str, agent: Option<&str>) -> Option<&Rule> {
+        let excepted = |r: &Rule| self.exceptions.iter().any(|e| e.covers(r, text, agent));
+        let hits: Vec<&Rule> = self.rules.iter().filter(|r| categories.iter().any(|c| r.matches(*c, text)) && !excepted(r)).collect();
         let key = |r: &&&Rule| (r.priority, r.specificity(), r.action.restrictiveness());
         if let Some(d) = hits.iter().filter(|r| r.action == Action::Deny).max_by_key(key) {
             return Some(*d);

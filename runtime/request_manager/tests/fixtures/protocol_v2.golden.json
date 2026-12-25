@@ -5,6 +5,7 @@
     {"line": "{\"v\":2,\"type\":\"approval_response\",\"request_id\":\"ureq_0002\",\"id\":3,\"approve\":true,\"scope\":\"session\"}", "ok": {"type": "approval", "request_id": "ureq_0002", "approval_id": 3, "approve": true, "session": true}},
     {"line": "{\"v\":2,\"type\":\"approval_response\",\"request_id\":\"ureq_0002\",\"id\":4,\"approve\":false}", "ok": {"type": "approval", "request_id": "ureq_0002", "approval_id": 4, "approve": false, "session": false}},
     {"line": "{\"v\":2,\"type\":\"shutdown\"}", "ok": {"type": "shutdown"}},
+    {"line": "{\"v\":2,\"type\":\"ping\"}", "ok": {"type": "ping"}},
     {"line": "{\"v\":1,\"type\":\"shutdown\"}", "error": true},
     {"line": "{\"type\":\"shutdown\"}", "error": true},
     {"line": "{\"v\":2,\"type\":\"request\",\"id\":\"bad id\",\"args\":[]}", "error": true},

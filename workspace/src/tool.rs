@@ -229,7 +229,7 @@ impl WorkspaceTool {
             "types" => Ok(Value::obj().with("types", Value::Arr(self.ws.types().map_err(err)?.iter().map(|t| t.to_value()).collect()))),
             "define_type" => {
                 let sc = Self::schema_from_input(input.get("schema").ok_or_else(|| ToolError::Failed("schema is required".into()))?)?;
-                let d = self.ws.define_type(&actor, sc).map_err(err)?;
+                let d = self.ws.define_type(actor, sc).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("defined")).with("type", Value::str(d.id.trim_start_matches("schema:"))).with("verified", Value::Bool(true)))
             }
             "focus" => {
@@ -287,7 +287,7 @@ impl WorkspaceTool {
                 let d = self
                     .ws
                     .create_project(NewProject {
-                        actor: &actor,
+                        actor,
                         name,
                         purpose: s(input, "purpose"),
                         design,
@@ -314,7 +314,7 @@ impl WorkspaceTool {
                 let d = self
                     .ws
                     .create_object(NewObject {
-                        actor: &actor,
+                        actor,
                         ty,
                         project_id: proj.as_deref(),
                         fields: input.get("fields").cloned().unwrap_or_else(Value::obj),
@@ -342,7 +342,7 @@ impl WorkspaceTool {
                 let d = self
                     .ws
                     .update_object(
-                        &actor,
+                        actor,
                         s(input, "id"),
                         input.get("fields").unwrap_or(&Value::obj()),
                         input.get("tags").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
@@ -353,11 +353,11 @@ impl WorkspaceTool {
                 Ok(Value::obj().with("outcome", Value::str("updated")).with("id", Value::str(&d.id)).with("version", Value::Num(d.ver as f64)).with("verified", Value::Bool(true)))
             }
             "link" => {
-                self.ws.link(&actor, s(input, "from"), s(input, "relation"), s(input, "to"), &scope).map_err(err)?;
+                self.ws.link(actor, s(input, "from"), s(input, "relation"), s(input, "to"), &scope).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("linked")).with("blocking", Value::Bool(is_blocking(s(input, "relation")))).with("verified", Value::Bool(true)))
             }
             "unlink" => {
-                self.ws.unlink(&actor, s(input, "from"), s(input, "relation"), s(input, "to")).map_err(err)?;
+                self.ws.unlink(actor, s(input, "from"), s(input, "relation"), s(input, "to")).map_err(err)?;
                 Ok(Value::obj().with("outcome", Value::str("unlinked")).with("verified", Value::Bool(true)))
             }
             "relations" | "dependents" => {

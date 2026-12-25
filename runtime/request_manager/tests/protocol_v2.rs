@@ -23,6 +23,7 @@ fn expected_json(i: &Inbound) -> Value {
             .with("approval_id", approval_id.map(|i| Value::Num(i as f64)).unwrap_or(Value::Null))
             .with("text", Value::str(text)),
         Inbound::Shutdown => Value::obj().with("type", Value::str("shutdown")),
+        Inbound::Ping => Value::obj().with("type", Value::str("ping")),
     }
 }
 

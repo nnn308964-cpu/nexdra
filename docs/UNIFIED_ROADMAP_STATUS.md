@@ -146,6 +146,25 @@ Notes that the table cannot carry:
 
 Limits stated plainly: the specification text says 25 categories; its list has 20 (and 500 items), and the file follows the list. "Many MCP servers at once" was tested with three mock servers, not with hundreds. Nothing here was run on a phone or on 32-bit ARM.
 
+## Shared host: one host per state folder (D-194)
+
+| Piece | Implemented | Integrated | Verified |
+|---|---|---|---|
+| Lifecycle manager `protocols/sdk/typescript/nexdra_hostd.ts` (owner process, token, readiness `ping`/`pong`, serialised start, stale-file recovery, routing by request id, attach/replay, idle stop, status/stop) | yes | terminal (`repl.ts`), web (`web.ts`), `nexdra bridge`, SDK `shared: true` | Linux x86-64, real `nexdra-host` and real sockets: 12 tests in `interfaces/cli_typescript/test/hostd.test.ts` plus a manual run through `nexdra bridge` / `nexdra hostd` |
+| Host side: `ping` in protocol v2, `SERVE.LOCK`, journal set-aside (`host/src/journal_open.rs`) | yes | `nexdra-host serve` | Rust tests (`host/tests/journal_open.rs`, protocol golden test); journal fix also confirmed on an Android phone by the person |
+
+The 12 scenarios asked for are covered as follows: web and terminal on one host (test 1), many clients (2), concurrent requests (2), disconnect and reconnect (8), closing a client while the task continues (8, 11), host crash (4, 10), host restart and journal read-back (2), simultaneous starts (3), stale ownership (4, 5), independent state folders (6), unauthorized connections (7), long task outliving its client (8).
+
+**Not done or not verified for the shared host:**
+- Not run on Termux/Android, Windows or macOS. Only Linux x86-64 ran it. The person's phone run confirmed the earlier journal fix, not the owner process. The owner is started with a detached `node` child, which behaves differently on Windows and is unverified there.
+- The terminal does not re-attach by itself to a request it started before a disconnect. The protocol and the owner support it (`hostd_attach`, tested); the terminal and web page do not call it yet.
+- A host reads its environment once, when it starts. A client whose provider/key/config environment differs replaces an idle host, but when the host is busy (another client attached or a request running) it joins it and only gets a notice: its own environment variables do not reach that host until it is stopped.
+- The SDK uses a private host unless `shared: true` is passed (so existing SDK programs and tests keep their behaviour); the terminal and web interface always use the shared one.
+- The "crash during journal writes" case is a SIGKILL of the host while clients are attached, not a fault injected at a chosen byte of a write.
+- The owner is a Node process, so Node is required wherever the shared host runs (it already is for the terminal interface).
+- Approvals asked while no client is attached wait for the host's own approval timeout; nothing re-asks a returning client.
+- Private journals (`requests-PID.journal`) from a crashed second host are not cleaned up.
+
 ## Not done yet (complete list, stated plainly)
 
 Nothing below is hidden behind a "supported" label. If it is on this list, it was not done or not verified.
@@ -160,12 +179,11 @@ Nothing below is hidden behind a "supported" label. If it is on this list, it wa
 7. **Proxy variables** must be named per server in the manifest `env`; there is no global setting.
 8. **Transport.** Only stdio and Streamable HTTP. No legacy SSE transport.
 
-### Bug report: Termux armv8l (32-bit), "hi" fails with "host is not running"
-- **Not reproduced and root cause unknown.** No device, and the 32-bit ARM target could not be downloaded here.
-- What was added: the host's stderr and stop reason are captured and shown, a stale or wrong binary is detected (`CMD-VERSION`), `unknown command` is no longer reported as `CMD-NOTFOUND`, and the bridge restarts the host on a 503.
-- **Found from the device's own error message** ("request journal: Corrupt … sequence goes backwards"): two hosts wrote one journal. Fixed and tested here (D-193); the phone itself has not yet confirmed the fix after the new build. Remaining: the web interface and the terminal still run separate hosts; crashed private journals (`requests-PID.journal`) are not cleaned up.
-- A stale-lock cause was found and fixed in the memory store (reused process numbers; see CHANGELOG). It is NOT confirmed to be the cause on the device. The features store (`capabilities/features/src/store.rs`) still checks only the process number; it fails with a clear message and only for feature operations.
-- Needed from the person: rebuild (`cargo build --release -p nexdra-host`), run again, and send the new error text.
+### Bug report: Termux armv8l (32-bit), "hi" fails with "host is not running" / "runtime ended without sending a result"
+- **Found and fixed from the device's own error text** (the person sent screenshots): the terminal and the web interface each started their own host on one state folder, both wrote `requests.journal`, and the next start refused it ("sequence goes backwards"). The person confirmed on the phone that the fix (set-aside of a damaged journal, `SERVE.LOCK`, host reason shown in the error) works.
+- Along the way: a stale-lock cause (reused process numbers) was fixed in the memory store; an error already in the standard layout is shown once; the host's own failure reason (printed on stdout) now reaches the error message.
+- Still open: the features store (`capabilities/features/src/store.rs`) checks only a process number in its lock file (it fails with a clear message, and only for feature operations).
+- Still true: nothing about 32-bit ARM itself was reproduced here; the build for that target could not be downloaded in the build environment.
 
 ### Never verified on real targets
 - A real model provider end to end (first request to verified result).

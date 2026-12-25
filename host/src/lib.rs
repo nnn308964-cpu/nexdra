@@ -36,6 +36,7 @@ pub mod model_assist;
 pub mod models;
 pub mod permissions_view;
 pub mod persist;
+pub mod policy_ops;
 pub mod preset;
 pub mod profiles;
 pub mod pyfind;

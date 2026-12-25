@@ -11,8 +11,10 @@
 // The client contains no model, tool, memory or permission logic: those live in the host. It relays the person's answers to approval and
 // question requests (`run.approve`, `run.answer`) and never decides one itself.
 
+import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
+import { HostChild } from "./nexdra_hostd.ts";
 
 export const CONTRACT_VERSION = 2;
 
@@ -26,6 +28,11 @@ export type ClientOptions = {
   /** Extra arguments for `nexdra-host serve`. */
   hostArgs?: string[];
   env?: Record<string, string | undefined>;
+  /** Attach to the one host of this state folder (started on first use) instead of starting a private one. Several interfaces can then
+   *  share one host, one journal and the running requests. `NEXDRA_HOSTD=0` forces a private host. */
+  shared?: boolean;
+  /** Names this client in the shared host's status. */
+  clientName?: string;
 };
 
 export type SendOptions = {
@@ -102,6 +109,8 @@ export class NexdraClient {
   private child: ChildProcess | null = null;
   private open = new Map<string, { msgs: Chan<Message>; resolve: (m: Message) => void; reject: (e: Error) => void; result: Message | null }>();
   private seq = 0;
+  /** Makes this client's request ids differ from every other client's, even in the same process and the same millisecond (clients share one host). */
+  private readonly tag = randomBytes(3).toString("hex");
   private dead = true;
   private stderrTail = "";
   /** Why the host is not running (exit code, what it said last); empty while it runs or before the first start. */
@@ -122,7 +131,11 @@ export class NexdraClient {
   async connect(): Promise<void> {
     if (!this.dead) return;
     const bin = this.o.hostPath ?? process.env.NEXDRA_HOST_BIN ?? "nexdra-host";
-    const child = spawn(bin, ["serve", "--state", this.o.stateDir, ...(this.o.hostArgs ?? [])], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(this.o.env ?? {}) } });
+    const child = (
+      this.o.shared && process.env.NEXDRA_HOSTD !== "0"
+        ? new HostChild({ stateDir: this.o.stateDir, hostPath: bin, hostArgs: this.o.hostArgs, env: this.o.env, client: this.o.clientName ?? "sdk" })
+        : spawn(bin, ["serve", "--state", this.o.stateDir, ...(this.o.hostArgs ?? [])], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...(this.o.env ?? {}) } })
+    ) as ChildProcess;
     this.child = child;
     this.dead = false;
     this.stopReason = "";
@@ -187,7 +200,7 @@ export class NexdraClient {
   /** Starts a request with raw `nexdra-host run` arguments. */
   request(args: string[]): Run {
     if (this.dead) throw new NexdraError("not connected: call connect() first");
-    const id = `ureq_${process.pid.toString(36)}_${Date.now().toString(36)}_${(++this.seq).toString(36)}`;
+    const id = `ureq_${process.pid.toString(36)}_${this.tag}_${Date.now().toString(36)}_${(++this.seq).toString(36)}`;
     const msgs = channel<Message>();
     let resolve!: (m: Message) => void;
     let reject!: (e: Error) => void;

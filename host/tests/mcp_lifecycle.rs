@@ -472,7 +472,7 @@ fn a_provider_that_refuses_the_pkce_verifier_signs_nobody_in() {
 fn a_target_can_be_checked_against_the_official_registry_and_the_answer_is_candidates_not_trust() {
     let r = rig("registry", "NEXDRA_LC_TOKEN_12");
     // the registry address comes from the person's own environment; here it is the local stand-in
-    std::env::set_var("NEXDRA_MCP_REGISTRY_URL", &r.url.replace("/mcp", ""));
+    std::env::set_var("NEXDRA_MCP_REGISTRY_URL", r.url.replace("/mcp", ""));
     let hit = r.ctl.discover(&obj(&[("query", s("github")), ("first_wave", Value::Bool(true)), ("registry", Value::Bool(true)), ("limit", Value::Num(1.0))])).unwrap();
     let reg = hit.get("registry").unwrap();
     assert_eq!(flag(reg, "reachable"), Some(true));

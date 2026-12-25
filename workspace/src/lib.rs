@@ -574,7 +574,7 @@ impl Workspace {
     }
 
     fn op_record_id(key: &str) -> String {
-        format!("op:{}", nexdra_memory::util::sha256_hex(key.as_bytes())[..24].to_string())
+        format!("op:{}", &nexdra_memory::util::sha256_hex(key.as_bytes())[..24])
     }
     fn replay(&self, key: Option<&str>) -> Result<Option<Done>, WsError> {
         let Some(k) = key else { return Ok(None) };
@@ -612,6 +612,7 @@ impl Workspace {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // builds one record from its columns
     fn object_record(&self, id: &str, ty: &str, project_id: Option<&str>, fields: &Value, tags: &[String], label: Label, source: &str, actor: &Actor, created: Option<(u64, String)>) -> NewRecord {
         let (cat, cby) = created.unwrap_or((now(), actor.id.clone()));
         NewRecord::new(

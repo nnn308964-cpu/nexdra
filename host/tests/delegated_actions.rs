@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-struct Brain(Box<dyn Fn(&Value) -> Result<ModelReply, ModelError> + Send + Sync>);
+type BrainFn = Box<dyn Fn(&Value) -> Result<ModelReply, ModelError> + Send + Sync>;
+struct Brain(BrainFn);
 impl ModelClient for Brain {
     fn generate(&self, _r: &Value, request: &Value, _c: &Arc<AtomicBool>) -> Result<ModelReply, ModelError> {
         (self.0)(request)
@@ -47,7 +48,7 @@ fn obj(p: &[(&str, Value)]) -> Value {
     o
 }
 fn tool_results(r: &Value) -> Vec<String> {
-    r.get("messages").and_then(|m| m.as_array()).map(|m| m.iter().filter(|x| x.get("role").and_then(|r| r.as_str()) == Some("tool")).map(|x| json::to_string(x)).collect()).unwrap_or_default()
+    r.get("messages").and_then(|m| m.as_array()).map(|m| m.iter().filter(|x| x.get("role").and_then(|r| r.as_str()) == Some("tool")).map(json::to_string).collect()).unwrap_or_default()
 }
 fn is_child(r: &Value) -> bool {
     json::to_string(r).contains("You are a sub-agent")

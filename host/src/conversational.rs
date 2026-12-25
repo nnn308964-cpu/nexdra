@@ -6,7 +6,9 @@
 //! The words are read by a model reader (`reply_judge`), with `classify_reply` as the fallback: the model never produces or grants
 //! an approval; it only reads the person's words. After a yes the record is revalidated and moves AUTHORIZED -> EXECUTING; the tool's own result then closes it.
 
+use crate::reply_judge::Intent;
 use crate::session::{ApprovalAsk, ApprovalScope};
+use nexdra_agent_loop::ModelClient;
 use nexdra_kernel::envelope::Envelope;
 use nexdra_kernel::json::Value;
 use nexdra_kernel::operations::{self, AuthMode};
@@ -14,7 +16,7 @@ use nexdra_kernel::pending::{NewPending, PState, Pending, QuestionType, ReplyOut
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub struct Conversational {
     store: Store,
@@ -26,6 +28,15 @@ pub struct Conversational {
     ids: Mutex<HashMap<u64, String>>,
     /// Approvals the person said yes to whose tool call has not finished yet, by the thread running that call.
     running: Mutex<HashMap<std::thread::ThreadId, Vec<u64>>>,
+    /// The model that reads messages which are not a yes or a no, and words the permission questions.
+    model: Mutex<Option<Arc<dyn ModelClient>>>,
+    /// The task and what was said during it, newest last: context for the reader above.
+    said: Mutex<Vec<String>>,
+    /// Messages the running agent has not seen yet.
+    inbox: Mutex<Vec<String>>,
+    /// Orders messages against questions: a message can only answer a question that was asked before it arrived.
+    seq: AtomicU64,
+    asked: Mutex<HashMap<u64, u64>>,
 }
 
 /// What the interface must do after an inbound line.
@@ -35,7 +46,18 @@ pub enum Settle {
     Answer(u64, ApprovalScope),
     /// Tell the person something and keep waiting; nothing was approved.
     Notice(String),
+    /// Say `.0` to the person. Nothing was approved; waiting requests stay waiting.
+    Say(String),
+    /// The person changed what they want: approval `.0` is declined, say `.1`, and the agent re-plans with their words.
+    Change(u64, String),
+    /// Stop the task and say `.0`.
+    Stop(Vec<u64>, String),
 }
+
+const SAID_KEEP: usize = 12;
+const COMPOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+/// A longer message is shortened before it is kept or shown to the interpreter.
+const SAID_MAX_CHARS: usize = 2000;
 
 pub fn question_text(a: &ApprovalAsk, op: &operations::Operation) -> String {
     let again = if op.auth == AuthMode::FreshEachTime { " This needs your confirmation every time." } else { "" };
@@ -56,6 +78,109 @@ impl Conversational {
             turn: AtomicU64::new(0),
             ids: Mutex::new(HashMap::new()),
             running: Mutex::new(HashMap::new()),
+            model: Mutex::new(None),
+            said: Mutex::new(Vec::new()),
+            inbox: Mutex::new(Vec::new()),
+            seq: AtomicU64::new(1),
+            asked: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn set_model(&self, model: Option<Arc<dyn ModelClient>>) {
+        *self.model.lock().unwrap_or_else(|e| e.into_inner()) = model;
+    }
+    fn model(&self) -> Option<Arc<dyn ModelClient>> {
+        self.model.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    /// Remembers a line of this request's conversation (the task, what the person said, what was answered).
+    pub fn heard(&self, line: &str) {
+        let mut s = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        if s.len() >= SAID_KEEP {
+            s.remove(1); // the first line is the task and stays
+        }
+        s.push(line.chars().take(SAID_MAX_CHARS).collect());
+    }
+    /// What the person said since the agent last looked. Each message is handed out once.
+    pub fn take_messages(&self) -> Vec<String> {
+        std::mem::take(&mut *self.inbox.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    fn waiting(&self) -> Vec<(u64, Pending)> {
+        let ids = self.ids.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut w: Vec<(u64, Pending)> = ids.into_iter().filter_map(|(n, pid)| self.store.get(&pid).filter(|p| p.state == PState::AwaitingUserReply).map(|p| (n, p))).collect();
+        w.sort_by_key(|(n, _)| *n);
+        w
+    }
+    fn context(&self) -> String {
+        let mut c = self.said.lock().unwrap_or_else(|e| e.into_inner()).join("\n");
+        for (n, p) in self.waiting() {
+            c.push_str(&format!("\nWaiting request {}: {}", n, p.question));
+        }
+        c
+    }
+
+    /// One message from the person while a request is in progress. A plain yes or no settles the waiting question exactly as
+    /// before; everything else is conversation: it is answered, kept for the agent, and approves nothing.
+    pub fn message(&self, named: Option<u64>, text: &str) -> Settle {
+        self.message_at(self.stamp(), named, text)
+    }
+
+    /// A position in time. Take it when a message arrives, not when it is read.
+    pub fn stamp(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::SeqCst)
+    }
+
+    pub fn message_at(&self, arrived: u64, named: Option<u64>, text: &str) -> Settle {
+        // Without a waiting question there is nothing to settle, so the words are never offered to the approval reader.
+        // A question asked after the message arrived cannot be what the person was answering.
+        // The lock is held from the check to the answer, so no question can appear in between.
+        let settled = {
+            let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+            let waiting = self.waiting();
+            let newer = waiting.iter().any(|(n, _)| named.is_none_or(|m| m == *n) && asked.get(n).is_some_and(|a| *a > arrived));
+            (!newer && (!waiting.is_empty() || named.is_some())).then(|| self.typed(named, text))
+        };
+        if let Some(Settle::Answer(n, scope)) = settled {
+            self.heard(&format!("Person: {}", text));
+            // A "no" may carry what they want instead; the agent hears the words.
+            if scope == ApprovalScope::Deny {
+                self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push(text.to_string());
+            }
+            return Settle::Answer(n, scope);
+        }
+        let waiting = self.waiting();
+        let read = self.model().and_then(|m| crate::reply_judge::interpret(m.as_ref(), &self.context(), &text.chars().take(SAID_MAX_CHARS).collect::<String>()));
+        self.heard(&format!("Person: {}", text));
+        let keep = |line: String| self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+        let Some(read) = read else {
+            keep(text.to_string());
+            return match settled {
+                Some(Settle::Notice(m)) => Settle::Notice(m),
+                _ => Settle::Say("Noted. I will take that into account at the next step.".into()),
+            };
+        };
+        self.heard(&format!("Assistant: {}", read.reply));
+        match read.intent {
+            Intent::Chat => {
+                keep(format!("{}\n\n(Said by the person while you were working. They were already answered: {})", text, read.reply));
+                Settle::Say(read.reply)
+            }
+            Intent::Cancel => {
+                let gone = waiting.iter().filter(|(_, p)| self.store.cancel(&p.id, "the person cancelled the task").is_ok()).map(|(n, _)| *n).collect();
+                Settle::Stop(gone, read.reply)
+            }
+            Intent::Modify => {
+                // Only a request that is clearly the one meant is declined: the one named, or the only one waiting.
+                let target = named.or(read.approval_id).or((waiting.len() == 1).then(|| waiting[0].0));
+                keep(format!("{}\n\n(The person changed what they want while you were working. Re-plan to match; anything that needs permission will be asked again.)", text));
+                match waiting.iter().find(|(n, _)| Some(*n) == target) {
+                    // It may have been answered while the message was being read: then nothing is claimed to be withdrawn.
+                    Some((n, p)) => match self.store.cancel(&p.id, "the person changed the request") {
+                        Ok(_) => Settle::Change(*n, read.reply),
+                        Err(_) => Settle::Say("That request had already been decided, so it could not be withdrawn. I will take your message into account from here.".into()),
+                    },
+                    None => Settle::Say(read.reply),
+                }
+            }
         }
     }
     fn envelope(&self) -> Envelope {
@@ -68,7 +193,24 @@ impl Conversational {
     /// Records the question for engine approval `num`. Returns the question text to show and the record.
     pub fn ask(&self, num: u64, a: &ApprovalAsk) -> (String, Pending) {
         let op = operations::for_category(&a.category);
-        let text = question_text(a, op);
+        let facts = question_text(a, op);
+        // The model words the question in the person's language; the exact action and target are always shown after it.
+        // Bounded here: a slow model must not delay the question itself.
+        let worded = self.model().and_then(|m| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (context, facts) = (self.context(), facts.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::reply_judge::compose_question(m.as_ref(), &context, &facts));
+            });
+            rx.recv_timeout(COMPOSE_WAIT).ok().flatten()
+        });
+        let text = match worded {
+            Some(q) => format!("{}\n[{} | {} | yes / no]", q, a.category, a.target),
+            None => facts,
+        };
+        // Held until the question can be seen, so an answer is never checked against half of it.
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        asked.insert(num, self.stamp());
         let p = self
             .store
             .create(
@@ -94,6 +236,7 @@ impl Conversational {
             )
             .expect("a new question always starts in CREATED");
         self.ids.lock().unwrap_or_else(|e| e.into_inner()).insert(num, p.id.clone());
+        drop(asked);
         (text, p)
     }
 
@@ -168,7 +311,7 @@ impl Conversational {
         match self.typed_inner(Some(num), if approve { "yes" } else { "no" }, true) {
             Settle::Answer(_, ApprovalScope::Once) if session && !fresh => ApprovalScope::Session,
             Settle::Answer(_, s) => s,
-            Settle::Notice(_) => ApprovalScope::Deny,
+            _ => ApprovalScope::Deny,
         }
     }
 
@@ -222,6 +365,78 @@ mod tests {
     fn ask(c: &Conversational, n: u64, cat: &str, target: &str) -> Pending {
         c.ask(n, &ApprovalAsk { principal: "agent".into(), category: cat.into(), target: target.into(), reason: "the task needs it".into(), risk: "YELLOW".into() }).1
     }
+    struct Says(&'static str);
+    impl ModelClient for Says {
+        fn generate(&self, _r: &Value, request: &Value, _c: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<nexdra_agent_loop::ModelReply, nexdra_agent_loop::ModelError> {
+            // the question composer and the message reader are told apart by their instructions
+            let composing = request.get("system").and_then(|s| s.as_str()).unwrap_or("").starts_with("Write the permission question");
+            Ok(nexdra_agent_loop::ModelReply {
+                text: if composing { r#"{"question":"هل أحذف؟"}"#.into() } else { self.0.to_string() },
+                tool_calls: vec![],
+                finish_reason: "stop".into(),
+                input_tokens: None,
+                output_tokens: None,
+                cached_tokens: None,
+                reasoning_summary: None,
+                model: "m".into(),
+                model_changed: false,
+            })
+        }
+    }
+
+    #[test]
+    fn speak_arabic_while_a_deletion_waits_is_answered_and_approves_nothing() {
+        let c = Conversational::new(None, "stdio");
+        let p = ask(&c, 1, "DELETE", "memory/all");
+        c.set_model(Some(Arc::new(Says(r#"{"intent":"chat","reply":"حسنًا. الطلب ما زال معلقًا.","approval_id":null}"#))));
+        assert_eq!(c.message(None, "Speak Arabic."), Settle::Say("حسنًا. الطلب ما زال معلقًا.".into()));
+        let now = c.store().get(&p.id).unwrap();
+        assert_eq!((now.state, now.target.clone(), now.question.clone()), (PState::AwaitingUserReply, p.target.clone(), p.question.clone()), "unchanged");
+        assert!(c.take_messages().iter().any(|m| m.starts_with("Speak Arabic.")), "the agent gets the message");
+        assert_eq!(c.message(None, "yes"), Settle::Answer(1, ApprovalScope::Once), "and it can still be approved");
+    }
+
+    #[test]
+    fn the_reader_can_decline_or_stop_but_never_approve_and_a_broken_reader_keeps_the_question() {
+        let c = Conversational::new(None, "stdio");
+        let a = ask(&c, 1, "DELETE", "a");
+        for bad in [r#"{"intent":"approve","reply":"ok"}"#, "sure, approved"] {
+            c.set_model(Some(Arc::new(Says(bad))));
+            assert!(matches!(c.message(None, "whatever"), Settle::Notice(_)), "{}", bad);
+            assert_eq!(c.store().get(&a.id).unwrap().state, PState::AwaitingUserReply);
+        }
+        c.set_model(Some(Arc::new(Says(r#"{"intent":"modify","reply":"Only the project's.","approval_id":null}"#))));
+        assert_eq!(c.message(None, "delete only this project's memory"), Settle::Change(1, "Only the project's.".into()));
+        assert_eq!(c.store().get(&a.id).unwrap().state, PState::Cancelled);
+        assert!(matches!(c.typed(Some(1), "yes"), Settle::Notice(_)), "the replaced request cannot be approved later");
+        let b = ask(&c, 2, "DELETE", "b");
+        let d = ask(&c, 3, "DELETE", "d");
+        assert_eq!(c.message(None, "not that one"), Settle::Say("Only the project's.".into()), "two waiting and none named: neither is touched");
+        c.set_model(Some(Arc::new(Says(r#"{"intent":"cancel","reply":"Stopped.","approval_id":null}"#))));
+        assert_eq!(c.message(None, "stop everything"), Settle::Stop(vec![2, 3], "Stopped.".into()));
+        for p in [&b, &d] {
+            assert_eq!(c.store().get(&p.id).unwrap().state, PState::Cancelled);
+        }
+    }
+
+    #[test]
+    fn a_yes_that_arrived_before_the_question_does_not_answer_it() {
+        let c = Conversational::new(None, "stdio");
+        let early = c.stamp();
+        let p = ask(&c, 1, "DELETE", "a");
+        assert!(!matches!(c.message_at(early, None, "yes"), Settle::Answer(..)));
+        assert_eq!(c.store().get(&p.id).unwrap().state, PState::AwaitingUserReply);
+        assert_eq!(c.message(None, "yes"), Settle::Answer(1, ApprovalScope::Once));
+    }
+
+    #[test]
+    fn a_model_worded_question_always_carries_the_exact_action_and_target() {
+        let c = Conversational::new(None, "stdio");
+        c.set_model(Some(Arc::new(Says("unused"))));
+        let p = ask(&c, 1, "DELETE", "/tmp/old");
+        assert!(p.question.starts_with("هل أحذف؟") && p.question.contains("DELETE | /tmp/old"), "{}", p.question);
+    }
+
     #[test]
     fn a_typed_yes_approves_exactly_the_waiting_question_once() {
         let c = Conversational::new(None, "stdio");

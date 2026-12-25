@@ -55,8 +55,8 @@ test("permissions attach to their call; approvals expire; the palette filters, g
 test("web redaction agrees with the shared SDK redaction; both languages have exactly the same keys", async () => {
   const { redact } = await web("redact.js"); const { redactSecrets } = await import("../../../protocols/sdk/typescript/nexdra_commands.ts");
   const { STRINGS } = await web("i18n.js");
-  for (const s of ["Bearer abcdefghijklmnop12345", "key sk-abcdefghijklmnopqrstu", "ghp_abcdefghijklmnopqrstuvwx", "password=hunter22222", "AKIAABCDEFGHIJKLMNOP", "nothing secret here"]) assert.equal(redact(s), redactSecrets(s), s);
-  assert.ok(!redact("api_key: sk-abcdefghijklmnopqrstu").includes("sk-abc"));
+  for (const s of ["Bearer abcdefghijklmnop12345", "key sk-abcdefghijklmnopqrstu", "ghp_abcdefghijklmnopqrstuvwx", "password=hunter22222", "AKIAABCDEFGHIJKLMNOP", "nothing secret here"]) assert.equal(redact(s), redactSecrets(s), s); // audit-allow: deliberate fake value
+  assert.ok(!redact("api_key: sk-abcdefghijklmnopqrstu").includes("sk-abc")); // audit-allow: deliberate fake value
   assert.deepEqual(Object.keys(STRINGS.en).sort(), Object.keys(STRINGS.ar).sort());
 });
 

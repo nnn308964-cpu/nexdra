@@ -46,12 +46,18 @@ export class Workspace {
   private cache = new RowCache();
   private buf: string[] = []; // input as grapheme clusters
   private busy = false;
+  /** Sends the person's words to the running request, when there is one. */
+  private say: ((text: string) => void) | null = null;
+  private talking = false;
+  private approvalId: number | undefined;
+  private closedApprovals = new Set<number>(); // ids the host settled or withdrew
+  private approvalCard: Workspace["view"]["overlay"];
   private seq = 0;
   private lastMax = 0;
   private histIdx = -1;
   private draft = "";
   private interrupts = 0;
-  private approval: ((v: boolean | "session") => void) | null = null;
+  private approval: ((v: boolean | "session" | "gone") => void) | null = null;
   /** A pending question from the agent (ask_user). Answered with digits (options) or typed text; Esc means "no answer". */
   /** The conversation list (home/inbox): type to filter, Up/Down choose, Enter opens, Esc closes. Data comes from the host only. */
   private inbox: { items: HostLine[]; filter: string[]; sel: number } | null = null;
@@ -338,8 +344,14 @@ export class Workspace {
   /** Handles decoded keys. Exposed for tests. */
   async keys(keys: Key[]): Promise<void> {
     for (const k of keys) {
-      if (this.approval) {
+      if (this.approval && !this.talking) {
         this.approvalKey(k);
+        continue;
+      }
+      if (this.talking && k.name === "escape") {
+        this.talking = false;
+        this.view.overlay = this.approvalCard;
+        this.requestDraw();
         continue;
       }
       if (this.qstate) {
@@ -516,6 +528,19 @@ export class Workspace {
   private async submit(): Promise<void> {
     const text = this.view.input.trim();
     if (!text) return;
+    if (this.busy && this.say && !text.startsWith("/") && !text.startsWith("!")) {
+      // A message to the running request: the host reads it, answers it, and nothing is approved unless it is a plain yes.
+      this.buf = [];
+      this.syncInput(0);
+      this.add("user", text);
+      this.say(text);
+      if (this.talking) {
+        this.talking = false;
+        if (this.approval) this.view.overlay = this.approvalCard;
+      }
+      this.requestDraw();
+      return;
+    }
     if (this.busy) {
       // The runtime runs one request at a time and nothing is queued: say so instead of pretending.
       this.system("A request is still running. Wait for it, or press Ctrl-C to cancel it. Nothing is queued.", "warn");
@@ -683,6 +708,7 @@ export class Workspace {
           requestId: mon.newRequestId(),
           serve: this.d.serve?.(this.s),
           onLine: (l) => this.onLine(l),
+          onSay: (say) => (this.say = say),
         });
       if (planPreviewEnabled(this.io.env)) this.system(capabilityPlanText(this.s, this.d, prompt).text);
       const compacted = await compactNow(compactTarget(this.s), asyncCall(this.d), false);
@@ -720,6 +746,10 @@ export class Workspace {
       if (this.current && this.current.status === "streaming") this.current.status = "failed";
       this.current = null;
       this.busy = false;
+      this.say = null;
+      this.closedApprovals.clear(); // ids start again with every request
+      this.talking = false;
+      this.approval = null;
       this.view.generating = false;
       this.s.onBusy?.(false);
       this.updateSuggestions();
@@ -745,6 +775,26 @@ export class Workspace {
         this.system("The provider restarted its answer; the text above was replaced.", "info");
         this.current = null;
         break;
+      case "approval_notice":
+        if (line.kind === "reply") {
+          this.add("assistant", str(line.message));
+          this.current = null;
+        } else this.system(str(line.message), "warn");
+        break;
+      case "approval_settled":
+      case "approval_withdrawn":
+      case "approval_expired": {
+        const id = Number(line.id);
+        this.closedApprovals.add(id);
+        if (this.approval && this.approvalId !== id) break; // another request's card stays
+        const open = this.approval;
+        this.approval = null;
+        this.talking = false;
+        this.view.overlay = undefined;
+        this.system(line.type !== "approval_settled" ? "That permission request is closed; nothing was approved by it." : line.approved ? "Approved once." : "Declined.");
+        open?.("gone");
+        break;
+      }
       case "notice":
         this.system(str(line.text));
         break;
@@ -938,8 +988,10 @@ export class Workspace {
   }
 
   // ---- permission requests -------------------------------------------------------------------------------------
-  private askApproval(line: HostLine): Promise<boolean | "session"> {
+  private askApproval(line: HostLine): Promise<boolean | "session" | "gone"> {
     const offerSession = str(line.reason).includes("not in this session's permissions");
+    this.approvalId = typeof line.id === "number" ? line.id : undefined;
+    if (this.approvalId !== undefined && this.closedApprovals.has(this.approvalId)) return Promise.resolve("gone");
     const lines = [
       `Permission: ${str(line.category)}`,
       `Requested by: ${str(line.principal)}`,
@@ -948,8 +1000,10 @@ export class Workspace {
       ...(line.risk ? [`Risk: ${str(line.risk)}`] : []),
       "",
       `[A] Allow once   ${offerSession ? "[S] Allow for this session   " : ""}[D] Deny   (Esc also denies)`,
+      ...(this.say ? ["[T] Type a message instead (the request stays open)"] : []),
     ];
-    this.view.overlay = { title: "PERMISSION REQUIRED", lines, style: "warn" };
+    this.approvalCard = { title: "PERMISSION REQUIRED", lines, style: "warn" };
+    this.view.overlay = this.approvalCard;
     this.view.scroll = 0;
     this.requestDraw();
     return new Promise((resolve) => {
@@ -962,7 +1016,12 @@ export class Workspace {
 
   private approvalKey(k: Key): void {
     const c = (k.text ?? "").toLowerCase();
-    if (k.name === "char" && c === "a") this.answer(true);
+    if (k.name === "char" && c === "t" && this.say) {
+      this.talking = true;
+      this.view.overlay = undefined;
+      this.system("Type your message and press Enter. The permission request stays open. Esc returns to it.");
+      this.requestDraw();
+    } else if (k.name === "char" && c === "a") this.answer(true);
     else if (k.name === "char" && c === "s") this.answer("session");
     else if ((k.name === "char" && c === "d") || k.name === "escape" || k.name === "ctrl-c" || k.name === "enter" || k.name === "ctrl-d") this.answer(false);
     // any other key is ignored: a stray key is never an approval

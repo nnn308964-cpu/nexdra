@@ -12,7 +12,7 @@ export type SessionParams = {
   json: boolean;
   yes: boolean;
   /** Asks the person to approve a request; must resolve false when there is nobody to ask. */
-  ask: (line: HostLine) => Promise<boolean | "session">;
+  ask: (line: HostLine) => Promise<boolean | "session" | "gone">;
   /** Answers a question the model asked with ask_user; resolves to the chosen/typed answers, or [] for none. Absent: nobody is asked. */
   question?: (line: HostLine) => Promise<string[]>;
   /** Chat approval: shows the question as a chat message and resolves to the words the person types ("" for nothing). When set and the
@@ -30,6 +30,8 @@ export type SessionParams = {
   /** Called with every parsed host line before it is handled (not in --json mode). The full-screen workspace uses it to
    * build structured messages; the classic output below is unchanged. Throwing from it is ignored. */
   onLine?: (line: HostLine) => void;
+  /** Given a way to send the person's words to the running request. When set, host lines keep being read while `ask` waits. */
+  onSay?: (say: (text: string) => void) => void;
 };
 
 /** `network show` reply -> seconds, or undefined when it cannot be read (the indicator then stays off). */
@@ -105,6 +107,8 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
     link.cancel();
   };
   process.on("SIGINT", onSigint);
+  p.onSay?.((text) => link.reply(text));
+  let asking: Promise<void> = Promise.resolve(); // one permission card at a time; a second request waits for the first
 
   try {
     for await (const raw of rl) {
@@ -163,22 +167,28 @@ export async function runSession(p: SessionParams): Promise<SessionOutcome> {
             lastData = Date.now();
             break;
           }
-          let answer: boolean | "session";
-          paused = true;
-          mon?.approvalAsked(rid, line);
-          showChanges();
-          if (p.yes) answer = true;
-          else {
-            if (!p.json) p.stderr.write(renderApproval(line) + "\n");
-            answer = await p.ask(line);
-          }
-          paused = false;
-          lastData = Date.now();
-          const ok = answer !== false;
-          mon?.approvalAnswered(rid, line, ok);
-          showChanges();
-          link.approval(Number(line.id), ok, answer === "session");
-          if (!p.json) p.stderr.write(answer === "session" ? "  -> approved for this session\n" : ok ? "  -> approved\n" : "  -> declined\n");
+          const settle = async () => {
+              let answer: boolean | "session" | "gone";
+              paused = true;
+              mon?.approvalAsked(rid, line);
+              showChanges();
+              if (p.yes) answer = true;
+              else {
+                if (!p.json) p.stderr.write(renderApproval(line) + "\n");
+                answer = await p.ask(line);
+              }
+              paused = false;
+              lastData = Date.now();
+              const ok = answer !== false;
+              mon?.approvalAnswered(rid, line, ok);
+              showChanges();
+              if (answer === "gone") return; // settled or withdrawn by what the person typed: nothing left to send
+              link.approval(Number(line.id), ok, answer === "session");
+              if (!p.json) p.stderr.write(answer === "session" ? "  -> approved for this session\n" : ok ? "  -> approved\n" : "  -> declined\n");
+          };
+          // With a way to talk (onSay) the host's lines must keep arriving while the person decides.
+          if (p.onSay) asking = asking.then(settle).catch(() => {});
+          else await settle();
           break;
         }
         case "approval_notice": {

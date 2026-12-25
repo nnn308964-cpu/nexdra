@@ -136,7 +136,7 @@ impl ExternalTool {
     fn verdict(&self, input: &Value, ctx: &ExecContext, consume: bool) -> Verdict {
         match &self.gov {
             None => Verdict::NoRule,
-            Some(g) => g.gov.policy.evaluate(&self.module_id, self.remote_name(), &g.schema_hash, &g.effect_hint, input, &g.gov.context(&ctx.principal.id()), now_secs(), consume),
+            Some(g) => g.gov.policy.evaluate(&self.module_id, self.remote_name(), &g.schema_hash, &g.effect_hint, input, &g.gov.context(ctx.principal.id()), now_secs(), consume),
         }
     }
 }
@@ -201,8 +201,7 @@ impl Tool for ExternalTool {
             Verdict::Deny { reason, .. } => return Err(ToolError::Failed(format!("not allowed: {}", reason))),
             Verdict::Allow { rule } => {
                 if let Some(g) = &self.gov {
-                    let _ =
-                        nexdra_kernel::acs::audit(&g.gov.audit_dir, "mcp.tool_call_allowed", &format!("{}::{}", self.module_id, self.remote_name()), &format!("rule {}", rule), &ctx.principal.id());
+                    let _ = nexdra_kernel::acs::audit(&g.gov.audit_dir, "mcp.tool_call_allowed", &format!("{}::{}", self.module_id, self.remote_name()), &format!("rule {}", rule), ctx.principal.id());
                 }
             }
             Verdict::Ask { .. } | Verdict::NoRule => {}

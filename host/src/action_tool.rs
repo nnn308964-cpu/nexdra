@@ -86,6 +86,9 @@ fn reply(status: &str, message: &str) -> Value {
     Value::obj().with("status", Value::str(status)).with("message", Value::str(message))
 }
 
+/// Longest parameter text put in front of the person.
+const MAX_SHOWN_PARAMS: usize = 1500;
+
 pub struct PrepareActionTool {
     spec: ToolSpec,
     engine: Arc<PermissionEngine>,
@@ -161,9 +164,14 @@ impl Tool for PrepareActionTool {
         if let Some(why) = self.exec.upgrade().and_then(|e| would_be_refused(&self.engine, &e, &ctx.principal, id, &params)) {
             return Ok(reply("not_available", &format!("Not asked: {}. Nothing was prepared or changed.", why)));
         }
-        let shown: String = nexdra_kernel::json::to_string(&params).chars().take(300).collect();
+        // The person sees everything they are approving, or is not asked: a cut-off list could hide what matters.
+        let shown = nexdra_kernel::json::to_string(&params);
+        if shown.chars().count() > MAX_SHOWN_PARAMS {
+            return Ok(reply("not_available", "Not asked: the parameters are too long to show in full. Nothing was prepared or changed."));
+        }
         let target = format!("{} ({}) with {}", op.title, op.id, shown);
-        let why = format!("the agent asks to run {} (the agent says: {})", op.id, input.get("reason").and_then(|v| v.as_str()).unwrap_or("").chars().take(200).collect::<String>());
+        let mark = if op.auth == AuthMode::FreshEachTime { crate::session::ASK_EVERY_TIME } else { "" };
+        let why = format!("{}the agent asks to run {} (the agent says: {})", mark, op.id, input.get("reason").and_then(|v| v.as_str()).unwrap_or("").chars().take(200).collect::<String>());
         let risk = match op.risk {
             "RED" => Risk::Red,
             "GREEN" => Risk::Green,

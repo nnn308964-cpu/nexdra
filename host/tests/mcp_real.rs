@@ -54,7 +54,7 @@ fn a_real_mcp_server_is_discovered_listed_in_full_called_stopped_killed_and_rest
     let ctl = McpControl::new(gov.clone(), &cfg, &repo(), &nexdra_kernel::pyfind::find_python(None));
     let ext = std::fs::canonicalize(cfg.join("extensions")).unwrap();
     ctl.attach(mgr.clone(), Principal::root("host", &[Category::Execute, Category::Read], &[repo(), ext, work.clone()], &[]).unwrap());
-    let agent = Principal::root("agent", &[Category::Read, Category::Network, Category::ExternalSideEffect], &[work.clone()], &[]).unwrap();
+    let agent = Principal::root("agent", &[Category::Read, Category::Network, Category::ExternalSideEffect], std::slice::from_ref(&work), &[]).unwrap();
 
     // Discovery and install from the catalogue entry (a real npm package), then a real start.
     let found = ctl.discover(&obj(&[("query", s("filesystem")), ("first_wave", Value::Bool(true))])).unwrap();

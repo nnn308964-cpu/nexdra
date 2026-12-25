@@ -7,5 +7,7 @@ pub mod loop_guard;
 pub mod model;
 pub mod ranker;
 
-pub use agent::{complete_final, failure_offer, render_plan, Agent, AgentConfig, AgentRun, CheckpointSink, ContextObserver, ContextStep, Outcome, PlanSink, StepRecord, TokenObserver, PLAN_TOOL};
+pub use agent::{
+    complete_final, failure_offer, render_plan, Agent, AgentConfig, AgentRun, CheckpointSink, ContextObserver, ContextStep, Inbox, Outcome, PlanSink, StepRecord, TokenObserver, PLAN_TOOL,
+};
 pub use model::{Delta, DeltaSink, ModelClient, ModelError, ModelReply, ModuleModelClient, NetworkTuning, ToolCallRequest};

@@ -25,3 +25,11 @@ Tested: `interfaces/cli_typescript/test/sdk.test.ts` drives the real host with a
 conversation, and checks a failing request and a closed connection.
 
 **Also built:** a WebSocket at `/v1/ws` (subprotocol `nexdra.v2, bearer.TOKEN`; JSON text frames: `request`, `subscribe` with `after`, `approval`, `answer`, `cancel`; server frames `accepted`, `msg` with `seq`, `end`, `error`) and a Rust client (`protocols/sdk/rust`, crate `nexdra-client`). **Not built (said plainly):** an in-process transport; TLS and any use of the bridge beyond this machine; a Rust client (the project has no external dependencies, so a standalone client would need its own JSON reader; the practical route is a small crate over the kernel's JSON); the friendly event names of the proposal (`task.created`, `step.started`, ...) as a separate layer (the host's own events are the vocabulary, see the contract); a reusable UI component library (only the reference page and the `/web` interface exist). Replay holds the last 2,000 messages of a request for ten minutes after it ends, in memory: a restarted bridge forgets them (the saved session remains available through `nexdra inspect`).
+
+## Sharing one host between interfaces
+
+By default `new NexdraClient({ stateDir })` starts its own `nexdra-host serve`. Pass `shared: true` (and optionally `clientName`) to attach to the one host of that
+state folder instead, starting it on first use. Several interfaces (terminal, web bridge, your program) then share one host, one journal and the running requests;
+a client that disconnects does not stop its requests. The terminal and the web interface always use the shared host. `nexdra hostd status` shows who is attached;
+`nexdra hostd stop` stops the host. Clients of one state folder must use the same host options (for example `--config`); a different set is refused with a clear message.
+Set `NEXDRA_HOSTD=0` to force a private host (diagnostics only).

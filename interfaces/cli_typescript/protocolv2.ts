@@ -7,6 +7,7 @@ export type Inbound =
   | { type: "cancel"; target_id: string }
   | { type: "approval"; request_id: string; approval_id: number; approve: boolean; session: boolean }
   | { type: "question"; request_id: string; question_id: number; answers: string[] }
+  | { type: "ping" }
   | { type: "shutdown" };
 
 export const MAX_LINE = 1 << 20;
@@ -58,6 +59,8 @@ export function parseInbound(line: string): Inbound {
       }
       return { type: "question", request_id: v.request_id, question_id: v.id, answers: v.answers as string[] };
     }
+    case "ping":
+      return { type: "ping" };
     case "shutdown":
       return { type: "shutdown" };
     default:

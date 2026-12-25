@@ -268,3 +268,51 @@ fn a_question_is_routed_to_its_request_and_a_notification_carries_the_request_id
     let all = h.finish().iter().map(json::to_string).collect::<Vec<_>>().join("\n");
     assert!(all.contains("postgres") && !all.contains("mysql"), "only the matching answer reaches the model");
 }
+
+/// The incident: a deletion waits for approval and the person asks for another language. The message is answered, the
+/// request stays waiting and unchanged, nothing runs, and it can still be approved afterwards.
+#[test]
+fn a_language_request_during_an_approval_is_answered_and_the_approval_stays_open() {
+    // The scripted provider answers calls in order: agent, question wording, answer reader, message reader, answer reader, agent.
+    let script = r#"[
+      {"tool_calls":[{"id":"t1","name":"shell","arguments":{"command":"python3 -c \"open('made.txt','w').write('x')\""}}],"finish_reason":"tool_calls"},
+      {"text":"{\"question\":\"Run this command?\"}","finish_reason":"stop"},
+      {"text":"UNCLEAR","finish_reason":"stop"},
+      {"text":"{\"intent\":\"chat\",\"reply\":\"حسنًا، الطلب ما زال ينتظر موافقتك.\",\"approval_id\":null}","finish_reason":"stop"},
+      {"text":"YES","finish_reason":"stop"},
+      {"text":"finished","finish_reason":"stop"}
+    ]"#;
+    let mut h = Serve::start("speak", script, &["--approval-timeout", "60"]);
+    h.request("ureq_0001", "tidy up");
+    let ask = h.until("approval_request", Some("ureq_0001"));
+    assert!(s(&ask, "question").starts_with("Run this command?"), "{}", s(&ask, "question"));
+    h.send(r#"{"v":2,"type":"approval_reply","request_id":"ureq_0001","text":"Speak Arabic."}"#);
+    let said = h.until("approval_notice", Some("ureq_0001"));
+    assert_eq!(s(&said, "kind"), "reply");
+    assert!(s(&said, "message").contains("حسنًا"));
+    assert!(!h.ws.join("made.txt").exists(), "a conversation never approves");
+    h.send(r#"{"v":2,"type":"approval_reply","request_id":"ureq_0001","text":"yes"}"#);
+    h.until("request_done", Some("ureq_0001"));
+    let ws = h.ws.clone();
+    h.finish();
+    assert!(ws.join("made.txt").exists(), "the same request was still approvable");
+}
+
+/// A restriction is never lifted by a session delegation: the person is asked, whatever was delegated.
+#[test]
+fn delegated_writes_do_not_answer_for_lifting_a_restriction() {
+    let script = r#"[
+      {"tool_calls":[{"id":"t1","name":"prepare_action","arguments":{"operation":"policy.lift","params":{"restriction":"chat-1","path":"/tmp/x"},"reason":"unlock"}}],"finish_reason":"tool_calls"},
+      {"text":"{}","finish_reason":"stop"},
+      {"text":"finished","finish_reason":"stop"}
+    ]"#;
+    let mut h = Serve::start("lift-delegated", script, &["--approval-timeout", "60"]);
+    let mut args = h.args("unlock it");
+    args.insert_str(args.len() - 1, r#","--delegate","READ,WRITE""#);
+    h.send(&format!(r#"{{"v":2,"type":"request","id":"ureq_0001","args":{}}}"#, args));
+    let ask = h.until("approval_request", Some("ureq_0001"));
+    assert!(s(&ask, "reason").starts_with("[asks every time] "), "{}", s(&ask, "reason"));
+    h.send(r#"{"v":2,"type":"approval_response","request_id":"ureq_0001","id":1,"approve":false}"#);
+    h.until("request_done", Some("ureq_0001"));
+    h.finish();
+}

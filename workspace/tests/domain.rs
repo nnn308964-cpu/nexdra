@@ -194,7 +194,7 @@ fn a_project_scope_never_reveals_or_links_another_project() {
     let seen: Vec<_> = w.list(&Filter { ty: Some("note".into()), ..Default::default() }, &sa, None, 100).unwrap().iter().map(|o| o.id.clone()).collect();
     assert_eq!(seen, vec![na.clone()], "two notes with the same title: only this project's appears");
     assert!(matches!(w.link(&user(), &na, "related_to", &nb, &sa), Err(WsError::OutOfScope(_))));
-    assert!(matches!(w.link(&user(), &na, "related_to", &nb, &Scope::Workspace), Ok(_)), "an explicit workspace-wide request may connect them");
+    assert!(w.link(&user(), &na, "related_to", &nb, &Scope::Workspace).is_ok(), "an explicit workspace-wide request may connect them");
     assert!(w.relations(&na, &sa).unwrap().is_empty(), "the project view does not show the edge leading to another project");
     assert_eq!(w.relations(&na, &Scope::Workspace).unwrap().len(), 1);
 }

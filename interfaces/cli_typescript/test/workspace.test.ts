@@ -820,3 +820,35 @@ test("!!text in the workspace is an ordinary message to the agent, without the f
   assert.ok(t.sessions[0].hostArgs.join(" ").includes("!hello there"));
   assert.equal(await stop(t), 0);
 });
+
+test("while a permission card waits, T lets the person type a message; it is sent to the running request and approves nothing", async () => {
+  const answers: unknown[] = [];
+  const said: string[] = [];
+  let release: () => void = () => {};
+  const t = rig({
+    run: async (p) => {
+      p.onSay?.((text) => said.push(text));
+      void p.ask({ type: "approval_request", id: 1, principal: "agent", category: "DELETE", target: "memory", reason: "needs approval" }).then((v) => answers.push(v));
+      await new Promise<void>((r) => (release = r));
+      return { code: 0, result: { type: "result", outcome: "completed", final_text: "ok", steps: 1 } as HostLine };
+    },
+  });
+  await t.type("clean up");
+  await t.type("\r");
+  await wait(60);
+  assert.ok(t.grid.text().includes("[T] Type a message"));
+  await t.type("t");
+  // "a" and "s" are ordinary letters while typing: they must not approve.
+  await t.type("Speak Arabic, as always");
+  await t.type("\r");
+  await wait(60);
+  assert.deepEqual(said, ["Speak Arabic, as always"]);
+  assert.equal(answers.length, 0, "nothing was approved by the message");
+  assert.ok(t.grid.text().includes("PERMISSION REQUIRED"), "the card is back");
+  await t.type("d");
+  await wait(40);
+  assert.deepEqual(answers, [false]);
+  release();
+  await wait(60);
+  assert.equal(await stop(t), 0);
+});

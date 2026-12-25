@@ -55,12 +55,20 @@ fn read_owner(path: &Path) -> Option<u32> {
 /// file names: that PID is only the last owner's and stays alive when a long-running host such as `serve` finishes a request and
 /// releases the lock. Without file locking (the fallback mode) it falls back to that PID, and never says "held" for a dead one.
 pub fn is_held(state_dir: &Path) -> bool {
-    let path = state_dir.join("LOCK");
-    let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { return false };
+    held_by(&state_dir.join("LOCK")).0
+}
+
+/// Whether the lock file is held right now, and the last owner's PID as it recorded it (diagnostic only).
+pub fn held_by(path: &Path) -> (bool, Option<u32>) {
+    (is_locked(path), read_owner(path))
+}
+
+fn is_locked(path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else { return false };
     match file.try_lock() {
         Ok(()) => false, // dropping `file` releases it again
         Err(TryLockError::WouldBlock) => true,
-        Err(_) => read_owner(&path).is_some_and(|pid| pid_alive(pid) != Some(false)),
+        Err(_) => read_owner(path).is_some_and(|pid| pid_alive(pid) != Some(false)),
     }
 }
 

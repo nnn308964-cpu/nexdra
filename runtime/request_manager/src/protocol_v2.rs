@@ -54,6 +54,8 @@ pub enum Inbound {
         text: String,
     },
     Shutdown,
+    /// A readiness check: the host answers `pong` (with its process id) once it is running. It changes nothing.
+    Ping,
 }
 
 pub fn valid_request_id(id: &str) -> bool {
@@ -137,6 +139,7 @@ pub fn parse_inbound(line: &str) -> Result<Inbound, String> {
             Ok(Inbound::Question { request_id: r, question_id: id, answers })
         }
         Some("shutdown") => Ok(Inbound::Shutdown),
+        Some("ping") => Ok(Inbound::Ping),
         Some(t) => Err(format!("unknown type '{}'", t)),
         None => Err("missing type".into()),
     }

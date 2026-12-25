@@ -654,7 +654,7 @@ impl McpControl {
         if self.manifest(&server).is_none() {
             return Err(format!("'{}' is not installed", server));
         }
-        self.deactivate(&Value::obj().with("servers", strs(&[server.clone()])))?;
+        self.deactivate(&Value::obj().with("servers", strs(std::slice::from_ref(&server))))?;
         let mut provider = Value::Null;
         if self.manifest(&server).as_ref().map(Self::is_oauth).unwrap_or(false) {
             provider = self.oauth(&["forget", &server])?;
